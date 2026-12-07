@@ -62,8 +62,16 @@ async function copy() {
     :title="label"
     @click.stop="copy"
   >
-    <Check v-if="copied" class="text-emerald-600 dark:text-emerald-400" />
-    <Copy v-else />
+    <span class="relative inline-flex size-4 items-center justify-center">
+      <Check
+        class="absolute size-3.5 text-emerald-600 transition-all duration-150 dark:text-emerald-400"
+        :class="copied ? 'scale-100 opacity-100' : 'scale-75 opacity-0'"
+      />
+      <Copy
+        class="size-3.5 transition-all duration-150"
+        :class="copied ? 'scale-75 opacity-0' : 'scale-100 opacity-100'"
+      />
+    </span>
     <span v-if="showLabel">{{ copied ? '已复制' : label }}</span>
   </Button>
 </template>

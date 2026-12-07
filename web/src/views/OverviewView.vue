@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { StatsSummary, Subscription, Wallet as WalletInfo } from '@/lib/types'
 import { computed, onMounted, ref } from 'vue'
-import { Activity, ArrowRight, CircleCheck, Coins, Package, Timer, Wallet } from '@lucide/vue'
+import { Activity, ArrowRight, Boxes, CircleCheck, Coins, KeyRound, Package, ScrollText, Timer, Wallet } from '@lucide/vue'
 import PageHeader from '@/components/PageHeader.vue'
 import QuotaBar from '@/components/quota/QuotaBar.vue'
 import AlertsSummaryCard from '@/components/notifications/AlertsSummaryCard.vue'
@@ -93,21 +93,51 @@ const greeting = computed(() => {
     return '下午好'
   return '晚上好'
 })
+
+const quickLinks = computed(() => [
+  { to: '/console/plaza', title: '模型广场', desc: '查看实时模型与定价', icon: Boxes, show: true },
+  { to: '/console/keys', title: 'API Keys', desc: '创建与管理访问密钥', icon: KeyRound, show: auth.can('keys.own') },
+  { to: '/console/logs', title: '请求日志', desc: '追溯耗时与 Token 明细', icon: ScrollText, show: canStats.value },
+  { to: '/console/billing', title: '钱包与订阅', desc: '余额充值与套餐额度', icon: Wallet, show: canBilling.value },
+].filter(item => item.show))
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="space-y-7">
     <PageHeader :title="`${greeting}，${auth.user?.displayName ?? ''}`" description="OmniGate 控制台概览" />
+
+    <!-- Quick command strip -->
+    <nav v-if="quickLinks.length" class="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="快捷入口">
+      <RouterLink
+        v-for="item in quickLinks"
+        :key="item.to"
+        :to="item.to"
+        class="m-card-lift surface-card-highlight group bg-card border-border flex items-center gap-3.5 rounded-xl border p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span class="bg-muted border-border text-foreground group-hover:border-action/35 group-hover:bg-action/10 group-hover:text-action flex size-9 shrink-0 items-center justify-center rounded-lg border transition-colors">
+          <component :is="item.icon" class="size-4" aria-hidden="true" />
+        </span>
+        <div class="min-w-0 flex-1">
+          <p class="truncate text-sm font-medium">
+            {{ item.title }}
+          </p>
+          <p class="text-muted-foreground truncate text-xs">
+            {{ item.desc }}
+          </p>
+        </div>
+        <ArrowRight class="m-arrow text-muted-foreground/70 hidden size-4 shrink-0 sm:block" aria-hidden="true" />
+      </RouterLink>
+    </nav>
 
     <section v-if="canStats || canBilling" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold">
+        <h2 class="text-[15px] font-semibold tracking-tight">
           近 24 小时{{ auth.can('stats.all') ? '（全部用户）' : '' }}
         </h2>
         <Button v-if="canStats" variant="ghost" size="sm" as-child>
           <RouterLink to="/console/stats?range=24h">
             查看统计
-            <ArrowRight />
+            <ArrowRight class="m-arrow" />
           </RouterLink>
         </Button>
       </div>
@@ -130,7 +160,7 @@ const greeting = computed(() => {
             :loading="statsLoading && !totals"
           />
         </template>
-        <RouterLink v-if="canBilling" to="/console/billing" class="focus-visible:ring-ring/50 rounded-xl outline-none focus-visible:ring-3">
+        <RouterLink v-if="canBilling" to="/console/billing" class="focus-visible:ring-ring block rounded-xl outline-none focus-visible:ring-2">
           <StatTile
             label="钱包可用余额"
             :icon="Wallet"
@@ -138,16 +168,16 @@ const greeting = computed(() => {
             :title="walletError ?? undefined"
             :hint="wallet ? `余额 ${money(wallet.balance)} · 预留 ${money(wallet.reserved)}` : undefined"
             :loading="!wallet && !walletError"
-            class="hover:bg-muted/50 h-full transition-colors"
+            class="m-card-lift h-full"
           />
         </RouterLink>
-        <RouterLink v-if="topRule" to="/console/billing" class="focus-visible:ring-ring/50 rounded-xl outline-none focus-visible:ring-3" aria-label="套餐额度，查看我的订阅">
-          <div class="bg-card text-card-foreground ring-foreground/10 hover:bg-muted/50 flex h-full min-w-0 flex-col gap-1 rounded-xl p-4 ring-1 transition-colors">
-            <div class="text-muted-foreground flex items-center gap-1.5 text-xs">
-              <Package class="size-3.5 shrink-0" />
+        <RouterLink v-if="topRule" to="/console/billing" class="focus-visible:ring-ring block rounded-xl outline-none focus-visible:ring-2" aria-label="套餐额度，查看我的订阅">
+          <div class="m-card-lift surface-card-highlight bg-card text-card-foreground border-border flex h-full min-w-0 flex-col gap-2 rounded-xl border p-4 sm:p-5">
+            <div class="text-muted-foreground flex items-center justify-between gap-2 text-[13px] font-medium">
               <span class="truncate">套餐额度{{ activeSubs.length > 1 ? `（${activeSubs.length} 个订阅）` : '' }}</span>
+              <Package class="text-muted-foreground/75 size-4 shrink-0" aria-hidden="true" />
             </div>
-            <p class="truncate text-xl font-semibold tabular-nums sm:text-2xl" :class="topRule.rule.exceeded ? 'text-destructive' : ''" :title="`${topRule.subscription.plan.name} · ${ruleTitle(topRule.rule)}`">
+            <p class="truncate text-2xl leading-none font-semibold tracking-tight tabular-nums sm:text-[26px]" :class="topRule.rule.exceeded ? 'text-destructive' : ''" :title="`${topRule.subscription.plan.name} · ${ruleTitle(topRule.rule)}`">
               {{ topRule.rule.exceeded ? '已达上限' : `${Math.min(100, Math.round(topRule.ratio * 100))}%` }}
             </p>
             <QuotaBar :ratio="topRule.ratio" :level="usageLevel(topRule.rule)" :label="ruleTitle(topRule.rule)" size="sm" />
@@ -182,19 +212,31 @@ const greeting = computed(() => {
               {{ ROLE_LABELS[auth.user.role] }}
             </Badge>
           </div>
-          <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-            <dt class="text-muted-foreground">
-              上次登录
-            </dt>
-            <dd>{{ formatDateTime(auth.user.lastLoginAt) }}</dd>
-            <dt class="text-muted-foreground">
-              注册时间
-            </dt>
-            <dd>{{ formatDateTime(auth.user.createdAt) }}</dd>
-            <dt class="text-muted-foreground">
-              权限数量
-            </dt>
-            <dd>{{ auth.permissions.length }}</dd>
+          <dl class="divide-border/60 divide-y text-sm">
+            <div class="flex items-center justify-between gap-4 py-2">
+              <dt class="text-muted-foreground">
+                上次登录
+              </dt>
+              <dd class="tabular-nums">
+                {{ formatDateTime(auth.user.lastLoginAt) }}
+              </dd>
+            </div>
+            <div class="flex items-center justify-between gap-4 py-2">
+              <dt class="text-muted-foreground">
+                注册时间
+              </dt>
+              <dd class="tabular-nums">
+                {{ formatDateTime(auth.user.createdAt) }}
+              </dd>
+            </div>
+            <div class="flex items-center justify-between gap-4 py-2">
+              <dt class="text-muted-foreground">
+                权限数量
+              </dt>
+              <dd class="font-mono tabular-nums">
+                {{ auth.permissions.length }}
+              </dd>
+            </div>
           </dl>
           <Button variant="outline" size="sm" as-child>
             <RouterLink to="/console/settings/profile">
@@ -209,27 +251,37 @@ const greeting = computed(() => {
           <CardTitle>系统信息</CardTitle>
         </CardHeader>
         <CardContent>
-          <dl v-if="system.info" class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-            <dt class="text-muted-foreground">
-              名称
-            </dt>
-            <dd>{{ system.info.name }}</dd>
-            <dt class="text-muted-foreground">
-              版本
-            </dt>
-            <dd class="font-mono">
-              {{ system.info.version }}
-            </dd>
-            <dt class="text-muted-foreground">
-              计费货币
-            </dt>
-            <dd>
-              {{ system.info.currency.code }}（{{ system.info.currency.symbol }}）
-            </dd>
-            <dt class="text-muted-foreground">
-              注册模式
-            </dt>
-            <dd>{{ REGISTRATION_LABELS[system.info.registrationMode] ?? system.info.registrationMode }}</dd>
+          <dl v-if="system.info" class="divide-border/60 divide-y text-sm">
+            <div class="flex items-center justify-between gap-4 py-2">
+              <dt class="text-muted-foreground">
+                名称
+              </dt>
+              <dd class="font-medium">
+                {{ system.info.name }}
+              </dd>
+            </div>
+            <div class="flex items-center justify-between gap-4 py-2">
+              <dt class="text-muted-foreground">
+                版本
+              </dt>
+              <dd class="font-mono">
+                {{ system.info.version }}
+              </dd>
+            </div>
+            <div class="flex items-center justify-between gap-4 py-2">
+              <dt class="text-muted-foreground">
+                计费货币
+              </dt>
+              <dd>
+                {{ system.info.currency.code }}（{{ system.info.currency.symbol }}）
+              </dd>
+            </div>
+            <div class="flex items-center justify-between gap-4 py-2">
+              <dt class="text-muted-foreground">
+                注册模式
+              </dt>
+              <dd>{{ REGISTRATION_LABELS[system.info.registrationMode] ?? system.info.registrationMode }}</dd>
+            </div>
           </dl>
           <div v-else-if="system.status === 'error'" class="space-y-2 text-sm">
             <p class="text-destructive">

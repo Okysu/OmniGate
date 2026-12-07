@@ -595,7 +595,7 @@ export const OUTCOME_HINTS: Record<AffinityOutcome, string> = {
 export const OUTCOME_CLASSES: Record<AffinityOutcome, string> = {
   hit: 'border-emerald-500/50 text-emerald-700 dark:text-emerald-400',
   new: 'border-sky-500/50 text-sky-700 dark:text-sky-400',
-  rebound: 'border-violet-500/50 text-violet-700 dark:text-violet-400',
+  rebound: 'border-blue-500/50 text-blue-700 dark:text-blue-400',
   failover: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
   broken: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
   strict_failed: 'border-destructive/50 text-destructive',

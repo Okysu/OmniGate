@@ -7,6 +7,7 @@ import UserPicker from '@/components/UserPicker.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatDateTime } from '@/lib/format'
 import { multiplierShort } from '@/lib/groups'
@@ -128,7 +129,7 @@ const memberTotal = computed(() => model.value.groups.reduce((n, id) => n + (gro
       >
         <span
           class="inline-flex h-4 shrink-0 items-center gap-0.5 rounded-sm px-1 text-[10px] font-medium"
-          :class="c.kind === 'group' ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300' : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'"
+          :class="c.kind === 'group' ? 'bg-teal-500/15 text-teal-700 dark:text-teal-300' : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'"
         >
           <UsersRound v-if="c.kind === 'group'" class="size-3" />
           <UserIcon v-else class="size-3" />
@@ -187,7 +188,8 @@ const memberTotal = computed(() => model.value.groups.reduce((n, id) => n + (gro
       </TabsContent>
       <TabsContent value="groups" class="pt-1">
         <template v-if="canListGroups">
-          <ul class="max-h-48 divide-y overflow-y-auto rounded-md border" data-testid="share-groups">
+          <ScrollArea class="max-h-48 rounded-md border">
+            <ul class="divide-y" data-testid="share-groups">
             <li v-for="g in groups.sorted" :key="g.id">
               <button
                 type="button"
@@ -211,7 +213,8 @@ const memberTotal = computed(() => model.value.groups.reduce((n, id) => n + (gro
             <li v-else-if="groups.items && groups.items.length === 0" class="text-muted-foreground px-2.5 py-3 text-center text-xs">
               没有用户组
             </li>
-          </ul>
+            </ul>
+          </ScrollArea>
           <p class="text-muted-foreground mt-1.5 text-xs">
             共享给默认分组相当于共享给所有新老用户，请谨慎选择。
           </p>

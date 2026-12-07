@@ -7,6 +7,7 @@ import UserAvatar from '@/components/UserAvatar.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { errorMessage } from '@/lib/api'
 import { adminApi } from '@/lib/endpoints'
 import { useAuthStore } from '@/stores/auth'
@@ -125,7 +126,8 @@ function display(id: string): string {
       <p v-if="searchError" class="text-destructive text-xs">
         {{ searchError }}
       </p>
-      <ul v-else class="max-h-48 divide-y overflow-y-auto rounded-md border">
+      <ScrollArea v-else class="max-h-48 rounded-md border">
+        <ul class="divide-y">
         <li v-for="u in results" :key="u.id">
           <button
             type="button"
@@ -144,7 +146,8 @@ function display(id: string): string {
         <li v-if="!searching && results.length === 0" class="text-muted-foreground px-2.5 py-3 text-center text-xs">
           没有匹配的用户
         </li>
-      </ul>
+        </ul>
+      </ScrollArea>
     </template>
     <template v-else>
       <div class="flex gap-2">

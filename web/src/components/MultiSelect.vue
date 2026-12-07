@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { ScrollArea } from '@/components/ui/scroll-area'
 
 export interface MultiSelectOption {
   value: string
@@ -87,7 +88,8 @@ function remove(value: string) {
           <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
           <Input v-model="query" :placeholder="placeholder" class="h-8 pl-8" @keydown.enter.prevent="canAddCustom && addCustom()" />
         </div>
-        <div class="max-h-64 overflow-y-auto">
+        <ScrollArea class="max-h-64">
+          <div class="pr-2">
           <p v-if="loading" class="text-muted-foreground px-2 py-3 text-center text-xs">
             加载中…
           </p>
@@ -116,7 +118,8 @@ function remove(value: string) {
               没有可选项
             </p>
           </template>
-        </div>
+          </div>
+        </ScrollArea>
         <div v-if="model.length" class="flex justify-end border-t pt-2">
           <Button type="button" variant="ghost" size="xs" @click="model = []">
             清空选择

@@ -16,13 +16,13 @@ defineProps<{
 </script>
 
 <template>
-  <div class="bg-card text-card-foreground ring-foreground/10 flex min-w-0 flex-col gap-1 rounded-xl p-4 ring-1">
-    <div class="text-muted-foreground flex items-center gap-1.5 text-xs">
-      <component :is="icon" v-if="icon" class="size-3.5 shrink-0" />
+  <div class="surface-card-highlight bg-card text-card-foreground border-border flex min-w-0 flex-col gap-2 rounded-xl border p-4 sm:p-5">
+    <div class="text-muted-foreground flex items-center justify-between gap-2 text-[13px] font-medium">
       <span class="truncate">{{ label }}</span>
+      <component :is="icon" v-if="icon" class="text-muted-foreground/75 size-4 shrink-0" aria-hidden="true" />
     </div>
-    <Skeleton v-if="loading" class="h-7 w-20" />
-    <p v-else class="truncate text-xl font-semibold tabular-nums sm:text-2xl" :title="title ?? value">
+    <Skeleton v-if="loading" class="h-8 w-24" />
+    <p v-else class="truncate text-2xl leading-none font-semibold tracking-tight tabular-nums sm:text-[26px]" :title="title ?? value">
       {{ value }}
     </p>
     <p v-if="hint" class="text-muted-foreground truncate text-xs" :title="hintTitle ?? hint">

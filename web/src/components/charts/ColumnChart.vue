@@ -150,7 +150,13 @@ const tooltipStyle = computed(() => {
             </text>
           </template>
         </g>
-        <path v-for="b in bars" :key="b.key" :d="b.d" :style="{ fill: `var(--viz-${b.color})` }" />
+        <path
+          v-for="(b, bi) in bars"
+          :key="b.key"
+          :d="b.d"
+          class="m-bar-grow"
+          :style="{ fill: `var(--viz-${b.color})`, '--bar-delay': `${Math.min(bi * 14, 240)}ms` }"
+        />
         <g>
           <template v-for="(c, i) in categories" :key="c">
             <text
@@ -186,7 +192,7 @@ const tooltipStyle = computed(() => {
       </svg>
       <div
         v-if="hover !== null"
-        class="bg-popover text-popover-foreground ring-foreground/10 pointer-events-none absolute z-10 -translate-x-1/2 rounded-md px-2.5 py-1.5 text-xs shadow-md ring-1"
+        class="bg-popover text-popover-foreground border-border pointer-events-none absolute z-10 -translate-x-1/2 rounded-lg border px-3 py-2 text-xs shadow-lg"
         :style="tooltipStyle"
       >
         <p class="mb-1 font-medium">
@@ -204,15 +210,9 @@ const tooltipStyle = computed(() => {
 
 <style scoped>
 .viz-root {
-  --viz-blue: #2a78d6;
-  --viz-orange: #eb6834;
-  --viz-aqua: #1baf7a;
-  --viz-red: #e34948;
-}
-:global(.dark) .viz-root {
-  --viz-blue: #3987e5;
-  --viz-orange: #d95926;
-  --viz-aqua: #199e70;
-  --viz-red: #e66767;
+  --viz-blue: var(--chart-1);
+  --viz-orange: var(--chart-3);
+  --viz-aqua: var(--chart-2);
+  --viz-red: var(--chart-5);
 }
 </style>

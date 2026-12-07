@@ -70,9 +70,9 @@ export const BILLING_MODE_META: Record<BillingMode, BillingModeMeta> = {
 export const BILLING_MODE_BADGE_CLASSES: Record<BillingMode, string> = {
   token: 'border-border text-muted-foreground',
   request: 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300',
-  image: 'border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-800 dark:text-fuchsia-300',
+  image: 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-300',
   audio: 'border-sky-500/40 bg-sky-500/10 text-sky-800 dark:text-sky-300',
-  custom: 'border-violet-500/40 bg-violet-500/10 text-violet-800 dark:text-violet-300',
+  custom: 'border-blue-500/40 bg-blue-500/10 text-blue-800 dark:text-blue-300',
 }
 
 /** True when `key` carries a price: fallback prices whenever present, the rest when > 0. */

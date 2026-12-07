@@ -7,6 +7,7 @@ import CopyButton from '@/components/CopyButton.vue'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { PriceFieldKey } from '@/lib/billingMode'
 import { priceCaption, priceSummary, showsTokenPrices } from '@/lib/billingMode'
@@ -299,7 +300,8 @@ const sampleCode = computed(() => (snippets.value ? snippets.value[sample.value]
           </div>
         </SheetHeader>
 
-        <div class="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
+        <ScrollArea class="min-h-0 flex-1">
+          <div class="space-y-6 p-4 sm:p-6">
           <!-- 简介 -->
           <section class="space-y-2" aria-labelledby="pm-desc">
             <h3 id="pm-desc" class="text-sm font-semibold">
@@ -543,22 +545,25 @@ const sampleCode = computed(() => (snippets.value ? snippets.value[sample.value]
                 </button>
                 <CopyButton :value="sampleCode" label="复制代码" class="ml-auto shrink-0 text-zinc-300 hover:bg-white/10 hover:text-white" />
               </div>
-              <pre class="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-zinc-100" data-testid="plaza-snippet"><code>{{ sampleCode }}</code></pre>
+              <ScrollArea orientation="horizontal" class="w-full">
+                <pre class="p-4 font-mono text-xs leading-relaxed text-zinc-100" data-testid="plaza-snippet"><code>{{ sampleCode }}</code></pre>
+              </ScrollArea>
               <p class="border-t border-white/10 px-4 py-2 text-[11px] text-zinc-400">
                 将占位密钥替换为你在「API Keys」中创建的密钥。
               </p>
             </div>
           </section>
-        </div>
+          </div>
+        </ScrollArea>
       </template>
     </SheetContent>
   </Sheet>
 </template>
 
 <style scoped>
-/* Code panels stay dark in both themes (like the landing page). */
+/* Code panels stay deep obsidian in both themes. */
 .pm-code {
-  background: oklch(0.18 0.01 264);
-  border-color: oklch(0.3 0.01 264);
+  background: #111215;
+  border-color: rgba(255, 255, 255, 0.1);
 }
 </style>

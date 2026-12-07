@@ -3,15 +3,15 @@ defineProps<{ title: string, description?: string }>()
 </script>
 
 <template>
-  <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-    <div class="min-w-0 space-y-1">
-      <div class="flex flex-wrap items-center gap-2">
-        <h1 class="text-xl font-semibold tracking-tight sm:text-2xl">
+  <div class="border-border/70 flex flex-col gap-4 border-b pb-5 sm:flex-row sm:items-end sm:justify-between">
+    <div class="min-w-0 space-y-1.5">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-2xl leading-tight font-semibold tracking-tight sm:text-[28px]">
           {{ title }}
         </h1>
         <slot name="badge" />
       </div>
-      <p v-if="description" class="text-muted-foreground text-sm">
+      <p v-if="description" class="text-muted-foreground max-w-2xl text-sm leading-relaxed sm:text-[15px]">
         {{ description }}
       </p>
     </div>

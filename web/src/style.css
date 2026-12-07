@@ -2,13 +2,16 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./styles/shadcn.css";
+@import "./styles/taste-motion.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  --font-heading: var(--font-sans);
+  --font-sans: "Plus Jakarta Sans", "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font-heading: "Plus Jakarta Sans", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --color-action: var(--action);
+  --color-action-foreground: var(--action-foreground);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -47,72 +50,85 @@
 }
 
 :root {
+  /* Sharp-soft developer tool radius family */
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  /* Warm-neutral architectural paper ground (#f5f5f2) + pure white elevated cards */
+  --background: oklch(0.968 0.003 95);
+  --foreground: oklch(0.165 0.006 85);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.165 0.006 85);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.165 0.006 85);
+  /* Primary ink button (90%+ monochrome discipline) */
+  --primary: oklch(0.185 0.006 85);
+  --primary-foreground: oklch(0.985 0.002 95);
+  /* Single non-violet signature accent: Blueprint Cobalt (hue ~252) */
+  --action: oklch(0.51 0.19 252);
+  --action-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.945 0.004 95);
+  --secondary-foreground: oklch(0.2 0.006 85);
+  --muted: oklch(0.942 0.004 95);
+  --muted-foreground: oklch(0.47 0.008 85);
+  --accent: oklch(0.942 0.004 95);
+  --accent-foreground: oklch(0.185 0.006 85);
+  --destructive: oklch(0.56 0.22 25);
+  --border: oklch(0.165 0.006 85 / 11%);
+  --input: oklch(0.165 0.006 85 / 15%);
+  --ring: oklch(0.51 0.19 252);
+  /* Harmonized non-violet data viz palette: Cobalt, Emerald, Warm Amber, Slate Teal, Coral */
+  --chart-1: oklch(0.51 0.19 252);
+  --chart-2: oklch(0.58 0.15 162);
+  --chart-3: oklch(0.72 0.15 72);
+  --chart-4: oklch(0.52 0.11 215);
+  --chart-5: oklch(0.62 0.19 24);
+  /* Sidebar sits cleanly on warm paper */
+  --sidebar: oklch(0.982 0.002 95);
+  --sidebar-foreground: oklch(0.165 0.006 85);
+  --sidebar-primary: oklch(0.185 0.006 85);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-accent: oklch(0.942 0.004 95);
+  --sidebar-accent-foreground: oklch(0.165 0.006 85);
+  --sidebar-border: oklch(0.165 0.006 85 / 10%);
+  --sidebar-ring: oklch(0.51 0.19 252);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
+  /* Deep obsidian ground (#0a0a0c) + stepped #141417 cards (x.ai / Linear contrast) */
+  --background: oklch(0.13 0.004 260);
+  --foreground: oklch(0.96 0.003 95);
+  --card: oklch(0.178 0.005 260);
+  --card-foreground: oklch(0.96 0.003 95);
+  --popover: oklch(0.195 0.005 260);
+  --popover-foreground: oklch(0.96 0.003 95);
+  --primary: oklch(0.96 0.003 95);
+  --primary-foreground: oklch(0.14 0.004 260);
+  /* Blueprint Cobalt accent in dark mode (crisp, non-violet) */
+  --action: oklch(0.66 0.17 248);
+  --action-foreground: oklch(0.12 0.004 260);
+  --secondary: oklch(0.23 0.006 260);
+  --secondary-foreground: oklch(0.95 0.003 95);
+  --muted: oklch(0.22 0.005 260);
+  --muted-foreground: oklch(0.68 0.008 260);
+  --accent: oklch(0.24 0.006 260);
+  --accent-foreground: oklch(0.96 0.003 95);
+  --destructive: oklch(0.68 0.19 22);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --ring: oklch(0.66 0.17 248);
+  /* Dark data viz palette — zero violet/purple */
+  --chart-1: oklch(0.66 0.17 248);
+  --chart-2: oklch(0.68 0.16 162);
+  --chart-3: oklch(0.77 0.16 74);
+  --chart-4: oklch(0.64 0.12 208);
+  --chart-5: oklch(0.66 0.19 22);
+  --sidebar: oklch(0.152 0.004 260);
+  --sidebar-foreground: oklch(0.94 0.003 95);
+  --sidebar-primary: oklch(0.66 0.17 248);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar-accent: oklch(0.225 0.006 260);
+  --sidebar-accent-foreground: oklch(0.96 0.003 95);
+  --sidebar-border: oklch(1 0 0 / 9%);
+  --sidebar-ring: oklch(0.66 0.17 248);
 }
 
 @layer base {
@@ -121,11 +137,23 @@
   }
   html {
     color-scheme: light;
+    scroll-behavior: auto;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--foreground) 18%, transparent) transparent;
   }
   html.dark {
     color-scheme: dark;
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  h1, h2, h3, h4 {
+    font-family: var(--font-heading);
+    letter-spacing: -0.02em;
+  }
+  :focus-visible {
+    outline: 2px solid var(--action);
+    outline-offset: 2px;
   }
 }

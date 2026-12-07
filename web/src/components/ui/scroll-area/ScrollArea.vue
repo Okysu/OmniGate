@@ -10,24 +10,31 @@ import {
 import { cn } from '@/lib/utils'
 import ScrollBar from './ScrollBar.vue'
 
-const props = defineProps<ScrollAreaRootProps & { class?: HTMLAttributes['class'] }>()
+const props = withDefaults(defineProps<ScrollAreaRootProps & {
+  class?: HTMLAttributes['class']
+  viewportClass?: HTMLAttributes['class']
+  orientation?: 'vertical' | 'horizontal' | 'both'
+}>(), {
+  orientation: 'vertical',
+})
 
-const delegatedProps = reactiveOmit(props, 'class')
+const delegatedProps = reactiveOmit(props, 'class', 'viewportClass', 'orientation')
 </script>
 
 <template>
   <ScrollAreaRoot
     data-slot="scroll-area"
     v-bind="delegatedProps"
-    :class="cn('relative', props.class)"
+    :class="cn('relative overflow-hidden', props.class)"
   >
     <ScrollAreaViewport
       data-slot="scroll-area-viewport"
-      class="size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1"
+      :class="cn('size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-ring', props.viewportClass)"
     >
       <slot />
     </ScrollAreaViewport>
-    <ScrollBar />
+    <ScrollBar v-if="orientation === 'vertical' || orientation === 'both'" orientation="vertical" />
+    <ScrollBar v-if="orientation === 'horizontal' || orientation === 'both'" orientation="horizontal" />
     <ScrollAreaCorner />
   </ScrollAreaRoot>
 </template>

@@ -62,8 +62,8 @@ const basePrice = computed(() => (mine.value && isNonUnitMultiplier(mine.value.p
   <!-- Card -->
   <article
     v-if="layout === 'card'"
-    class="group bg-card text-card-foreground relative flex min-w-0 flex-col gap-3 rounded-xl border p-4 transition-colors"
-    :class="static ? '' : 'hover:border-foreground/20 focus-within:border-ring has-[button.plaza-open:focus-visible]:ring-3 has-[button.plaza-open:focus-visible]:ring-ring/50'"
+    class="group surface-card-highlight bg-card text-card-foreground border-border relative flex min-w-0 flex-col gap-3 rounded-xl border p-5"
+    :class="static ? '' : 'm-card-lift focus-within:border-ring has-[button.plaza-open:focus-visible]:ring-2 has-[button.plaza-open:focus-visible]:ring-ring'"
     data-testid="plaza-card"
     :data-model="model.model"
   >
@@ -126,7 +126,7 @@ const basePrice = computed(() => (mine.value && isNonUnitMultiplier(mine.value.p
       <MyModelBadges v-if="mine" :model="mine" />
       <div v-if="model.plans.length && !mine" class="flex flex-wrap items-center gap-1" data-testid="plaza-plans">
         <span class="text-muted-foreground text-[11px]">套餐</span>
-        <Badge v-for="p in model.plans" :key="p.id" variant="outline" class="border-violet-500/40 font-normal text-violet-700 dark:text-violet-300">
+        <Badge v-for="p in model.plans" :key="p.id" variant="outline" class="border-action/35 bg-action/6 text-action font-normal">
           {{ p.name }}
         </Badge>
       </div>
@@ -166,7 +166,7 @@ const basePrice = computed(() => (mine.value && isNonUnitMultiplier(mine.value.p
       </div>
       <MyModelBadges v-if="mine" :model="mine" class="pt-0.5" />
       <div v-else-if="model.plans.length" class="flex flex-wrap gap-1 pt-0.5">
-        <Badge v-for="p in model.plans" :key="p.id" variant="outline" class="border-violet-500/40 font-normal text-violet-700 dark:text-violet-300">
+        <Badge v-for="p in model.plans" :key="p.id" variant="outline" class="border-action/35 bg-action/6 text-action font-normal">
           {{ p.name }}
         </Badge>
       </div>

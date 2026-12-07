@@ -17,25 +17,25 @@ function back() {
 </script>
 
 <template>
-  <div :class="inConsole ? '' : 'bg-muted/40 flex min-h-svh flex-col px-4'">
-    <header v-if="!inConsole" class="mx-auto flex h-16 w-full max-w-6xl items-center">
-      <RouterLink to="/" class="focus-visible:ring-ring/50 rounded-md outline-none focus-visible:ring-3" aria-label="返回首页">
+  <div :class="inConsole ? '' : 'bg-background flex min-h-svh flex-col px-5 sm:px-10'" data-enter>
+    <header v-if="!inConsole" class="border-border mx-auto flex h-[72px] w-full max-w-[1280px] items-center border-b">
+      <RouterLink to="/" class="focus-visible:ring-ring rounded-md outline-none focus-visible:ring-2" aria-label="返回首页">
         <AppLogo />
       </RouterLink>
     </header>
-    <div class="flex flex-1 flex-col items-center justify-center gap-4 py-24 text-center">
-      <p class="text-muted-foreground font-mono text-6xl font-semibold tracking-tight">
+    <div class="flex flex-1 flex-col items-center justify-center gap-5 py-24 text-center">
+      <p class="enter-line text-muted-foreground/60 font-mono text-7xl font-semibold tracking-tight tabular-nums sm:text-8xl" style="--enter-delay: 0ms">
         404
       </p>
-      <div class="space-y-1">
-        <h1 class="text-xl font-semibold">
+      <div class="enter-item space-y-2" style="--enter-delay: 90ms">
+        <h1 class="text-2xl font-semibold tracking-tight">
           页面不存在
         </h1>
-        <p class="text-muted-foreground text-sm break-all">
-          找不到 <code class="font-mono">{{ route.path }}</code>，它可能已被移动或从未存在。
+        <p class="text-muted-foreground max-w-md text-sm leading-relaxed break-all">
+          找不到 <code class="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">{{ route.path }}</code>，它可能已被移动或从未存在。
         </p>
       </div>
-      <div class="flex flex-wrap justify-center gap-2">
+      <div class="enter-item flex flex-wrap justify-center gap-2.5 pt-2" style="--enter-delay: 160ms">
         <Button variant="outline" @click="back">
           <ArrowLeft />
           返回上一页

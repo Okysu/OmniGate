@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import CopyButton from '@/components/CopyButton.vue'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { usageSnippets } from '@/lib/snippets'
 
@@ -56,17 +57,19 @@ const TABS: { key: keyof typeof snippets, label: string }[] = [
         <CopyButton :value="baseUrl" label="复制 Base URL" />
       </div>
       <Tabs v-model="tab">
-        <div class="-mx-1 overflow-x-auto px-1 pb-1">
+        <ScrollArea orientation="horizontal" class="-mx-1 px-1 pb-1">
           <TabsList data-testid="usage-tabs">
             <TabsTrigger v-for="t in TABS" :key="t.key" :value="t.key" class="flex-none">
               {{ t.label }}
             </TabsTrigger>
           </TabsList>
-        </div>
+        </ScrollArea>
         <TabsContent v-for="(code, key) in snippets" :key="key" :value="key">
           <div class="bg-muted/50 relative rounded-lg border">
-            <CopyButton :value="code" class="absolute top-2 right-2" label="复制代码" />
-            <pre class="overflow-x-auto p-3 pr-10 font-mono text-xs leading-relaxed"><code>{{ code }}</code></pre>
+            <CopyButton :value="code" class="absolute top-2 right-2 z-10" label="复制代码" />
+            <ScrollArea orientation="horizontal" class="w-full">
+              <pre class="p-3 pr-10 font-mono text-xs leading-relaxed"><code>{{ code }}</code></pre>
+            </ScrollArea>
           </div>
         </TabsContent>
       </Tabs>

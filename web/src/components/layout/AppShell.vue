@@ -73,9 +73,9 @@ async function retry() {
       <AppHeader />
       <div class="flex flex-1">
         <AppSidebar />
-        <SidebarInset class="min-w-0">
+        <SidebarInset class="bg-background min-w-0">
           <AnnouncementBanner :text="announcement" />
-          <div :class="route.meta.fullBleed ? 'flex min-h-0 w-full flex-1 flex-col' : 'mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6'">
+          <div :class="route.meta.fullBleed ? 'flex min-h-0 w-full flex-1 flex-col' : 'mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 sm:px-8 sm:py-8'">
             <!-- Cosmetic gate: the backend enforces permissions; this just avoids rendering
                  a page full of 403s when someone opens a URL they cannot use. -->
             <ForbiddenPage
@@ -83,7 +83,11 @@ async function retry() {
               :title="route.meta.title ?? ''"
               :permission="requiredPermission"
             />
-            <RouterView v-else />
+            <RouterView v-else v-slot="{ Component }">
+              <Transition name="page-enter" mode="out-in">
+                <component :is="Component" :key="route.path" />
+              </Transition>
+            </RouterView>
           </div>
         </SidebarInset>
       </div>
