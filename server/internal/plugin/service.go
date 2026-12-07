@@ -128,11 +128,10 @@ type Service struct {
 	// OnPendingApproval is called after a published version awaits approval.
 	OnPendingApproval func(ctx context.Context, v PendingVersion)
 
-	mu       sync.Mutex
-	loaded   map[uuid.UUID]*Loaded // immutable versions
-	status   map[uuid.UUID]string  // plugin id -> status
-	hashOwns map[string]uuid.UUID  // content hash -> plugin id (for violations)
-	viol     map[uuid.UUID][]time.Time
+	mu     sync.Mutex
+	loaded map[uuid.UUID]*Loaded // immutable versions
+	status map[uuid.UUID]string  // plugin id -> status
+	viol   map[uuid.UUID][]violationRecord
 }
 
 // PendingVersion is a published plugin version waiting for approval.
@@ -147,8 +146,7 @@ type PendingVersion struct {
 
 func NewService(pool *db.DB, rec *audit.Recorder, log *slog.Logger, cfg engine.Config) *Service {
 	s := &Service{pool: pool, audit: rec, log: log, loaded: map[uuid.UUID]*Loaded{}, status: map[uuid.UUID]string{},
-		hashOwns: map[string]uuid.UUID{}, viol: map[uuid.UUID][]time.Time{}}
-	cfg.OnViolation = s.onViolation
+		viol: map[uuid.UUID][]violationRecord{}}
 	s.engine = engine.New(cfg, log)
 	return s
 }
@@ -927,20 +925,52 @@ func ReadZip(data []byte) (map[string]string, error) {
 
 // ---- violations / auto-disable ----
 
-func (s *Service) onViolation(programKey, kind string) {
-	s.mu.Lock()
-	pid, ok := s.hashOwns[programKey]
-	if !ok {
-		s.mu.Unlock()
+type violationRecord struct {
+	At          time.Time `json:"at"`
+	Kind        string    `json:"kind"`
+	ChannelID   string    `json:"channelId,omitempty"`
+	ChannelName string    `json:"channelName,omitempty"`
+	Capability  string    `json:"capability,omitempty"`
+	Operation   string    `json:"operation"`
+	Version     string    `json:"pluginVersion"`
+	Scheduled   bool      `json:"scheduled"`
+}
+
+func (l *Loaded) failureReporter(base violationRecord) func(string, []string) {
+	if l.PluginID == uuid.Nil { // editor/test executions do not affect published plugins
+		return nil
+	}
+	base.Version = l.Version
+	return func(kind string, path []string) {
+		if kind == "fetch_timeout" && !base.Scheduled {
+			return
+		}
+		record := base
+		record.Kind = kind
+		record.Operation = strings.Join(path, ".")
+		l.svc.onViolation(l.PluginID, record)
+	}
+}
+
+func (s *Service) onViolation(pid uuid.UUID, record violationRecord) {
+	if record.Scheduled && (record.Kind == "timeout" || record.Kind == "fetch_timeout") {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		record.At = time.Now().UTC()
+		if err := s.auditScheduledTimeout(ctx, pid, record); err != nil {
+			s.log.Error("audit scheduled plugin timeout", "plugin_id", pid, "err", err)
+		}
 		return
 	}
-	now := time.Now()
-	var recent []time.Time
-	for _, t := range append(s.viol[pid], now) {
-		if now.Sub(t) < 5*time.Minute {
-			recent = append(recent, t)
+	s.mu.Lock()
+	record.At = time.Now().UTC()
+	var recent []violationRecord
+	for _, prev := range s.viol[pid] {
+		if record.At.Sub(prev.At) < 5*time.Minute {
+			recent = append(recent, prev)
 		}
 	}
+	recent = append(recent[max(0, len(recent)-2):], record)
 	s.viol[pid] = recent
 	trip := len(recent) >= 3 && s.status[pid] != "disabled"
 	if trip {
@@ -948,7 +978,7 @@ func (s *Service) onViolation(programKey, kind string) {
 		s.viol[pid] = nil
 	}
 	s.mu.Unlock()
-	s.log.Warn("plugin resource violation", "plugin_id", pid, "kind", kind, "recent", len(recent))
+	s.log.Warn("plugin resource violation", "plugin_id", pid, "channel_id", record.ChannelID, "operation", record.Operation, "kind", record.Kind, "recent", len(recent))
 	if !trip {
 		return
 	}
@@ -958,7 +988,7 @@ func (s *Service) onViolation(programKey, kind string) {
 			if _, err := tx.Exec(ctx, `UPDATE plugins SET status = 'disabled', version = version + 1, updated_at = now() WHERE id = $1`, pid); err != nil {
 				return err
 			}
-			return s.record(ctx, tx, nil, Meta{}, "plugin.auto_disabled", pid.String(), map[string]any{"reason": "5 分钟内 3 次资源违规", "lastKind": kind})
+			return s.record(ctx, tx, nil, Meta{}, "plugin.auto_disabled", pid.String(), map[string]any{"reason": "5 分钟内 3 次资源违规", "lastKind": record.Kind, "trigger": record, "recent": recent})
 		})
 		if err != nil {
 			s.log.Error("auto-disable plugin failed", "plugin_id", pid, "err", err)
@@ -967,6 +997,31 @@ func (s *Service) onViolation(programKey, kind string) {
 			s.OnChange()
 		}
 	}()
+}
+
+// Serialize audit writes per plugin so concurrent schedules and process restarts
+// retain the same last three records, without mixing them into the routing threshold.
+func (s *Service) auditScheduledTimeout(ctx context.Context, pid uuid.UUID, record violationRecord) error {
+	const action = "plugin.scheduled_timeout"
+	return db.InTx(ctx, s.pool, func(tx db.Tx) error {
+		if _, err := s.getPlugin(ctx, tx, pid, true); err != nil {
+			return err
+		}
+		var previous struct {
+			Recent []violationRecord `json:"recent"`
+		}
+		var raw []byte
+		err := tx.QueryRow(ctx, `SELECT metadata FROM audit_logs WHERE action=$1 AND resource_type='plugin' AND resource_id=$2 ORDER BY created_at DESC,id DESC LIMIT 1`, action, pid.String()).Scan(&raw)
+		if err == nil {
+			if err := json.Unmarshal(raw, &previous); err != nil {
+				return err
+			}
+		} else if !db.IsNoRows(err) {
+			return err
+		}
+		recent := append(previous.Recent[max(0, len(previous.Recent)-2):], record)
+		return s.record(ctx, tx, nil, Meta{}, action, pid.String(), map[string]any{"trigger": record, "recent": recent})
+	})
 }
 
 func nullable(s string) *string {

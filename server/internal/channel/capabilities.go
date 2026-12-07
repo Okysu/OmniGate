@@ -250,7 +250,7 @@ func (s *Service) RunCapabilityScheduler(ctx context.Context, log *slog.Logger) 
 				wg.Add(1)
 				go func(rt *Runtime, l *plugin.Loaded, name string) {
 					defer func() { <-sem; wg.Done() }()
-					res := l.CallCapability(ctx, rt.PluginEnv(s.reg.HTTPFor(rt), s.userAgent), name, nil, nil)
+					res := l.CallScheduledCapability(ctx, rt.PluginEnv(s.reg.HTTPFor(rt), s.userAgent), name)
 					if err := s.plugins.SaveResult(context.WithoutCancel(ctx), rt.ID, l.VersionID, name, res); err != nil {
 						log.Warn("capability scheduler: save", "channel_id", rt.ID, "err", err)
 						return

@@ -151,8 +151,8 @@ func (s *Session) Call(ctx context.Context, path []string, timeout time.Duration
 	var perr *Error
 	if errors.As(err, &perr) && (perr.Kind == "timeout" || perr.Kind == "memory" || perr.Kind == "cancelled") {
 		s.dead = true
-		if perr.Kind != "cancelled" && s.p.e.cfg.OnViolation != nil {
-			s.p.e.cfg.OnViolation(s.p.key, perr.Kind)
+		if perr.Kind != "cancelled" && s.cs.env.OnFailure != nil {
+			s.cs.env.OnFailure(perr.Kind, path)
 		}
 		if perr.Kind == "timeout" && byBudget {
 			return nil, s.budgetError()

@@ -29,6 +29,8 @@ func newPluginUpstream(t *testing.T) *pluginUpstream {
 	u.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/slow-balance":
+			<-r.Context().Done()
 		case "/user/balance":
 			if r.Header.Get("Authorization") != "Bearer sk-deepseek-123456" {
 				w.WriteHeader(401)
@@ -73,6 +75,9 @@ const signerSrc = `import { definePlugin } from "@omnigate/plugin-sdk"
 export default definePlugin({
   capabilities: {
     "custom.spin"() { while (true) {} },
+    async "balance.get"(_input: unknown, ctx: any) { return await og.fetch(ctx.channel.baseUrl + "/slow-balance", {timeoutMs:25}) },
+    "quota.get"() { while (true) {} },
+    "custom.account"() { while (true) {} },
   },
   transformRequest(req: any, ctx: any) {
     req.body.tenant = ctx.config.tenant
@@ -90,8 +95,11 @@ func signerFiles(version, migrate string) map[string]string {
 	manifest := fmt.Sprintf(`{"id":"acme.signer","name":"自定义签名","version":%q,"sdk":1,"extends":"openai.chat","entry":"src/index.ts",
 	  "defaults":{"models":[{"model":"signed","upstreamModel":"up-signed"}]},
 	  "configSchema":{"type":"object","properties":{"tenant":{"type":"string","default":"t-default"},"region":{"type":"string"}}},
-	  "permissions":{"network":["$baseUrl"],"secrets":["apiKey"],"schedule":[]},
-	  "capabilities":{"custom.spin":{"output":"json","userTriggerable":true,"timeout":"1s"}},
+	  "permissions":{"network":["$baseUrl"],"secrets":["apiKey"],"schedule":["balance.get","quota.get","custom.account"]},
+	  "capabilities":{"custom.spin":{"output":"json","userTriggerable":true,"timeout":"1s"},
+	    "balance.get":{"output":"balance","timeout":"5s","schedule":{"minInterval":"10m"}},
+	    "quota.get":{"output":"quota","timeout":"100ms","schedule":{"minInterval":"10m"}},
+	    "custom.account":{"output":"json","timeout":"100ms","schedule":{"minInterval":"30m"}}},
 	  "hooks":["transformRequest","signRequest"],"uiContributions":[]}`, version)
 	return map[string]string{
 		"manifest.json": manifest,
@@ -186,6 +194,38 @@ func TestPluginLifecycle(t *testing.T) {
 			fmt.Sprintf(`{"model":"signed","messages":[{"role":"user","content":%q}]}`, content)))
 		return code, raw
 	}
+	// Exercise the actual background scheduler, then send a model request through
+	// the same channel after all three timeouts have been recorded.
+	scheduleDeadline := time.Now().Add(75 * time.Second)
+	for {
+		a := e.mustDo(e.admin, http.MethodGet, "/api/admin/audit-logs?action=plugin.scheduled_timeout", nil, 200)
+		if a["total"].(float64) >= 3 {
+			found := false
+			for _, row := range a["items"].([]any) {
+				recent := row.(map[string]any)["metadata"].(map[string]any)["recent"].([]any)
+				if len(recent) != 3 {
+					continue
+				}
+				seen := map[string]string{}
+				for _, item := range recent {
+					rec := item.(map[string]any)
+					if rec["channelId"] != schID || rec["channelName"] != "signed" || rec["scheduled"] != true || rec["at"] == nil {
+						t.Fatal(rec)
+					}
+					seen[rec["capability"].(string)] = rec["kind"].(string)
+				}
+				found = seen["balance.get"] == "fetch_timeout" && seen["quota.get"] == "timeout" && seen["custom.account"] == "timeout"
+			}
+			if !found {
+				t.Fatalf("scheduled audit history: %v", a)
+			}
+			break
+		}
+		if time.Now().After(scheduleDeadline) {
+			t.Fatalf("missing scheduled timeouts: %v", a)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 	if code, raw := call("hi"); code != 200 {
 		t.Fatalf("signed call = %d %s", code, raw)
 	}
@@ -252,6 +292,21 @@ func TestPluginLifecycle(t *testing.T) {
 	}
 	if p["status"] != "disabled" {
 		t.Fatalf("plugin not auto-disabled: %v", p["status"])
+	}
+	auto := e.mustDo(e.admin, http.MethodGet, "/api/admin/audit-logs?action=plugin.auto_disabled", nil, 200)
+	metadata := auto["items"].([]any)[0].(map[string]any)["metadata"].(map[string]any)
+	if metadata["trigger"].(map[string]any)["channelId"] != schID {
+		t.Fatal(metadata)
+	}
+	recent := metadata["recent"].([]any)
+	if len(recent) != 3 {
+		t.Fatal(metadata)
+	}
+	for _, item := range recent {
+		rec := item.(map[string]any)
+		if rec["channelId"] != schID || rec["capability"] != "custom.spin" || rec["kind"] != "timeout" || rec["scheduled"] != false {
+			t.Fatal(rec)
+		}
 	}
 
 	// Export → import round trip creates a draft for the existing plugin.

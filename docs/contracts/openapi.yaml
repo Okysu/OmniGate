@@ -5461,8 +5461,9 @@ paths:
       description: |
         `status` 只能是 `enabled` / `disabled`，`version` 必填（缺失 → `422`，不符 → `409 version_conflict`）。写审计 `plugin.update`。
         停用后：固定到该插件任一版本的渠道立即不再参与数据面路由，手动 / 定时能力执行停止，新建渠道或切换到其版本返回 `409 plugin_disabled`；
-        渠道本身的配置不变，重新启用即恢复。同一插件 5 分钟内发生 3 次资源违规（执行超时或内存看门狗中断）时系统会自动停用它并写审计
-        `plugin.auto_disabled`，需要人工在此重新启用。
+        同一插件 5 分钟内累计 3 次资源违规会自动停用并写入 `plugin.auto_disabled`，由管理员重新启用。
+        后台定时能力查询超时单独写入 `plugin.scheduled_timeout`，模型路由继续可用。内存看门狗中断及其他执行超时仍计入停用阈值。
+        两种审计的 metadata.trigger 为本次触发记录，metadata.recent 为最近最多三条同类记录（含本次），包含渠道、能力或 Hook、版本和时间。
         注意：插件状态缓存在各进程内存中，只在本实例修改时刷新，多实例部署时其他实例要到重启后才感知；
         内置插件（`builtin.*`）不能停用，返回 `409 plugin_builtin`。
       x-required-permission: plugins.manage
@@ -8526,6 +8527,7 @@ components:
         - plugin.reject
         - plugin.update
         - plugin.auto_disabled
+        - plugin.scheduled_timeout
         - plugin.delete
         - channel.plugin_upgrade
         - capability.invoke

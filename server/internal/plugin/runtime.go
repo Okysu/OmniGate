@@ -72,7 +72,6 @@ func (s *Service) Loaded(ctx context.Context, versionID uuid.UUID) (*Loaded, err
 	if _, ok := s.status[l.PluginID]; !ok {
 		s.status[l.PluginID] = status
 	}
-	s.hashOwns[hash] = l.PluginID
 	if l.Approval == "approved" { // only cache final states
 		s.loaded[versionID] = &l
 	}
@@ -110,6 +109,7 @@ func (s *Service) RefreshStatus(ctx context.Context) error {
 
 // ChannelEnv is what a plugin may know about the channel it runs for.
 type ChannelEnv struct {
+	scheduled    bool
 	ID           uuid.UUID
 	Name         string
 	BaseURL      string
@@ -135,6 +135,11 @@ func (l *Loaded) env(ch ChannelEnv, capability string, mocks []engine.MockFetch)
 	}
 	env := &engine.Env{Network: m.Permissions.Network, BaseHost: host, AllowHTTP: ch.AllowPrivate, HTTP: ch.HTTP, Mocks: mocks,
 		Secrets: secrets, UserAgent: ch.UserAgent}
+	trace := violationRecord{ChannelName: ch.Name, Capability: capability, Scheduled: ch.scheduled}
+	if ch.ID != uuid.Nil {
+		trace.ChannelID = ch.ID.String()
+	}
+	env.OnFailure = l.failureReporter(trace)
 	models := ch.Models
 	if models == nil {
 		models = []ModelDefault{}
@@ -208,6 +213,12 @@ func (l *Loaded) CallCapability(ctx context.Context, ch ChannelEnv, name string,
 	}
 	res.OK, res.Output = true, r.Output
 	return res
+}
+
+// CallScheduledCapability marks only executions started by the background scheduler.
+func (l *Loaded) CallScheduledCapability(ctx context.Context, ch ChannelEnv, name string) *CapabilityResult {
+	ch.scheduled = true
+	return l.CallCapability(ctx, ch, name, nil, nil)
 }
 
 func validateOutput(kind string, raw json.RawMessage) string {

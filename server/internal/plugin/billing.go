@@ -214,7 +214,8 @@ func (l *Loaded) computeUnits(ctx context.Context, meter string, usage any, bc B
 	if l.prog == nil {
 		return "", &MeterError{Reason: "unavailable", Message: "插件没有可执行代码"}
 	}
-	r, err := l.prog.Call(ctx, &engine.Env{Pure: true}, []string{"billing", "meters", meter, "computeUnits"}, timeout, usage, bc)
+	env := &engine.Env{Pure: true, OnFailure: l.failureReporter(violationRecord{ChannelID: bc.ChannelID})}
+	r, err := l.prog.Call(ctx, env, []string{"billing", "meters", meter, "computeUnits"}, timeout, usage, bc)
 	if err != nil {
 		var pe *engine.Error
 		if errors.As(err, &pe) {

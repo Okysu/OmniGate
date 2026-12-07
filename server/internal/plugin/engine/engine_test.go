@@ -130,11 +130,11 @@ func TestCapabilityFetchAndSecrets(t *testing.T) {
 
 func TestLimitsAndErrors(t *testing.T) {
 	var violations atomic.Int32
-	e, p := program(t, engine.Config{HeapLimit: 64 << 20, OnViolation: func(string, string) { violations.Add(1) }})
+	e, p := program(t, engine.Config{HeapLimit: 64 << 20})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go e.RunWatchdog(ctx)
-	env := &engine.Env{}
+	env := &engine.Env{OnFailure: func(string, []string) { violations.Add(1) }}
 
 	start := time.Now()
 	_, err := p.Call(context.Background(), env, []string{"capabilities", "loop"}, 100*time.Millisecond)

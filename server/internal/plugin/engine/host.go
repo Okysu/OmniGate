@@ -50,6 +50,9 @@ type MockFetch struct {
 
 // Env is the host environment for one call.
 type Env struct {
+	// OnFailure receives classified resource failures for this invocation only.
+	// It is host metadata and is never exposed to JavaScript.
+	OnFailure func(kind string, path []string)
 	Network   []string          // allowed hosts ("$baseUrl" resolved via BaseHost; "*.x.com")
 	BaseHost  string            // host of the channel baseUrl
 	AllowHTTP bool              // plain http allowed (private-network channels)
@@ -78,15 +81,17 @@ type FetchRecord struct {
 }
 
 type callState struct {
-	ctx       context.Context
-	e         *Engine
-	vm        *goja.Runtime
-	env       *Env
-	nonce     string
-	handles   map[string]string // handle -> plaintext
-	logs      []LogLine
-	fetches   []FetchRecord
-	maxOutput int
+	path          []string
+	fetchTimedOut bool
+	ctx           context.Context
+	e             *Engine
+	vm            *goja.Runtime
+	env           *Env
+	nonce         string
+	handles       map[string]string // handle -> plaintext
+	logs          []LogLine
+	fetches       []FetchRecord
+	maxOutput     int
 }
 
 func newCallState(ctx context.Context, e *Engine, vm *goja.Runtime, env *Env) *callState {
@@ -285,6 +290,7 @@ func (cs *callState) stringify(v goja.Value) (json.RawMessage, error) {
 // awaiting a returned promise (host functions are synchronous, so promises
 // are settled by the time the call returns).
 func (cs *callState) invoke(ent *vmEntry, path []string, args ...any) (out json.RawMessage, err error) {
+	cs.path = path
 	fn, this := lookup(ent.vm, ent.plugin, path)
 	if fn == nil {
 		return nil, &Error{Kind: "missing", Message: "插件没有实现 " + strings.Join(path, ".")}
@@ -503,6 +509,7 @@ func (cs *callState) do(method string, u *url.URL, opts fetchOpts, body []byte) 
 	}
 	resp, err := cs.env.HTTP.Do(req)
 	if err != nil {
+		cs.noteFetchTimeout(ctx, err)
 		if ctx.Err() != nil {
 			return 0, nil, nil, errors.New("请求超时")
 		}
@@ -511,6 +518,7 @@ func (cs *callState) do(method string, u *url.URL, opts fetchOpts, body []byte) 
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, cs.e.cfg.MaxFetchBody+1))
 	if err != nil {
+		cs.noteFetchTimeout(ctx, err)
 		return resp.StatusCode, nil, nil, errors.New("读取响应失败")
 	}
 	if int64(len(b)) > cs.e.cfg.MaxFetchBody {
@@ -521,6 +529,13 @@ func (cs *callState) do(method string, u *url.URL, opts fetchOpts, body []byte) 
 		h[strings.ToLower(k)] = strings.Join(v, ", ")
 	}
 	return resp.StatusCode, h, b, nil
+}
+
+func (cs *callState) noteFetchTimeout(ctx context.Context, err error) {
+	var timeout interface{ Timeout() bool }
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		cs.fetchTimedOut = true
+	}
 }
 
 func hostAllowed(host string, network []string, baseHost string) bool {

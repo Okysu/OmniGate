@@ -27,8 +27,6 @@ type Config struct {
 	MaxFetches    int           // og.fetch calls per execution
 	MaxFetchBody  int64         // bytes read per og.fetch response
 	LoadTimeout   time.Duration // time allowed for top-level module code
-	// OnViolation is called after a timeout or memory interrupt.
-	OnViolation func(programKey, kind string)
 }
 
 func (c *Config) defaults() {
@@ -351,7 +349,9 @@ func (p *Program) run(ctx context.Context, env *Env, timeout time.Duration, fn f
 	untrack := p.e.track(x)
 	cs := newCallState(ctx, p.e, ent.vm, env)
 	cs.bind()
+	fired := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
+		defer close(fired)
 		kind := "timeout"
 		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			kind = "cancelled"
@@ -359,17 +359,13 @@ func (p *Program) run(ctx context.Context, env *Env, timeout time.Duration, fn f
 		ent.vm.Interrupt(&interrupt{kind: kind})
 	})
 	out, err := fn(ent, cs)
-	stop()
+	if !stop() {
+		<-fired
+	}
 	untrack()
 	ent.uses++
-	interrupted := false
 	var perr *Error
-	if errors.As(err, &perr) && (perr.Kind == "timeout" || perr.Kind == "memory" || perr.Kind == "cancelled") {
-		interrupted = true
-		if perr.Kind != "cancelled" && p.e.cfg.OnViolation != nil {
-			p.e.cfg.OnViolation(p.key, perr.Kind)
-		}
-	}
+	interrupted := errors.As(err, &perr) && (perr.Kind == "timeout" || perr.Kind == "memory" || perr.Kind == "cancelled")
 	ent.vm.ClearInterrupt()
 	_ = ent.vm.Set("og", ent.vm.NewObject())
 	if interrupted {
@@ -378,6 +374,14 @@ func (p *Program) run(ctx context.Context, env *Env, timeout time.Duration, fn f
 		p.release(ent, true)
 	}
 	res := &Result{Output: out, Logs: cs.logs, Fetches: cs.fetches, DurationMs: time.Since(start).Milliseconds()}
+	if cs.env.OnFailure != nil {
+		switch {
+		case interrupted && perr.Kind != "cancelled":
+			cs.env.OnFailure(perr.Kind, cs.path)
+		case perr != nil && perr.Kind == "exception" && cs.fetchTimedOut && ctx.Err() != context.Canceled:
+			cs.env.OnFailure("fetch_timeout", cs.path)
+		}
+	}
 	if res.Logs == nil {
 		res.Logs = []LogLine{}
 	}

@@ -30,13 +30,13 @@ export default definePlugin({
   pure() { return [typeof og.fetch, typeof og.storage, typeof og.secret, typeof og.log.info, og.crypto.sha256("a")] },
 })`
 
-func sessionProgram(t *testing.T, onViolation func(string, string)) *engine.Program {
+func sessionProgram(t *testing.T) *engine.Program {
 	t.Helper()
 	bundle, ds := plugin.Compile(map[string]string{"src/index.ts": sessionSrc}, "src/index.ts")
 	if bundle == "" {
 		t.Fatalf("compile: %+v", ds)
 	}
-	e := engine.New(engine.Config{OnViolation: onViolation}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e := engine.New(engine.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	p, err := e.Program("session", bundle)
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func sessionProgram(t *testing.T, onViolation func(string, string)) *engine.Prog
 }
 
 func TestSessionKeepsStateAndDecodesSplitUTF8(t *testing.T) {
-	p := sessionProgram(t, nil)
+	p := sessionProgram(t)
 	ctx := context.Background()
 	s, err := p.NewSession(ctx, &engine.Env{}, time.Second)
 	if err != nil {
@@ -80,17 +80,20 @@ func TestSessionKeepsStateAndDecodesSplitUTF8(t *testing.T) {
 	if err != nil || string(out) != "[195,169]" {
 		t.Fatalf("encode = %s %v", out, err)
 	}
-	if s.Used() <= 0 {
-		t.Fatal("used time not tracked")
+	// A few short calls can all fall inside one clock tick on Windows.
+	before := s.Used()
+	if _, err := s.Call(ctx, []string{"parseStream"}, time.Second, 0, engine.Bytes("spin"), engine.State); err != nil || s.Used() <= before {
+		t.Fatalf("timed call: used %s → %s, error %v", before, s.Used(), err)
 	}
 }
 
 func TestSessionPerCallTimeoutAndBudget(t *testing.T) {
 	var violations atomic.Int32
-	p := sessionProgram(t, func(string, string) { violations.Add(1) })
+	p := sessionProgram(t)
+	env := &engine.Env{OnFailure: func(string, []string) { violations.Add(1) }}
 	ctx := context.Background()
 
-	s, _ := p.NewSession(ctx, &engine.Env{}, 5*time.Second)
+	s, _ := p.NewSession(ctx, env, 5*time.Second)
 	_, err := s.Call(ctx, []string{"parseStream"}, 50*time.Millisecond, 0, engine.Bytes("loop"), engine.State)
 	var pe *engine.Error
 	if !asEngineErr(err, &pe) || pe.Kind != "timeout" || !strings.Contains(pe.Message, "单次调用") {
@@ -102,7 +105,7 @@ func TestSessionPerCallTimeoutAndBudget(t *testing.T) {
 	s.Close()
 
 	// Each call stays below the per-call limit, the sum exceeds the budget.
-	s, _ = p.NewSession(ctx, &engine.Env{}, 100*time.Millisecond)
+	s, _ = p.NewSession(ctx, env, 100*time.Millisecond)
 	defer s.Close()
 	var last error
 	calls := 0
@@ -120,7 +123,7 @@ func TestSessionPerCallTimeoutAndBudget(t *testing.T) {
 }
 
 func TestPureEnvHidesHostAccess(t *testing.T) {
-	p := sessionProgram(t, nil)
+	p := sessionProgram(t)
 	r, err := p.Call(context.Background(), &engine.Env{Pure: true, Secrets: map[string]string{"apiKey": "x"}}, []string{"pure"}, 50*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
