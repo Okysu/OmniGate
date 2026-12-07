@@ -124,17 +124,20 @@ func TestGroupEnrollmentAndBenefits(t *testing.T) {
 		{"key": "number", "kind": "text", "label": "学号", "required": true, "unique": true, "pattern": "[A-Za-z0-9][0-9]{8}"},
 		{"key": "contact", "kind": "email", "label": "联系邮箱", "required": false},
 	}
-	cfg := map[string]any{"version": 0, "enabled": true, "reviewerIds": []string{reviewer, e.userID(dave)}, "fields": fields}
+	cfg := map[string]any{"version": 0, "enabled": true, "reviewerIds": []string{reviewer, e.userID(dave), student}, "fields": fields}
 	e.mustDo(bob, "PUT", admin+"/enrollment", cfg, 403)
 	e.mustDo(e.admin, "PUT", admin+"/enrollment", cfg, 200)
 	e.mustDo(e.admin, "PUT", admin+"/enrollment", cfg, 409)
 	settings := e.mustDo(e.admin, "GET", admin+"/welfare", nil, 200)["form"].(map[string]any)
-	if ids := settings["reviewerIds"].([]any); len(ids) != 2 || ids[0] != reviewer || ids[1] != e.userID(dave) {
+	if ids := settings["reviewerIds"].([]any); len(ids) != 3 || ids[0] != reviewer {
 		t.Fatal(settings)
 	}
-	e.mustDo(dave, "GET", "/api/groups/"+other+"/applications", nil, 403)
-	if rows := e.mustDo(dave, "GET", "/api/groups/review-assignments", nil, 200)["items"].([]any); len(rows) != 1 || rows[0].(map[string]any)["id"] != group {
-		t.Fatal(rows)
+	for _, assigned := range []*client{bob, dave, e.carol} {
+		e.mustDo(assigned, "GET", "/api/groups/"+other+"/applications", nil, 403)
+		e.mustDo(assigned, "GET", "/api/groups/"+group+"/applications", nil, 200)
+		if rows := e.mustDo(assigned, "GET", "/api/groups/review-assignments", nil, 200)["items"].([]any); len(rows) != 1 || rows[0].(map[string]any)["id"] != group {
+			t.Fatal(rows)
+		}
 	}
 	e.mustDo(e.admin, "PUT", admin+"/enrollment", map[string]any{"version": 1, "enabled": true, "reviewerId": reviewer, "fields": fields}, 422)
 	e.mustDo(e.carol, "GET", join, nil, 200)
@@ -253,6 +256,7 @@ func TestGroupEnrollmentAndBenefits(t *testing.T) {
 	cfg["version"] = 1
 	e.mustDo(e.admin, "PUT", admin+"/enrollment", cfg, 200)
 	e.mustDo(dave, "GET", "/api/groups/"+group+"/applications", nil, 403)
+	e.mustDo(e.carol, "GET", "/api/groups/"+group+"/applications", nil, 403)
 	if s["id"] != orig["id"] || s["status"] != "active" || s["endsAt"] == orig["endsAt"] {
 		t.Fatal(s)
 	}
