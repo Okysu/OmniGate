@@ -48,7 +48,7 @@ func (o *oidcProvider) verifyMicrosoftToken(ctx context.Context, raw string) (*o
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Microsoft signing keys: status %d", resp.StatusCode)
+		return nil, fmt.Errorf("fetching Microsoft signing keys: status %d", resp.StatusCode)
 	}
 	var keys struct {
 		Keys []json.RawMessage `json:"keys"`
