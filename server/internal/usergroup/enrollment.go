@@ -12,6 +12,7 @@ import (
 	"omnigate/internal/apperr"
 	"omnigate/internal/auth"
 	"omnigate/internal/authz"
+	"omnigate/internal/money"
 	"omnigate/internal/platform/db"
 	"omnigate/internal/platform/httpx"
 	"omnigate/internal/subscription"
@@ -54,6 +55,7 @@ func (h *Handler) enrollmentAdmin(r chi.Router) {
 	admin.Get("/groups/{id}/welfare", endpoint(h.groupSettings))
 	admin.Put("/groups/{id}/enrollment", endpoint(h.saveForm))
 	admin.Post("/groups/{id}/group-plan", endpoint(h.configurePlan))
+	admin.Put("/groups/{id}/monthly-credit", endpoint(h.configureCredit))
 }
 func (h *Handler) EnrollmentRoutes(r chi.Router) {
 	r.Get("/groups/{id}/join", endpoint(h.joinForm))
@@ -76,12 +78,51 @@ func (h *Handler) groupSettings(r *http.Request, g uuid.UUID) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	var amount int64
+	if err := h.svc.pool.QueryRow(ctx, `SELECT monthly_credit_nano FROM user_groups WHERE id=$1`, g).Scan(&amount); err != nil {
+		if db.IsNoRows(err) {
+			return nil, apperr.NotFound("用户组")
+		}
+		return nil, err
+	}
 	rows, err := h.svc.pool.Query(ctx, `SELECT plan_id FROM group_plans WHERE group_id=$1 ORDER BY plan_id`, g)
 	if err != nil {
 		return nil, err
 	}
 	ids, err := db.CollectRows[uuid.UUID](rows)
-	return map[string]any{"form": form, "plans": ids}, err
+	return map[string]any{"form": form, "plans": ids, "monthlyCredit": money.Amount(amount).String()}, err
+}
+func (h *Handler) configureCredit(r *http.Request, g uuid.UUID) (any, error) {
+	var b struct {
+		Amount   string `json:"amount"`
+		Previous string `json:"previous"`
+	}
+	if err := httpx.DecodeJSON(r, &b); err != nil {
+		return nil, err
+	}
+	amount, err := money.Parse(b.Amount)
+	if err != nil || amount < 0 {
+		return nil, fieldError("请输入有效的非负赠金金额")
+	}
+	previous, err := money.Parse(b.Previous)
+	if err != nil || previous < 0 {
+		return nil, fieldError("缺少原赠金金额，请刷新后重试")
+	}
+	ctx := r.Context()
+	err = db.InTx(ctx, h.svc.pool, func(tx db.Tx) error {
+		if err := lockGroup(ctx, tx, g); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE user_groups SET monthly_credit_nano=$2 WHERE id=$1 AND monthly_credit_nano=$3`, g, int64(amount), int64(previous))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return apperr.VersionConflict()
+		}
+		return h.svc.record(ctx, tx, auth.PrincipalFrom(ctx), MetaOf(r), "group.monthly_credit_config", "user_group", g.String(), map[string]any{"before": previous.String(), "after": amount.String()})
+	})
+	return map[string]string{"monthlyCredit": amount.String()}, err
 }
 func (h *Handler) saveForm(r *http.Request, g uuid.UUID) (any, error) {
 	var f enrollment

@@ -2,7 +2,7 @@
 import type { Plan, Subscription, SubscriptionStatus, User } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Ban, CalendarClock, CalendarPlus, MoreHorizontal, Plus, RefreshCw, RotateCcw, UserRound, X } from '@lucide/vue'
+import { Ban, CalendarClock, CalendarPlus, MoreHorizontal, Plus, RefreshCw, RotateCcw, SlidersHorizontal, UserRound, X } from '@lucide/vue'
 import { useIntervalFn, useNow } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -469,6 +469,7 @@ function planLabel(id: string): string {
                         重置额度
                       </DropdownMenuItem>
                       <DropdownMenuItem @select="openAdjustQuota(s)">
+                        <SlidersHorizontal />
                         调整上限 / 余量
                       </DropdownMenuItem>
                       <DropdownMenuItem @select="openExtend(s)">

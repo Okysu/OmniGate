@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { UserGroup } from '@/lib/types'
 import { computed, onMounted, ref } from 'vue'
-import { MoreHorizontal, Pencil, Plus, RefreshCw, Star, Trash2, UsersRound } from '@lucide/vue'
+import { Gift, MoreHorizontal, Pencil, Plus, RefreshCw, Star, Trash2, UsersRound } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -209,6 +209,7 @@ const defaultName = computed(() => store.defaultGroup?.name ?? '默认')
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem v-if="auth.can('billing.manage')" @select="welfareGroup = g; welfareOpen = true">
+                        <Gift />
                         入组与福利
                       </DropdownMenuItem>
                       <DropdownMenuItem @select="openEdit(g)">

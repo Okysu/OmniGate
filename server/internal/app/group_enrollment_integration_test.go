@@ -5,11 +5,85 @@ import (
 	"github.com/google/uuid"
 	"log/slog"
 	"omnigate/internal/audit"
+	"omnigate/internal/billing"
+	"omnigate/internal/money"
 	"omnigate/internal/subscription"
 	"omnigate/internal/usergroup"
 	"testing"
 	"time"
 )
+
+func TestGroupMonthlyCreditWithMultiplePlans(t *testing.T) {
+	e := setupGateway(t)
+	ctx := context.Background()
+	group := e.newGroup(map[string]any{"name": "月度福利组"})
+	other := e.newGroup(map[string]any{"name": "其他组"})
+	admin := "/api/admin/groups/" + group
+	uid := uuid.MustParse(e.userID(e.carol))
+	svc := billing.NewService(e.pool, nil, slog.Default())
+	before, err := svc.GetWallet(ctx, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.moveUser(uid.String(), group)
+	var plans []string
+	for _, name := range []string{"编程福利", "图像福利"} {
+		plan := e.mustDo(e.admin, "POST", "/api/admin/billing/plans", map[string]any{
+			"name": name, "duration": "30d", "hidden": true, "models": []string{"m1"},
+			"rules": []map[string]any{{"id": "total", "meter": "requests", "window": map[string]any{"kind": "lifetime"}, "limit": "10"}},
+		}, 201)["id"].(string)
+		e.mustDo(e.admin, "POST", admin+"/group-plan", map[string]any{"planId": plan, "enable": true}, 200)
+		plans = append(plans, plan)
+	}
+	settings := e.mustDo(e.admin, "GET", admin+"/welfare", nil, 200)
+	if len(settings["plans"].([]any)) != 2 || settings["monthlyCredit"] != "0" {
+		t.Fatal(settings)
+	}
+	credit := func(c *client, amount, previous string, code int) {
+		e.mustDo(c, "PUT", admin+"/monthly-credit", map[string]string{"amount": amount, "previous": previous}, code)
+	}
+	credit(e.carol, "5", "0", 403)
+	credit(e.admin, "-1", "0", 422)
+	credit(e.admin, "5.25", "0", 200)
+	credit(e.admin, "10", "0", 409)
+	// 23:59 Beijing on the last day of the month.
+	at := time.Date(2030, 1, 31, 15, 59, 0, 0, time.UTC)
+	check := func(now time.Time, expected string) {
+		t.Helper()
+		if err := svc.RefreshGroupCredits(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		w, err := svc.GetWallet(ctx, uid)
+		if err != nil || w.Balance-before.Balance != money.MustParse(expected) {
+			t.Fatalf("balance %v, expected increase %s: %v", w, expected, err)
+		}
+	}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- svc.RefreshGroupCredits(ctx, at) }()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(at, "5.25")
+	credit(e.admin, "7", "5.25", 200)
+	e.moveUser(uid.String(), other)
+	e.moveUser(uid.String(), group)
+	check(at, "5.25")
+	e.moveUser(uid.String(), other)
+	check(at.Add(time.Minute), "5.25")
+	e.moveUser(uid.String(), group)
+	check(at.Add(time.Minute), "12.25")
+	e.mustDo(e.admin, "POST", admin+"/group-plan", map[string]any{"planId": plans[0], "enable": false}, 200)
+	var active int
+	if err := e.pool.QueryRow(ctx, `SELECT COUNT(*) FROM subscriptions WHERE user_id=$1 AND plan_id=$2 AND benefit_group_id=$3 AND status='active'`, uid, plans[1], group).Scan(&active); err != nil || active != 1 {
+		t.Fatalf("remaining plan count %d: %v", active, err)
+	}
+	credit(e.admin, "0", "7", 200)
+	check(at.AddDate(0, 2, 0), "12.25")
+}
 
 func TestGroupEnrollmentAndBenefits(t *testing.T) {
 	e := setupGateway(t)

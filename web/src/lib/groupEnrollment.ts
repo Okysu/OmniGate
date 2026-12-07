@@ -37,7 +37,8 @@ export interface PlanImpact { members: number, adopted: number, created: number,
 const path = (id: string) => `/api/groups/${encodeURIComponent(id)}`
 const admin = (id: string) => `/api/admin/groups/${encodeURIComponent(id)}`
 export const enrollmentApi = {
-  settings: (id: string) => api.get<{ form: GroupForm, plans: string[] }>(admin(id) + '/welfare'),
+  settings: (id: string) => api.get<{ form: GroupForm, plans: string[], monthlyCredit: string }>(admin(id) + '/welfare'),
+  credit: (id: string, amount: string, previous: string) => api.put<{monthlyCredit: string}>(admin(id) + '/monthly-credit', {amount, previous}),
   save: (id: string, form: GroupForm) => api.put(admin(id) + '/enrollment', form),
   plan: (id: string, planId: string, enable: boolean, adopt: boolean, preview: boolean) => api.post<PlanImpact>(admin(id) + '/group-plan', { planId, enable, adopt, preview }),
   form: (id: string) => api.get<JoinForm>(path(id) + '/join'),
