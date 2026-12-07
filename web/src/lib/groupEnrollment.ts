@@ -1,4 +1,11 @@
 import { api } from './api'
+import type { QuotaRule } from './types'
+
+export interface JoinBenefits {
+  name: string
+  monthlyCredit: string
+  plans: { name: string, duration: string, models: string[], rules: QuotaRule[] }[]
+}
 
 export interface FormField {
   key: string
@@ -38,6 +45,7 @@ export interface PlanImpact { members: number, adopted: number, created: number,
 const path = (id: string) => `/api/groups/${encodeURIComponent(id)}`
 const admin = (id: string) => `/api/admin/groups/${encodeURIComponent(id)}`
 export const enrollmentApi = {
+  benefits: (id: string) => api.get<JoinBenefits>(`/api/public/groups/${encodeURIComponent(id)}/join`),
   settings: (id: string) => api.get<{ form: GroupForm, plans: string[], monthlyCredit: string }>(admin(id) + '/welfare'),
   credit: (id: string, amount: string, previous: string) => api.put<{monthlyCredit: string}>(admin(id) + '/monthly-credit', {amount, previous}),
   save: (id: string, form: GroupForm) => api.put(admin(id) + '/enrollment', form),

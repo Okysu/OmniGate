@@ -39,7 +39,6 @@ const placeholderRoutes: RouteRecordRaw[] = NAV_ITEMS
 
 /** Every authenticated page, relative to {@link CONSOLE_BASE}. */
 const consoleRoutes: RouteRecordRaw[] = [
-  { path: 'join/:id', name: 'group-join', component: () => import('@/views/benefits/GroupJoinView.vue'), meta: { title: '入组申请' } },
   { path: 'groups/:id/review', name: 'group-review', component: () => import('@/views/benefits/GroupReviewView.vue'), meta: { title: '入组审核' } },
   { path: 'admin/control', name: 'control', component: () => import('@/views/admin/ControlView.vue'), meta: { title: '管控系统', permission: 'settings.write' } },
   {
@@ -229,6 +228,8 @@ const consoleRoutes: RouteRecordRaw[] = [
 ]
 
 const routes: RouteRecordRaw[] = [
+  { path: '/join/:id', name: 'group-join', component: () => import('@/views/benefits/GroupJoinView.vue'), meta: { title: '入组申请', public: true } },
+  { path: '/console/join/:id', redirect: to => ({ name: 'group-join', params: { id: to.params.id }, query: to.query, hash: to.hash }) },
   { path: '/benefits/:id', name: 'benefit-campaign', component: () => import('@/views/benefits/CampaignLanding.vue'), meta: { title: '福利活动', public: true } },
   {
     path: '/',

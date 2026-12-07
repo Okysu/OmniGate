@@ -45,6 +45,24 @@ func TestGroupMonthlyCreditWithMultiplePlans(t *testing.T) {
 	credit(e.carol, "5", "0", 403)
 	credit(e.admin, "-1", "0", 422)
 	credit(e.admin, "5.25", "0", 200)
+	guest := e.h.newClient()
+	landing := "/api/public/groups/" + group + "/join"
+	e.mustDo(guest, "GET", landing, nil, 404)
+	e.mustDo(e.admin, "PUT", admin+"/enrollment", map[string]any{
+		"version": 0, "enabled": true, "reviewerId": uid, "fields": []any{},
+	}, 200)
+	info := e.mustDo(guest, "GET", landing, nil, 200)
+	offers := info["plans"].([]any)
+	if len(info) != 3 || info["name"] != "月度福利组" || info["monthlyCredit"] != "5.25" || len(offers) != 2 {
+		t.Fatal(info)
+	}
+	for _, offer := range offers {
+		p := offer.(map[string]any)
+		if p["duration"] != "30d" || p["models"].([]any)[0] != "m1" || p["rules"].([]any)[0].(map[string]any)["limit"] != "10" {
+			t.Fatal(p)
+		}
+	}
+	e.mustDo(guest, "POST", "/api/groups/"+group+"/join", map[string]any{}, 401)
 	credit(e.admin, "10", "0", 409)
 	// 23:59 Beijing on the last day of the month.
 	at := time.Date(2030, 1, 31, 15, 59, 0, 0, time.UTC)
@@ -77,6 +95,9 @@ func TestGroupMonthlyCreditWithMultiplePlans(t *testing.T) {
 	e.moveUser(uid.String(), group)
 	check(at.Add(time.Minute), "12.25")
 	e.mustDo(e.admin, "POST", admin+"/group-plan", map[string]any{"planId": plans[0], "enable": false}, 200)
+	if items := e.mustDo(guest, "GET", landing, nil, 200)["plans"].([]any); len(items) != 1 {
+		t.Fatal(items)
+	}
 	var active int
 	if err := e.pool.QueryRow(ctx, `SELECT COUNT(*) FROM subscriptions WHERE user_id=$1 AND plan_id=$2 AND benefit_group_id=$3 AND status='active'`, uid, plans[1], group).Scan(&active); err != nil || active != 1 {
 		t.Fatalf("remaining plan count %d: %v", active, err)

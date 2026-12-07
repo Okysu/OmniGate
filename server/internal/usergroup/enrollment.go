@@ -58,6 +58,51 @@ func (h *Handler) enrollmentAdmin(r chi.Router) {
 	admin.Post("/groups/{id}/group-plan", endpoint(h.configurePlan))
 	admin.Put("/groups/{id}/monthly-credit", endpoint(h.configureCredit))
 }
+func (h *Handler) PublicEnrollmentRoutes(r chi.Router) {
+	r.Get("/public/groups/{id}/join", endpoint(h.joinBenefits))
+}
+
+type joinBenefitPlan struct {
+	Name     string              `json:"name"`
+	Duration string              `json:"duration"`
+	Models   []string            `json:"models"`
+	Rules    []subscription.Rule `json:"rules"`
+}
+
+func (h *Handler) joinBenefits(r *http.Request, g uuid.UUID) (any, error) {
+	ctx := r.Context()
+	var name string
+	var credit int64
+	err := h.svc.pool.QueryRow(ctx, `SELECT g.name,g.monthly_credit_nano
+		FROM user_groups g JOIN group_enrollment e ON e.group_id=g.id
+		WHERE g.id=$1 AND e.enabled`, g).Scan(&name, &credit)
+	if db.IsNoRows(err) {
+		return nil, apperr.NotFound("入组申请")
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := h.svc.pool.Query(ctx, `SELECT p.name,p.duration,p.models,p.rules FROM group_plans gp
+		JOIN plans p ON p.id=gp.plan_id JOIN group_enrollment e ON e.group_id=gp.group_id
+		WHERE gp.group_id=$1 AND e.enabled AND p.status='active' ORDER BY p.name,p.id`, g)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	plans := []joinBenefitPlan{}
+	for rows.Next() {
+		var plan joinBenefitPlan
+		if err := rows.Scan(&plan.Name, &plan.Duration, &plan.Models, &plan.Rules); err != nil {
+			return nil, err
+		}
+		for i := range plan.Rules {
+			plan.Rules[i].PluginVersionID = nil
+		}
+		plans = append(plans, plan)
+	}
+	return map[string]any{"name": name, "monthlyCredit": money.Amount(credit).String(), "plans": plans}, rows.Err()
+}
+
 func (h *Handler) EnrollmentRoutes(r chi.Router) {
 	r.Get("/groups/{id}/join", endpoint(h.joinForm))
 	r.Post("/groups/{id}/join", endpoint(h.apply))
