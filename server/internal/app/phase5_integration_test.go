@@ -360,6 +360,8 @@ func TestModelPlaza(t *testing.T) {
 		"rules": []map[string]any{{"id": "r", "label": "r", "meter": "requests", "window": map[string]any{"kind": "period", "every": "1d"}, "limit": "100"}}}, 201)
 	archived := e.mustDo(e.admin, http.MethodPost, "/api/admin/billing/plans", map[string]any{"name": "Old", "duration": "30d", "models": []string{"pub-chat"}, "status": "archived",
 		"rules": []map[string]any{{"id": "r", "label": "r", "meter": "requests", "window": map[string]any{"kind": "period", "every": "1d"}, "limit": "100"}}}, 201)
+	benefit := e.mustDo(e.admin, http.MethodPost, "/api/admin/billing/plans", map[string]any{"name": "Member benefit", "duration": "7d", "models": []string{"pub-chat"}, "hidden": true,
+		"rules": []map[string]any{{"id": "r", "label": "r", "meter": "requests", "window": map[string]any{"kind": "period", "every": "1d"}, "limit": "100"}}}, 201)
 	e.mustDo(e.admin, http.MethodPut, "/api/admin/model-info/pub-chat", map[string]any{"displayName": "Pub Chat", "vendor": "OpenAI", "tags": []string{"chat"},
 		"contextWindow": 64000, "capabilities": map[string]any{"tools": true}, "sortOrder": 5}, 201)
 	e.mustDo(e.admin, http.MethodPut, "/api/admin/model-info/hidden-model", map[string]any{"hidden": true}, 201)
@@ -418,7 +420,7 @@ func TestModelPlaza(t *testing.T) {
 	for _, p := range pc["plans"].([]any) {
 		plans = append(plans, p.(map[string]any)["id"].(string))
 	}
-	if strings.Join(plans, ",") != planAll["id"].(string)+","+planChat["id"].(string) || strings.Contains(raw, archived["id"].(string)) {
+	if strings.Join(plans, ",") != planAll["id"].(string)+","+planChat["id"].(string) || strings.Contains(raw, archived["id"].(string)) || strings.Contains(raw, benefit["id"].(string)) {
 		t.Fatalf("plans = %v", pc["plans"])
 	}
 	claude := items["pub-claude"]
@@ -447,7 +449,7 @@ func TestModelPlaza(t *testing.T) {
 	}
 
 	// My models: every callable model with tier counts.
-	e.mustDo(e.admin, http.MethodPost, "/api/admin/billing/subscriptions", map[string]any{"userId": carolID, "planId": planChat["id"], "periods": 1}, 201)
+	e.mustDo(e.admin, http.MethodPost, "/api/admin/billing/subscriptions", map[string]any{"userId": carolID, "planId": benefit["id"], "periods": 1}, 201)
 	code, out, raw = get(e.carol, "/api/plaza/mine")
 	if code != 200 || strings.Contains(raw, "SECRET") {
 		t.Fatalf("mine = %d %s", code, raw)
@@ -466,7 +468,7 @@ func TestModelPlaza(t *testing.T) {
 			t.Errorf("%s sources = %s, want %s", m, got, want)
 		}
 	}
-	if sub := mine["pub-chat"]["subscription"].(map[string]any); sub["planName"] != "Chat" || sub["id"] == nil {
+	if sub := mine["pub-chat"]["subscription"].(map[string]any); sub["planName"] != benefit["name"] || sub["id"] == nil {
 		t.Fatalf("pub-chat subscription = %v", sub)
 	}
 	if mine["vip-model"]["subscription"] != nil || mine["pub-chat"]["price"] == nil ||

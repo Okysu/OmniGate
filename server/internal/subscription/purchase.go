@@ -67,10 +67,13 @@ func PlanTx(ctx context.Context, q db.Querier, id uuid.UUID, now time.Time, lock
 	return p, err
 }
 
+// publicPlanFilter is shared by the store and the model plaza.
+const publicPlanFilter = "p.status = 'active' AND p.hidden = false"
+
 // ActivePlansTx returns the active plans in catalog order (newest first, as
 // GET /api/plans).
 func ActivePlansTx(ctx context.Context, q db.Querier, now time.Time) ([]*Plan, error) {
-	rows, err := q.Query(ctx, `SELECT `+planCols+` FROM plans p WHERE p.status = 'active' AND p.hidden = false
+	rows, err := q.Query(ctx, `SELECT `+planCols+` FROM plans p WHERE `+publicPlanFilter+`
 		ORDER BY p.created_at DESC, p.id DESC`, dbTime(now))
 	if err != nil {
 		return nil, err

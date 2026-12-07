@@ -35,7 +35,7 @@ type Prices interface {
 
 // Plans supplies plans and subscriptions (subscription.Service).
 type Plans interface {
-	ActivePlans(ctx context.Context) ([]subscription.PlanCoverage, error)
+	PublicPlans(ctx context.Context) ([]subscription.PlanCoverage, error)
 	LiveSubscriptions(ctx context.Context, userID uuid.UUID, now time.Time) ([]*subscription.Subscription, error)
 }
 
@@ -340,7 +340,7 @@ func (h *Handler) loadCatalog(ctx context.Context) (*catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	plans, err := h.plans.ActivePlans(ctx)
+	plans, err := h.plans.PublicPlans(ctx)
 	if err != nil {
 		return nil, err
 	}

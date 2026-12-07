@@ -895,9 +895,9 @@ type PlanCoverage struct {
 // Covers reports whether the plan covers model.
 func (p PlanCoverage) Covers(model string) bool { return covers(p.Models, model) }
 
-// ActivePlans returns every active plan, oldest first.
-func (s *Service) ActivePlans(ctx context.Context) ([]PlanCoverage, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name, models FROM plans WHERE status = $1 ORDER BY created_at, id`, PlanActive)
+// PublicPlans returns plans visible in the store, oldest first.
+func (s *Service) PublicPlans(ctx context.Context) ([]PlanCoverage, error) {
+	rows, err := s.pool.Query(ctx, `SELECT p.id, p.name, p.models FROM plans p WHERE `+publicPlanFilter+` ORDER BY p.created_at, p.id`)
 	if err != nil {
 		return nil, err
 	}

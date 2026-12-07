@@ -82,7 +82,7 @@ interface PlazaModel {
   price: {                           // 当前生效的售价（结算币种）；null = 未定价（不收费）
     inputPerM: string; outputPerM: string; cacheReadPerM: string | null; cacheWritePerM: string | null
   } | null
-  plans: Array<{ id: string; name: string }>   // 覆盖该模型的 active 套餐（套餐 models 为空即覆盖全部模型）
+  plans: Array<{ id: string; name: string }>   // 覆盖该模型且在购买页公开展示的套餐（套餐 models 为空即覆盖全部模型）
 }
 ```
 
@@ -127,7 +127,7 @@ interface PlazaModel {
 | 模型资料审计 | `model_info.update`、`model_info.delete` | `model_info.update` 的 `metadata` 为 `{created, before, after}`（新建时 `before` 为 null）；`model_info.delete` 为 `{before}`。 |
 | 广场 `price` | `cacheReadPerM` / `cacheWritePerM` 可为 null | 价格表不区分“未设置”与 0，缓存单价为 0 时返回 null；每次请求固定费用（`perRequest`）不在广场中显示。 |
 | 广场 `protocols` | 三种协议，openai 渠道另有 embeddings | 平台广场看 global platform 渠道，“我的模型”看该用户可用的全部渠道：其中有 `openai` 渠道时追加 `openai.embeddings`。顺序固定为 `openai.chat`、`openai.responses`、`anthropic.messages`、`openai.embeddings`。 |
-| 广场 `plans` | 覆盖该模型的 active 套餐 | 按套餐创建时间排序；已归档的套餐不显示。 |
+| 广场 `plans` | 覆盖该模型且在购买页公开展示的套餐 | 仅含 active 且未隐藏的套餐，按创建时间排序。 |
 | 广场 `displayName` | — | 没有资料或显示名为空时为 `""`（由前端回退为模型名）。 |
 | 广场的渠道范围 | 已启用渠道 | 只计入已启用、且固定的插件处于启用状态的渠道（与网关一致）；熔断中的渠道照常计入。“我的模型”不考虑 API Key 策略。 |
 | `/api/plaza/models` 认证 | 公开 / 需登录 | 带有效会话 Cookie 时识别登录状态（无效会话视同匿名）；登录用户看到的内容与匿名访问相同。 |
