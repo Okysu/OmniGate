@@ -294,7 +294,7 @@ type served struct {
 //     a channel with supportsCompletions serves it (phase14-api.md §6).
 //     Completions models are text models: the mark does not hide Chat.
 func clientProtocols(s *served, caps Capabilities) []string {
-	special := caps.Embedding || caps.ImageGeneration || caps.AudioInput || caps.AudioOutput
+	special := caps.Embedding || caps.Rerank || caps.ImageGeneration || caps.AudioInput || caps.AudioOutput
 	out := []string{}
 	if caps.Tools || caps.Vision || caps.Reasoning || !special {
 		out = append(out, protocol.OpenAIChat, protocol.OpenAIResponses, protocol.Anthropic)
@@ -302,6 +302,9 @@ func clientProtocols(s *served, caps Capabilities) []string {
 	if s.openai {
 		if caps.Embedding {
 			out = append(out, protocol.OpenAIEmbeddings)
+		}
+		if caps.Rerank {
+			out = append(out, protocol.Rerank)
 		}
 		if caps.ImageGeneration {
 			out = append(out, protocol.OpenAIImages)

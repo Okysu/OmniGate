@@ -2,18 +2,19 @@
 import type { Component } from 'vue'
 import type { ModelCapabilities, ModelCapability } from '@/lib/types'
 import { computed } from 'vue'
-import { Binary, Brain, Eye, ImagePlus, Mic, TextCursorInput, Volume2, Wrench } from '@lucide/vue'
+import { Binary, Brain, Eye, ImagePlus, ListOrdered, Mic, TextCursorInput, Volume2, Wrench } from '@lucide/vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { CAPABILITIES } from '@/lib/plaza'
 
 /** Icons for the capabilities a model has, each with a tooltip. */
 const props = withDefaults(defineProps<{ capabilities: ModelCapabilities, size?: 'sm' | 'md' }>(), { size: 'sm' })
 
-const ICONS: Record<ModelCapability, Component> = { vision: Eye, tools: Wrench, reasoning: Brain, embedding: Binary, imageGeneration: ImagePlus, audioInput: Mic, audioOutput: Volume2, completions: TextCursorInput }
+const ICONS: Record<ModelCapability, Component> = { vision: Eye, tools: Wrench, reasoning: Brain, embedding: Binary, rerank: ListOrdered, imageGeneration: ImagePlus, audioInput: Mic, audioOutput: Volume2, completions: TextCursorInput }
 const COLORS: Record<ModelCapability, string> = {
   vision: 'text-sky-700 bg-sky-500/10 dark:text-sky-300',
   tools: 'text-amber-700 bg-amber-500/10 dark:text-amber-300',
   reasoning: 'text-violet-700 bg-violet-500/10 dark:text-violet-300',
+  rerank: 'text-indigo-700 bg-indigo-500/10 dark:text-indigo-300',
   embedding: 'text-teal-700 bg-teal-500/10 dark:text-teal-300',
   imageGeneration: 'text-pink-700 bg-pink-500/10 dark:text-pink-300',
   audioInput: 'text-orange-700 bg-orange-500/10 dark:text-orange-300',

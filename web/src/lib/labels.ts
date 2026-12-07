@@ -70,6 +70,7 @@ export const INBOUND_LABELS: Record<string, string> = {
   'openai.responses': 'OpenAI Responses',
   'anthropic.messages': 'Anthropic Messages',
   'openai.models': '模型列表',
+  'rerank': 'Rerank 重排',
   'openai.embeddings': 'OpenAI Embeddings',
   'openai.images.generations': 'Images 生成',
   'openai.images.edits': 'Images 编辑',

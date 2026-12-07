@@ -34,16 +34,16 @@ function model(over: Partial<PlazaModel> & { model: string }): PlazaModel {
   return normalizePlazaModel({ displayName: '', description: '', vendor: '', tags: [], protocols: ['openai.chat'], price: null, plans: [], ...over })
 }
 
-const ds = model({ model: 'deepseek-chat', displayName: 'DeepSeek V3', vendor: 'DeepSeek', tags: ['性价比'], contextWindow: 65536, capabilities: { vision: false, tools: true, reasoning: false, embedding: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }, price: { inputPerM: '0.27', outputPerM: '1.1', cacheReadPerM: '0.07', cacheWritePerM: null } })
-const gpt = model({ model: 'gpt-4o', vendor: 'OpenAI', contextWindow: 128000, capabilities: { vision: true, tools: true, reasoning: false, embedding: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }, protocols: ['anthropic.messages', 'openai.chat', 'openai.responses'], price: { inputPerM: '2.5', outputPerM: '10', cacheReadPerM: '1.25', cacheWritePerM: null }, plans: [{ id: 'p1', name: 'Pro' }] })
+const ds = model({ model: 'deepseek-chat', displayName: 'DeepSeek V3', vendor: 'DeepSeek', tags: ['性价比'], contextWindow: 65536, capabilities: { vision: false, tools: true, reasoning: false, embedding: false, rerank: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }, price: { inputPerM: '0.27', outputPerM: '1.1', cacheReadPerM: '0.07', cacheWritePerM: null } })
+const gpt = model({ model: 'gpt-4o', vendor: 'OpenAI', contextWindow: 128000, capabilities: { vision: true, tools: true, reasoning: false, embedding: false, rerank: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }, protocols: ['anthropic.messages', 'openai.chat', 'openai.responses'], price: { inputPerM: '2.5', outputPerM: '10', cacheReadPerM: '1.25', cacheWritePerM: null }, plans: [{ id: 'p1', name: 'Pro' }] })
 const free = model({ model: 'qwen-free', vendor: 'Alibaba', contextWindow: null })
-const emb = model({ model: 'text-embedding-3-small', vendor: 'OpenAI', capabilities: { vision: false, tools: false, reasoning: false, embedding: true, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }, protocols: ['openai.embeddings'], price: { inputPerM: '0.02', outputPerM: '0', cacheReadPerM: null, cacheWritePerM: null } })
+const emb = model({ model: 'text-embedding-3-small', vendor: 'OpenAI', capabilities: { vision: false, tools: false, reasoning: false, embedding: true, rerank: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }, protocols: ['openai.embeddings'], price: { inputPerM: '0.02', outputPerM: '0', cacheReadPerM: null, cacheWritePerM: null } })
 const all = [ds, gpt, free, emb]
 
 describe('normalizePlazaModel', () => {
   it('fills nulls from the backend with safe defaults', () => {
     const m = normalizePlazaModel({ model: 'x', displayName: null, tags: null, protocols: null, plans: null, capabilities: null, contextWindow: 0, price: null } as never)
-    expect(m).toEqual({ model: 'x', displayName: '', description: '', vendor: '', tags: [], contextWindow: null, maxOutput: null, capabilities: { vision: false, tools: false, reasoning: false, embedding: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }, protocols: [], price: null, plans: [] })
+    expect(m).toEqual({ model: 'x', displayName: '', description: '', vendor: '', tags: [], contextWindow: null, maxOutput: null, capabilities: { vision: false, tools: false, reasoning: false, embedding: false, rerank: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }, protocols: [], price: null, plans: [] })
   })
 
   it('keeps cache prices nullable and drops malformed prices', () => {
@@ -181,7 +181,7 @@ describe('currency & mine helpers', () => {
 })
 
 describe('image models (phase7 §1)', () => {
-  const img = model({ model: 'gpt-image-1', vendor: 'OpenAI', capabilities: { vision: false, tools: false, reasoning: false, embedding: false, imageGeneration: true, audioInput: false, audioOutput: false, completions: false }, protocols: ['openai.images'], price: { inputPerM: '5', outputPerM: '40', cacheReadPerM: null, cacheWritePerM: null, perImage: '0.04', imageInputPerM: '10' } })
+  const img = model({ model: 'gpt-image-1', vendor: 'OpenAI', capabilities: { vision: false, tools: false, reasoning: false, embedding: false, rerank: false, imageGeneration: true, audioInput: false, audioOutput: false, completions: false }, protocols: ['openai.images'], price: { inputPerM: '5', outputPerM: '40', cacheReadPerM: null, cacheWritePerM: null, perImage: '0.04', imageInputPerM: '10' } })
 
   it('normalises the image capability and keeps image prices only when sent', () => {
     expect(img.capabilities.imageGeneration).toBe(true)
@@ -326,12 +326,16 @@ describe('per-call prices', () => {
 })
 
 describe('protocolsForCapabilities', () => {
-  const none = { vision: false, tools: false, reasoning: false, embedding: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }
+  const none = { vision: false, tools: false, reasoning: false, embedding: false, rerank: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }
   it('lists only the image endpoint for a pure image model', () => {
     expect(protocolsForCapabilities({ ...none, imageGeneration: true })).toEqual(['openai.images'])
   })
   it('lists only embeddings for an embedding model', () => {
     expect(protocolsForCapabilities({ ...none, embedding: true })).toEqual(['openai.embeddings'])
+  })
+  it('lists rerank for a ranking model on a compatible channel', () => {
+    expect(protocolsForCapabilities({ ...none, rerank: true })).toEqual(['rerank'])
+    expect(protocolsForCapabilities({ ...none, rerank: true }, false)).toEqual([])
   })
   it('gives chat models the three chat protocols and no embeddings by default', () => {
     expect(protocolsForCapabilities(none)).toEqual(['openai.chat', 'openai.responses', 'anthropic.messages'])

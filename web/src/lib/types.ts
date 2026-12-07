@@ -639,6 +639,7 @@ export type InboundProtocol
     | 'anthropic.messages'
     | 'openai.models'
     | 'openai.embeddings'
+    | 'rerank'
     | 'openai.images.generations'
     | 'openai.images.edits'
     | 'openai.images.variations'
@@ -1807,7 +1808,7 @@ export interface RouteRuleInput {
 
 export type RouteRulePatch = Partial<RouteRuleInput> & { version: number }
 
-export type PreviewInbound = 'openai.chat' | 'openai.responses' | 'anthropic.messages' | 'openai.embeddings' | 'openai.images.generations' | 'openai.audio.transcriptions' | 'openai.audio.speech' | 'openai.completions'
+export type PreviewInbound = 'openai.chat' | 'openai.responses' | 'anthropic.messages' | 'openai.embeddings' | 'rerank' | 'openai.images.generations' | 'openai.audio.transcriptions' | 'openai.audio.speech' | 'openai.completions'
 export type BreakerState = 'closed' | 'open' | 'half_open'
 
 export interface RoutePreviewInput {
@@ -2029,6 +2030,7 @@ export interface ModelCapabilities {
   tools: boolean
   reasoning: boolean
   embedding: boolean
+  rerank: boolean
   /** phase7 §1: image generation model (`/v1/images/*`). */
   imageGeneration: boolean
   /** phase9 §1: speech recognition (`/v1/audio/transcriptions`, `/v1/audio/translations`). */
@@ -2079,7 +2081,7 @@ export interface ModelInfoInput {
 }
 
 /** Client protocols a plaza model can be called with. */
-export type PlazaProtocol = 'openai.chat' | 'openai.responses' | 'anthropic.messages' | 'openai.embeddings' | 'openai.images' | 'openai.audio' | 'openai.completions'
+export type PlazaProtocol = 'openai.chat' | 'openai.responses' | 'anthropic.messages' | 'openai.embeddings' | 'rerank' | 'openai.images' | 'openai.audio' | 'openai.completions'
 
 /** Current sell price (settlement currency, per 1M tokens); `null` on the model = not priced (free). */
 export interface PlazaPrice {

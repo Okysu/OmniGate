@@ -167,6 +167,7 @@ func (g *Gateway) Routes(r chi.Router) {
 	r.Post("/responses", g.handle(protocol.OpenAIResponses))
 	r.Get("/responses", g.responsesWS) // Responses WebSocket mode
 	r.Post("/embeddings", g.handle(protocol.OpenAIEmbeddings))
+	r.Post("/rerank", g.handle(protocol.Rerank))
 	r.Post("/images/generations", g.handle(protocol.OpenAIImagesGenerations))
 	r.Post("/images/edits", g.handle(protocol.OpenAIImagesEdits))
 	r.Post("/images/variations", g.handle(protocol.OpenAIImagesVariations))
@@ -765,6 +766,8 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				switch {
 				case st.dialect == protocol.OpenAIEmbeddings:
 					msg += " (embeddings are served by OpenAI-compatible channels only)"
+				case st.dialect == protocol.Rerank:
+					msg += " (rerank is served by OpenAI-compatible channels only)"
 				case st.dialect == protocol.OpenAICompletions:
 					msg += " (completions are served by OpenAI-compatible channels with Completions support enabled only)"
 				case protocol.IsImages(st.dialect):
@@ -1472,6 +1475,8 @@ func (g *Gateway) unary(w http.ResponseWriter, st *reqState, rt *channel.Runtime
 		switch upDialect {
 		case protocol.OpenAIChat, protocol.OpenAIEmbeddings:
 			usage, ok = protocol.UsageFromChatResponse(raw)
+		case protocol.Rerank:
+			usage, ok, err = protocol.UsageFromRerankResponse(raw)
 		case protocol.Anthropic:
 			usage, ok = protocol.UsageFromAnthropicResponse(raw)
 		case protocol.OpenAIResponses:

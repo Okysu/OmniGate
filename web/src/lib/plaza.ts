@@ -11,7 +11,7 @@ import { normalizePlazaTiers, resolveTiers } from './priceTiers'
 // Normalisation (defensive against nulls from the Go backend)
 // ---------------------------------------------------------------------------
 
-export const NO_CAPABILITIES: ModelCapabilities = { vision: false, tools: false, reasoning: false, embedding: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }
+export const NO_CAPABILITIES: ModelCapabilities = { vision: false, tools: false, reasoning: false, embedding: false, rerank: false, imageGeneration: false, audioInput: false, audioOutput: false, completions: false }
 
 type Loose<T> = { [K in keyof T]?: T[K] | null }
 
@@ -31,6 +31,7 @@ export function normalizeCapabilities(c: Loose<ModelCapabilities> | null | undef
     tools: c?.tools === true,
     reasoning: c?.reasoning === true,
     embedding: c?.embedding === true,
+    rerank: c?.rerank === true,
     imageGeneration: c?.imageGeneration === true,
     // phase9 §1: absent on older backends.
     audioInput: c?.audioInput === true,
@@ -196,6 +197,7 @@ export const CAPABILITIES: CapabilityMeta[] = [
   { key: 'vision', label: '视觉', description: '支持图片输入（多模态）' },
   { key: 'tools', label: '工具调用', description: '支持 function calling / tool use' },
   { key: 'reasoning', label: '推理', description: '支持深度思考（推理过程）' },
+  { key: 'rerank', label: '重排', description: '按查询相关度重新排列候选文档（/v1/rerank）' },
   { key: 'embedding', label: '嵌入', description: '向量嵌入模型（Embeddings 接口）' },
   { key: 'imageGeneration', label: '图片生成', description: '支持图片生成 / 编辑（Images 接口）' },
   { key: 'audioInput', label: '语音识别', description: '音频输入：语音转写 / 翻译（/v1/audio/transcriptions、/v1/audio/translations）' },
@@ -209,6 +211,7 @@ export const PROTOCOL_LABELS: Record<string, string> = {
   'openai.responses': 'Responses',
   'anthropic.messages': 'Anthropic',
   'openai.embeddings': 'Embeddings',
+  'rerank': 'Rerank',
   'openai.images': 'Images',
   'openai.audio': 'Audio',
   'openai.completions': 'Completions',
@@ -220,12 +223,13 @@ export const PROTOCOL_DESCRIPTIONS: Record<string, string> = {
   'openai.responses': 'OpenAI Responses（/v1/responses）',
   'anthropic.messages': 'Anthropic Messages（/v1/messages）',
   'openai.embeddings': 'OpenAI Embeddings（/v1/embeddings）',
+  'rerank': 'Rerank（/v1/rerank）',
   'openai.images': 'OpenAI Images（/v1/images/generations、/v1/images/edits）',
   'openai.audio': 'OpenAI Audio（/v1/audio/transcriptions、/v1/audio/translations、/v1/audio/speech）',
   'openai.completions': 'OpenAI Completions（/v1/completions，含 FIM）',
 }
 
-const PROTOCOL_ORDER = ['openai.chat', 'openai.responses', 'anthropic.messages', 'openai.completions', 'openai.embeddings', 'openai.images', 'openai.audio']
+const PROTOCOL_ORDER = ['openai.chat', 'openai.responses', 'anthropic.messages', 'openai.completions', 'openai.embeddings', 'rerank', 'openai.images', 'openai.audio']
 
 export function sortProtocols(list: readonly string[]): string[] {
   const rank = (p: string) => {
@@ -527,13 +531,15 @@ export function audioModes(m: Pick<PlazaModel, 'protocols' | 'capabilities'>): A
  * channel with Completions support serves it (the mark does not hide Chat).
  */
 export function protocolsForCapabilities(caps: ModelCapabilities, openaiChannel = true, completionsChannel = openaiChannel): string[] {
-  const special = caps.embedding || caps.imageGeneration || caps.audioInput || caps.audioOutput
+  const special = caps.embedding || caps.rerank || caps.imageGeneration || caps.audioInput || caps.audioOutput
   const out: string[] = []
   if (caps.tools || caps.vision || caps.reasoning || !special)
     out.push('openai.chat', 'openai.responses', 'anthropic.messages')
   if (openaiChannel) {
     if (caps.embedding)
       out.push('openai.embeddings')
+    if (caps.rerank)
+      out.push('rerank')
     if (caps.imageGeneration)
       out.push('openai.images')
     if (caps.audioInput || caps.audioOutput)

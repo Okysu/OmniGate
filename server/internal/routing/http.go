@@ -172,7 +172,7 @@ func (h *Handler) reorder(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": rules})
 }
 
-var inbounds = []string{protocol.OpenAIChat, protocol.OpenAIResponses, protocol.Anthropic, protocol.OpenAIEmbeddings, protocol.OpenAIImagesGenerations,
+var inbounds = []string{protocol.OpenAIChat, protocol.OpenAIResponses, protocol.Anthropic, protocol.OpenAIEmbeddings, protocol.Rerank, protocol.OpenAIImagesGenerations,
 	protocol.OpenAIAudioTranscriptions, protocol.OpenAIAudioSpeech, protocol.OpenAICompletions}
 
 func (h *Handler) previewRoute(w http.ResponseWriter, r *http.Request) {

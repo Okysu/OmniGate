@@ -58,7 +58,7 @@ declare module "@omnigate/plugin-sdk" {
   type Capability<T> = (input: unknown, ctx: Ctx) => Out<T>
 
   export interface UpstreamRequest {
-    dialect: "openai.chat" | "openai.responses" | "anthropic.messages" | "openai.embeddings"
+    dialect: "openai.chat" | "openai.responses" | "anthropic.messages" | "openai.embeddings" | "rerank"
       | "openai.images.generations" | "openai.images.edits" | "openai.images.variations" | "openai.completions"
     /** Path relative to the channel base URL; must start with "/". */
     path: string

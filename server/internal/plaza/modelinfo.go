@@ -44,6 +44,7 @@ type Capabilities struct {
 	Tools     bool `json:"tools"`
 	Reasoning bool `json:"reasoning"`
 	Embedding bool `json:"embedding"`
+	Rerank    bool `json:"rerank"`
 	// ImageGeneration marks image models (/v1/images/*; phase7-api.md §1).
 	ImageGeneration bool `json:"imageGeneration"`
 	// AudioInput / AudioOutput mark audio models: speech recognition
@@ -176,8 +177,8 @@ func (in *Input) validate(model string) (*Info, error) {
 		}
 		for k, v := range caps {
 			var b bool
-			if !slices.Contains([]string{"vision", "tools", "reasoning", "embedding", "imageGeneration", "audioInput", "audioOutput", "completions"}, k) || json.Unmarshal(v, &b) != nil {
-				details["capabilities"] = "只能包含 vision、tools、reasoning、embedding、imageGeneration、audioInput、audioOutput、completions 八个布尔字段"
+			if !slices.Contains([]string{"vision", "tools", "reasoning", "embedding", "rerank", "imageGeneration", "audioInput", "audioOutput", "completions"}, k) || json.Unmarshal(v, &b) != nil {
+				details["capabilities"] = "只能包含 vision、tools、reasoning、embedding、rerank、imageGeneration、audioInput、audioOutput、completions 布尔字段"
 				break
 			}
 			switch k {
@@ -189,6 +190,8 @@ func (in *Input) validate(model string) (*Info, error) {
 				info.Capabilities.Reasoning = b
 			case "embedding":
 				info.Capabilities.Embedding = b
+			case "rerank":
+				info.Capabilities.Rerank = b
 			case "imageGeneration":
 				info.Capabilities.ImageGeneration = b
 			case "audioInput":

@@ -4452,7 +4452,7 @@ paths:
                   format: uuid
                 inbound:
                   type: string
-                  enum: [openai.chat, openai.responses, anthropic.messages, openai.embeddings, openai.images.generations, openai.audio.transcriptions, openai.audio.speech, openai.completions]
+                  enum: [openai.chat, openai.responses, anthropic.messages, openai.embeddings, rerank, openai.images.generations, openai.audio.transcriptions, openai.audio.speech, openai.completions]
             example: { model: gpt-4o, inbound: openai.chat }
       responses:
         "200":
@@ -5087,7 +5087,7 @@ paths:
         或带了 `version` 但资料已被删除，均返回 `409 version_conflict`。
         字符串去掉首尾空格；`tags` 去掉首尾空格后丢弃空标签，按不区分大小写去重（保留第一次的写法）。
         `422 validation_failed` 的 `details` 键：`model`、`displayName`、`description`、`vendor`、`tags`（数量或类型）、`tags[i]`（第 i 个标签）、
-        `contextWindow`、`maxOutput`（含“超过上下文长度”）、`capabilities`（只接受 vision / tools / reasoning / embedding / imageGeneration / audioInput / audioOutput / completions 八个布尔字段）、
+        `contextWindow`、`maxOutput`（含“超过上下文长度”）、`capabilities`（支持 vision / tools / reasoning / embedding / rerank / imageGeneration / audioInput / audioOutput / completions 布尔字段）、
         `hidden`、`sortOrder`。审计动作 `model_info.update`（`metadata.created`、`before`、`after`）。
       x-required-permission: models.manage
       parameters:
@@ -6317,6 +6317,49 @@ paths:
           $ref: "#/components/responses/OpenAIErrorResponse"
           description: "`upstream_timeout`"
 
+  /v1/rerank:
+    post:
+      tags: [gateway]
+      operationId: rerankDocuments
+      summary: 按查询相关度重排文档
+      description: 通过 OpenAI 兼容渠道转发到渠道 baseUrl 下的 /rerank。支持模型映射和上游扩展字段，仅支持非流式请求。
+      security:
+        - gatewayKey: []
+        - gatewayApiKey: []
+      x-required-permission: null
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, query, documents]
+              properties:
+                model: { type: string }
+                query: { type: string, minLength: 1 }
+                documents:
+                  type: array
+                  minItems: 1
+                  items:
+                    oneOf:
+                      - { type: string }
+                      - { type: object, additionalProperties: true }
+                top_n: { type: integer, minimum: 1 }
+                return_documents: { type: boolean }
+      responses:
+        "200":
+          description: 上游重排结果，保留文档索引、相关性分数及其他上游字段。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results: { type: array, items: { type: object, additionalProperties: true } }
+        "400": { description: 请求参数无效或请求流式响应 }
+        "401": { description: Key 无效 }
+        "403": { description: Key 无权使用此模型 }
+        "404": { description: 没有可用的模型渠道 }
   /v1/embeddings:
     post:
       tags: [gateway]
@@ -10646,7 +10689,7 @@ components:
           description: 请求时的 Key 名称快照
         inbound:
           type: string
-          enum: [openai.chat, openai.responses, openai.embeddings, anthropic.messages, openai.images.generations, openai.images.edits, openai.images.variations,
+          enum: [openai.chat, openai.responses, openai.embeddings, rerank, anthropic.messages, openai.images.generations, openai.images.edits, openai.images.variations,
             openai.audio.transcriptions, openai.audio.translations, openai.audio.speech, openai.completions]
         model:
           type: string
@@ -12489,7 +12532,7 @@ components:
           description: 生效的权重（已应用 target 覆盖）
         upstreamDialect:
           type: string
-          enum: [openai.chat, openai.responses, anthropic.messages, openai.embeddings]
+          enum: [openai.chat, openai.responses, anthropic.messages, openai.embeddings, rerank]
           description: 实际使用的上游协议
         conversionHops:
           type: integer
@@ -13052,6 +13095,7 @@ components:
         tools: { type: boolean, description: 支持工具调用 }
         reasoning: { type: boolean, description: 支持推理（深度思考） }
         embedding: { type: boolean, description: 向量嵌入模型 }
+        rerank: { type: boolean, description: 文档相关性重排模型 }
         imageGeneration: { type: boolean, description: "图片生成模型（Round 6 续，`/v1/images/*`）；决定模型广场是否列出 `openai.images` 协议" }
         audioInput: { type: boolean, description: "语音识别模型（Round 6 续，`/v1/audio/transcriptions`、`/translations`）；与 `audioOutput` 任一为 true 时模型广场列出 `openai.audio` 协议" }
         audioOutput: { type: boolean, description: "语音合成模型（Round 6 续，`/v1/audio/speech`）" }
@@ -13130,6 +13174,7 @@ components:
             tools: { type: boolean }
             reasoning: { type: boolean }
             embedding: { type: boolean }
+            rerank: { type: boolean }
             imageGeneration: { type: boolean }
             audioInput: { type: boolean }
             audioOutput: { type: boolean }
@@ -13240,7 +13285,7 @@ components:
             有开启 `config.supportsCompletions` 的渠道且标记了 `capabilities.completions` 时再加 `openai.completions`（Round 14，即 `/v1/completions`）
           items:
             type: string
-            enum: [openai.chat, openai.responses, anthropic.messages, openai.embeddings, openai.images, openai.audio, openai.completions]
+            enum: [openai.chat, openai.responses, anthropic.messages, openai.embeddings, rerank, openai.images, openai.audio, openai.completions]
         price:
           description: 当前生效的售价；null = 未定价（不收费）
           oneOf:

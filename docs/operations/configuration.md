@@ -752,6 +752,18 @@ OpenAI 旧版文本补全 `POST /v1/completions`（Round 14，契约见 `docs/co
 `https://api.deepseek.com/beta`，模型如 `deepseek-flash`、`deepseek-v4-pro`，在“高级”中打开「支持 Completions」。FIM 走非思考模式，
 输出上限 4K token。Continue 等插件把 OmniGate 的 `/v1` 地址配置为 OpenAI 兼容的补全端点即可。
 
+### 8.12 文档重排（Rerank）
+
+客户端将查询和候选文档发到 `POST /v1/rerank`，使用平台 API Key 鉴权。
+在 OpenAI 兼容渠道内配置重排模型，Base URL 填上游版本根路径。网关把模型名映射后转发到 `{baseUrl}/rerank`。
+例如 [Jina 渠道](https://jina.ai/reranker/)使用 `https://api.jina.ai/v1`，[Cohere v2 渠道](https://docs.cohere.com/v2/reference/rerank)使用 `https://api.cohere.com/v2`。
+在模型资料中勾选「重排」后，模型广场会展示接口和调用示例。
+
+请求使用 `model`、`query` 和非空 `documents` 数组。`top_n`、`return_documents` 等选项由上游解释。
+结果以 JSON 原样返回，包含排序后的文档索引和分数。请求日志的协议为 `rerank`。
+输入 Token 取上游报告的 `meta.billed_units.input_tokens`、`usage.input_tokens`、`usage.prompt_tokens` 或 `usage.total_tokens`，按此顺序取第一个。
+仅返回搜索单位或省略 Token 时，Token 用量记为零。可通过模型价格配置每请求费用。
+
 ## 9. 插件
 
 插件为渠道补充协议之外的能力（余额、模型发现、健康检查等）与发送前的请求改写（Hook）。插件代码是 TypeScript / JavaScript，运行在网关进程内的

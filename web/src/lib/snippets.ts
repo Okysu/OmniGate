@@ -239,6 +239,8 @@ export interface ModelSnippets {
   anthropicCurl: string
   /** Anthropic Python SDK. */
   anthropicPython: string
+  /** Document reranking via curl. */
+  rerankCurl: string
   /** OpenAI Embeddings via curl. */
   embeddingsCurl: string
   /** OpenAI Images generation via curl. */
@@ -320,6 +322,10 @@ msg = client.messages.create(
     messages=[{"role": "user", "content": "你好"}],
 )
 print(msg.content[0].text)`,
+    rerankCurl: `curl ${baseUrl}/rerank \\
+  -H "Authorization: Bearer ${key}" \\
+  -H "Content-Type: application/json" \\
+  -d ${shellJson(JSON.stringify({ model, query: "如何查询余额？", documents: ["在钱包中查看余额", "在设置中切换主题"], top_n: 1 }, null, 2))}`,
     embeddingsCurl: `curl ${baseUrl}/embeddings \\
   -H "Authorization: Bearer ${key}" \\
   -H "Content-Type: application/json" \\

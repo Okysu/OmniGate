@@ -73,6 +73,28 @@ func ParseInfo(dialect string, body []byte) (RequestInfo, error) {
 		return RequestInfo{}, invalid("缺少 model 字段")
 	}
 	info := RequestInfo{Model: r.Model, Stream: r.Stream, BodyBytes: len(body)}
+	if dialect == Rerank {
+		if r.Stream {
+			return RequestInfo{}, invalid("重排接口不支持流式请求")
+		}
+		query := gjson.GetBytes(body, "query")
+		if query.Type != gjson.String || strings.TrimSpace(query.String()) == "" {
+			return RequestInfo{}, invalid("query 必须是非空文本")
+		}
+		documents := gjson.GetBytes(body, "documents")
+		if !documents.IsArray() || !documents.Get("0").Exists() {
+			return RequestInfo{}, invalid("documents 必须是非空数组")
+		}
+		valid := true
+		documents.ForEach(func(_, doc gjson.Result) bool {
+			valid = doc.Type == gjson.String || doc.IsObject()
+			return valid
+		})
+		if !valid {
+			return RequestInfo{}, invalid("documents 中的文档必须是文本或对象")
+		}
+		return info, nil
+	}
 	for _, v := range []*int64{r.MaxCompletionTokens, r.MaxTokens, r.MaxOutputTokens} {
 		if v != nil && *v > 0 {
 			info.MaxTokens = min(*v, MaxTokensLimit)
@@ -102,6 +124,9 @@ func RewriteForPassthrough(dialect string, body []byte, upstreamModel string, st
 	}
 	mb, _ := json.Marshal(upstreamModel)
 	m["model"] = mb
+	if dialect == Rerank {
+		delete(m, "stream")
+	}
 	if (dialect == OpenAIChat || dialect == OpenAICompletions) && stream {
 		var so map[string]json.RawMessage
 		if raw, ok := m["stream_options"]; ok && !isNull(raw) {

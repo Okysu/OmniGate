@@ -230,14 +230,14 @@ function applyPreset(p: { input: number, output: number }) {
 }
 
 // ---------- samples ----------
-type SampleKey = 'openaiCurl' | 'openaiPython' | 'anthropicCurl' | 'anthropicPython' | 'embeddingsCurl' | 'imagesCurl' | 'imagesPython' | 'imageEditCurl'
+type SampleKey = 'openaiCurl' | 'openaiPython' | 'anthropicCurl' | 'anthropicPython' | 'embeddingsCurl' | 'rerankCurl' | 'imagesCurl' | 'imagesPython' | 'imageEditCurl'
   | 'transcriptionCurl' | 'transcriptionPython' | 'speechCurl' | 'speechPython' | 'completionsCurl' | 'completionsPython'
 const snippets = computed(() => (m.value ? modelSnippets(window.location.origin, m.value.model) : null))
 const sampleTabs = computed(() => {
   const ps = protocols.value
   // Protocols not reported: offer the chat samples; an image / audio-only model gets its own samples only.
   const caps = m.value?.capabilities
-  const imageOnly = ps.length === 0 && !!(caps?.imageGeneration || caps?.audioInput || caps?.audioOutput)
+  const imageOnly = ps.length === 0 && !!(caps?.rerank || caps?.imageGeneration || caps?.audioInput || caps?.audioOutput)
   const unknown = ps.length === 0 && !imageOnly
   const tabs: { key: SampleKey, label: string }[] = []
   if (unknown || ps.includes('openai.chat'))
@@ -247,6 +247,8 @@ const sampleTabs = computed(() => {
   // phase14: only when a channel with Completions support serves the model (the protocol says so).
   if (ps.includes('openai.completions'))
     tabs.push({ key: 'completionsCurl', label: 'FIM 补全 · curl' }, { key: 'completionsPython', label: 'FIM 补全 · Python' })
+  if (ps.includes('rerank'))
+    tabs.push({ key: 'rerankCurl', label: '重排 · curl' })
   if (ps.includes('openai.embeddings') || m.value?.capabilities.embedding)
     tabs.push({ key: 'embeddingsCurl', label: 'Embeddings · curl' })
   if (m.value && isImageModel(m.value))

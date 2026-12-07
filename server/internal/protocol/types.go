@@ -10,6 +10,7 @@ const (
 	OpenAIModels    = "openai.models"
 	// OpenAIEmbeddings is passthrough-only (OpenAI channels).
 	OpenAIEmbeddings = "openai.embeddings"
+	Rerank           = "rerank"
 	// Image endpoints (docs/contracts/phase7-api.md §1) are passthrough-only
 	// (OpenAI channels); OpenAIImages is the plaza protocol covering all three.
 	OpenAIImages            = "openai.images"
@@ -32,7 +33,7 @@ func IsImages(dialect string) bool {
 // OpenAIOnly reports whether dialect is served by OpenAI-compatible channels
 // only, without conversion (embeddings, images, audio, completions).
 func OpenAIOnly(dialect string) bool {
-	return dialect == OpenAIEmbeddings || IsImages(dialect) || IsAudio(dialect) || dialect == OpenAICompletions
+	return dialect == OpenAIEmbeddings || dialect == Rerank || IsImages(dialect) || IsAudio(dialect) || dialect == OpenAICompletions
 }
 
 // ---- OpenAI Chat Completions ----
