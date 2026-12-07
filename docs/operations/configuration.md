@@ -189,9 +189,25 @@ GitHub Enterprise Server：同样创建 OAuth App，并设置 `OMNIGATE_AUTH_GIT
 - 身份以 `sub` 为准；`preferred_username` 只用于展示，**不会**用于匹配器。
 - 只有 `email_verified=true` 的邮箱才参与 `email:` 匹配和邮箱域名白名单。
 
+#### 微软个人、工作和学校账号登录
+
+在 Microsoft Entra 全球云的「应用注册」选择「任何组织目录中的账户和个人 Microsoft 账户」，平台选 Web，回调 URI 填 `https://gate.oky.su/api/auth/microsoft/callback`（其他站点请替换域名）。
+
+```dotenv
+OMNIGATE_AUTH_OIDC=microsoft
+OMNIGATE_AUTH_OIDC_MICROSOFT_NAME=Microsoft
+OMNIGATE_AUTH_OIDC_MICROSOFT_ISSUER=https://login.microsoftonline.com/common/v2.0
+OMNIGATE_AUTH_OIDC_MICROSOFT_CLIENT_ID=<应用程序客户端 ID>
+OMNIGATE_AUTH_OIDC_MICROSOFT_CLIENT_SECRET=<客户端密码的值>
+```
+
+如已启用其他 OIDC，请将 `microsoft` 追加到现有列表。通过雨云环境变量保存并重启应用。GitHub 使用独立的配置项。
+
+微软多租户身份的 subject 为 `<tid>:<sub>`，邮箱仅作个人资料。配置管理员匹配器时使用完整的 `microsoft:<tid>:<sub>`。
+
 ### 2.3 账号与身份的关系
 
-- 每个外部身份以 `(provider, subject)` 唯一标识（GitHub 为数字 ID，OIDC 为 `sub`），首次登录时自动创建账号并关联。
+- 每个外部身份以 `(provider, subject)` 唯一标识（GitHub 为数字 ID，微软多租户为 `tid:sub`，其他 OIDC 为 `sub`），首次登录时自动创建账号并关联。
 - 不会按邮箱自动合并账号：同一个人分别用 GitHub 和 OIDC 登录，会得到两个独立账号。
 - 账号被停用后，其所有会话立即失效，再次登录会跳转到 `/login?error=account_disabled`（登录页显示停用原因与到期时间），见 [2.7](#27-用户管理停用强制下线与批量操作)。
 

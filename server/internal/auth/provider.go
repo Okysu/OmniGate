@@ -142,7 +142,17 @@ func NewOIDC(cfg config.OIDCProvider, client *http.Client) Provider {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
-	return &oidcProvider{cfg: cfg, client: client}
+	o := &oidcProvider{cfg: cfg, client: client}
+	if cfg.Issuer == microsoftCommon {
+		// The common authority handles OAuth; each tenant issues its own ID tokens.
+		endpoints := oidc.ProviderConfig{
+			IssuerURL: microsoftCommon,
+			AuthURL:   microsoftHost + "/common/oauth2/v2.0/authorize",
+			TokenURL:  microsoftHost + "/common/oauth2/v2.0/token",
+		}
+		o.provider = endpoints.NewProvider(oidc.ClientContext(context.Background(), client))
+	}
+	return o
 }
 
 func (o *oidcProvider) ID() string          { return o.cfg.ID }
@@ -196,7 +206,12 @@ func (o *oidcProvider) Exchange(ctx context.Context, code, verifier, nonce, redi
 	if !ok {
 		return identity.External{}, fmt.Errorf("%w: no id_token in token response", ErrProvider)
 	}
-	idt, err := p.Verifier(&oidc.Config{ClientID: o.cfg.ClientID}).Verify(ctx, raw)
+	var idt *oidc.IDToken
+	if o.cfg.Issuer == microsoftCommon {
+		idt, err = o.verifyMicrosoftToken(ctx, raw)
+	} else {
+		idt, err = p.Verifier(&oidc.Config{ClientID: o.cfg.ClientID}).Verify(ctx, raw)
+	}
 	if err != nil {
 		return identity.External{}, fmt.Errorf("%w: id_token verification: %v", ErrProvider, err)
 	}
@@ -204,6 +219,7 @@ func (o *oidcProvider) Exchange(ctx context.Context, code, verifier, nonce, redi
 		return identity.External{}, fmt.Errorf("%w: nonce mismatch", ErrProvider)
 	}
 	var c struct {
+		TenantID          string `json:"tid"`
 		Email             string `json:"email"`
 		EmailVerified     *bool  `json:"email_verified"`
 		Name              string `json:"name"`
@@ -213,13 +229,23 @@ func (o *oidcProvider) Exchange(ctx context.Context, code, verifier, nonce, redi
 	if err := idt.Claims(&c); err != nil {
 		return identity.External{}, fmt.Errorf("%w: id_token claims: %v", ErrProvider, err)
 	}
+	subject := idt.Subject
+	verifiedEmail := c.EmailVerified != nil && *c.EmailVerified
+	if o.cfg.Issuer == microsoftCommon {
+		if subject == "" {
+			return identity.External{}, fmt.Errorf("%w: missing Microsoft subject", ErrProvider)
+		}
+		subject = c.TenantID + ":" + subject
+		// Email is a mutable profile claim in Entra, including for guest accounts.
+		verifiedEmail = false
+	}
 	return identity.External{
 		Provider:      o.cfg.ID,
-		Subject:       idt.Subject,
+		Subject:       subject,
 		Login:         c.PreferredUsername,
 		Name:          c.Name,
 		Email:         strings.ToLower(c.Email),
-		EmailVerified: c.EmailVerified != nil && *c.EmailVerified,
+		EmailVerified: verifiedEmail,
 		AvatarURL:     c.Picture,
 	}, nil
 }

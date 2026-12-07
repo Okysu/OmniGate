@@ -147,22 +147,27 @@ func (c *client) login(code string) string {
 func TestAuthAndAdminFlow(t *testing.T) {
 	dsn := testDB(t)
 	gh := fakeGitHub(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	env := map[string]string{
-		"OMNIGATE_DATABASE_URL":              dsn,
-		"OMNIGATE_DATA_DIR":                  t.TempDir(),
-		"OMNIGATE_PUBLIC_URL":                "http://localhost:8080",
-		"OMNIGATE_COOKIE_SECURE":             "false",
-		"OMNIGATE_REGISTRATION_MODE":         "restricted",
-		"OMNIGATE_BOOTSTRAP_ADMINS":          "github:Alice",
-		"OMNIGATE_AUTH_ALLOWED_IDENTITIES":   "github-id:1003",
-		"OMNIGATE_AUTH_GITHUB_CLIENT_ID":     "gh-client",
-		"OMNIGATE_AUTH_GITHUB_CLIENT_SECRET": "gh-secret",
-		"OMNIGATE_AUTH_GITHUB_AUTH_URL":      gh.URL + "/login/oauth/authorize",
-		"OMNIGATE_AUTH_GITHUB_TOKEN_URL":     gh.URL + "/login/oauth/access_token",
-		"OMNIGATE_AUTH_GITHUB_API_URL":       gh.URL,
-		"OMNIGATE_CURRENCY":                  "CNY",
+		"OMNIGATE_DATABASE_URL":                  dsn,
+		"OMNIGATE_DATA_DIR":                      t.TempDir(),
+		"OMNIGATE_PUBLIC_URL":                    "http://localhost:8080",
+		"OMNIGATE_COOKIE_SECURE":                 "false",
+		"OMNIGATE_REGISTRATION_MODE":             "restricted",
+		"OMNIGATE_BOOTSTRAP_ADMINS":              "github:Alice",
+		"OMNIGATE_AUTH_ALLOWED_IDENTITIES":       "github-id:1003",
+		"OMNIGATE_AUTH_GITHUB_CLIENT_ID":         "gh-client",
+		"OMNIGATE_AUTH_GITHUB_CLIENT_SECRET":     "gh-secret",
+		"OMNIGATE_AUTH_GITHUB_AUTH_URL":          gh.URL + "/login/oauth/authorize",
+		"OMNIGATE_AUTH_GITHUB_TOKEN_URL":         gh.URL + "/login/oauth/access_token",
+		"OMNIGATE_AUTH_GITHUB_API_URL":           gh.URL,
+		"OMNIGATE_AUTH_OIDC":                     "microsoft",
+		"OMNIGATE_AUTH_OIDC_MICROSOFT_NAME":      "Microsoft",
+		"OMNIGATE_AUTH_OIDC_MICROSOFT_CLIENT_ID": "test-client",
+		"OMNIGATE_AUTH_OIDC_MICROSOFT_ISSUER":    "https://login.microsoftonline.com/common/v2.0",
+		"OMNIGATE_CURRENCY":                      "CNY",
 	}
 	cfg, err := config.LoadFrom(func(k string) string { return env[k] })
 	if err != nil {
@@ -181,6 +186,7 @@ func TestAuthAndAdminFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { cancel(); a.Stop() }()
 	srv := httptest.NewServer(a.Handler())
 	defer srv.Close()
 	h := &harness{t: t, srv: srv}
@@ -194,7 +200,7 @@ func TestAuthAndAdminFlow(t *testing.T) {
 		t.Fatalf("currency not persisted: %v", info)
 	}
 	_, provs := anon.do(http.MethodGet, "/api/auth/providers", nil)
-	if fmt.Sprint(provs["providers"]) != "[map[displayName:GitHub id:github type:github]]" {
+	if fmt.Sprint(provs["providers"]) != "[map[displayName:GitHub id:github type:github] map[displayName:Microsoft id:microsoft type:oidc]]" {
 		t.Fatalf("providers = %v", provs)
 	}
 

@@ -51,16 +51,19 @@ func TestDataDir(t *testing.T) {
 
 func TestOIDCProviders(t *testing.T) {
 	c, err := LoadFrom(env(map[string]string{
-		"OMNIGATE_DATABASE_URL":                 "postgres://x",
-		"OMNIGATE_AUTH_OIDC":                    "Corp-SSO",
-		"OMNIGATE_AUTH_OIDC_CORP_SSO_ISSUER":    "https://id.example.com",
-		"OMNIGATE_AUTH_OIDC_CORP_SSO_CLIENT_ID": "abc",
-		"OMNIGATE_AUTH_OIDC_CORP_SSO_NAME":      "公司 SSO",
+		"OMNIGATE_DATABASE_URL":                  "postgres://x",
+		"OMNIGATE_AUTH_OIDC":                     "Corp-SSO,microsoft",
+		"OMNIGATE_AUTH_OIDC_CORP_SSO_ISSUER":     "https://id.example.com",
+		"OMNIGATE_AUTH_OIDC_CORP_SSO_CLIENT_ID":  "abc",
+		"OMNIGATE_AUTH_OIDC_CORP_SSO_NAME":       "公司 SSO",
+		"OMNIGATE_AUTH_OIDC_MICROSOFT_ISSUER":    "https://login.microsoftonline.com/common/v2.0",
+		"OMNIGATE_AUTH_OIDC_MICROSOFT_CLIENT_ID": "entra-client",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Auth.OIDC) != 1 || c.Auth.OIDC[0].ID != "corp-sso" || c.Auth.OIDC[0].DisplayName != "公司 SSO" {
+	if len(c.Auth.OIDC) != 2 || c.Auth.OIDC[0].ID != "corp-sso" || c.Auth.OIDC[0].DisplayName != "公司 SSO" ||
+		c.Auth.OIDC[1].ID != "microsoft" || c.Auth.OIDC[1].ClientID != "entra-client" {
 		t.Fatalf("oidc = %+v", c.Auth.OIDC)
 	}
 }
