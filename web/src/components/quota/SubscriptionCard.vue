@@ -56,7 +56,7 @@ const exceeded = computed(() => live.value && props.subscription.rules.some(r =>
         额度用完后：{{ QUOTA_OVERFLOW_SHORT[overflow] }}
       </span>
       <span>适用模型：{{ modelsSummary(subscription.models, 3) }}</span>
-      <span>来源：{{ SUBSCRIPTION_SOURCE_LABELS[subscription.source] ?? subscription.source }}</span>
+      <span>来源：{{ subscription.benefitGroupId ? '用户组福利' : SUBSCRIPTION_SOURCE_LABELS[subscription.source] ?? subscription.source }}</span>
       <span v-if="!live">状态：{{ SUBSCRIPTION_STATUS_LABELS[subscription.status] ?? subscription.status }}</span>
       <RouterLink
         v-if="live && storeLink"

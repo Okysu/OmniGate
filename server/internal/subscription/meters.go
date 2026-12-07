@@ -160,7 +160,7 @@ type RecordInput struct {
 // apply to in.Model, before the settlement transaction (plugin code never runs
 // while the subscription row is locked). Rule weights are applied later.
 func (s *Service) customUnits(ctx context.Context, in RecordInput) (map[string]Dec, error) {
-	sub, err := getSub(ctx, s.pool, in.SubscriptionID, false)
+	sub, err := settlementSubscription(ctx, s.pool, in.SubscriptionID, in.At, false)
 	if err != nil {
 		return nil, err
 	}

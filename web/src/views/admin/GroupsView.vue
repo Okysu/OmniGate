@@ -20,6 +20,7 @@ import { GROUP_ERROR_MESSAGES, limitParts, MULTIPLIER_TONE_CLASSES, multiplierSh
 import { utcOffsetLabel } from '@/lib/notifications'
 import { useAuthStore } from '@/stores/auth'
 import { useGroupsStore } from '@/stores/groups'
+import GroupWelfareDialog from './groups/GroupWelfareDialog.vue'
 import GroupFormSheet from './groups/GroupFormSheet.vue'
 
 const auth = useAuthStore()
@@ -52,6 +53,8 @@ function limitsTitle(g: UserGroup): string {
 
 // ---------- create / edit ----------
 const sheetOpen = ref(false)
+const welfareGroup = ref<UserGroup>()
+const welfareOpen = ref(false)
 const editing = ref<UserGroup | null>(null)
 function openCreate() {
   editing.value = null
@@ -205,6 +208,9 @@ const defaultName = computed(() => store.defaultGroup?.name ?? '默认')
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
+                      <DropdownMenuItem v-if="auth.can('billing.manage')" @select="welfareGroup = g; welfareOpen = true">
+                        入组与福利
+                      </DropdownMenuItem>
                       <DropdownMenuItem @select="openEdit(g)">
                         <Pencil />
                         编辑
@@ -231,6 +237,7 @@ const defaultName = computed(() => store.defaultGroup?.name ?? '默认')
       </CardContent>
     </Card>
 
+    <GroupWelfareDialog v-if="welfareOpen && welfareGroup" v-model:open="welfareOpen" :group="welfareGroup" />
     <GroupFormSheet v-if="canWrite" v-model:open="sheetOpen" :group="editing" :default-group="store.defaultGroup" @saved="onSaved" @stale="refresh" />
 
     <ConfirmDialog

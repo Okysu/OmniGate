@@ -91,7 +91,7 @@ func ActivePlansTx(ctx context.Context, q db.Querier, now time.Time) ([]*Plan, e
 // LiveSubscriptionsTx is LiveSubscriptions through q.
 func LiveSubscriptionsTx(ctx context.Context, q db.Querier, userID uuid.UUID, now time.Time) ([]*Subscription, error) {
 	rows, err := q.Query(ctx, `SELECT `+subCols+subFrom+`
-		WHERE s.user_id = $1 AND s.status = 'active' AND s.ends_at > $2 AND s.starts_at <= $2`+liveOrder, userID, dbTime(now))
+		WHERE s.user_id = $1 AND s.status = 'active' AND s.ends_at > $2 AND s.starts_at <= $2 AND (s.benefit_group_id IS NULL OR (s.benefit_group_id=u.group_id AND NOT EXISTS (SELECT 1 FROM group_applications a WHERE a.user_id=u.id AND a.group_id=u.group_id AND a.status='approved' AND a.valid_until <= $2)))`+liveOrder, userID, dbTime(now))
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func RenewTarget(subs []*Subscription, plan *Plan) *Subscription {
 	}
 	var best *Subscription
 	for _, s := range subs {
-		if s.PlanID == plan.ID && (best == nil || s.EndsAt.After(best.EndsAt)) {
+		if s.BenefitGroupID == nil && s.PlanID == plan.ID && (best == nil || s.EndsAt.After(best.EndsAt)) {
 			best = s
 		}
 	}
@@ -185,7 +185,7 @@ func floorAmount(a money.Amount, decimals int) money.Amount {
 // subscriptions are subs and quotes it at now. Only plans that cost more per
 // day than the current one are upgrades.
 func UpgradeCheck(from *Subscription, fromPlan, plan *Plan, subs []*Subscription, now time.Time) (UpgradeQuote, error) {
-	if fromPlan != nil && fromPlan.Hidden {
+	if from.BenefitGroupID != nil || (fromPlan != nil && fromPlan.Hidden) {
 		return UpgradeQuote{}, NotAnUpgradeError("活动套餐不能折价升级，请直接购买正式套餐")
 	}
 	if from.StatusAt(now) != StatusActive {
@@ -205,7 +205,7 @@ func UpgradeCheck(from *Subscription, fromPlan, plan *Plan, subs []*Subscription
 		return UpgradeQuote{}, NotAnUpgradeError("不同分组的套餐不能互相升级")
 	}
 	for _, s := range subs {
-		if s.PlanID == plan.ID {
+		if s.BenefitGroupID == nil && s.PlanID == plan.ID {
 			return UpgradeQuote{}, NotAnUpgradeError("已持有该套餐，请直接续费")
 		}
 	}

@@ -25,6 +25,7 @@ func NewHandler(svc *Service, users *identity.Store) *Handler {
 
 // AdminRoutes mounts the endpoints under /api/admin.
 func (h *Handler) AdminRoutes(r chi.Router) {
+	h.enrollmentAdmin(r)
 	r.With(auth.Require(authz.UsersRead)).Get("/groups", h.list)
 	r.With(auth.Require(authz.UsersWrite)).Post("/groups", h.create)
 	r.With(auth.Require(authz.UsersWrite)).Patch("/groups/{id}", h.update)

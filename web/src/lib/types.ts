@@ -1049,6 +1049,7 @@ export type SubscriptionStatus = 'active' | 'expired' | 'cancelled'
 export type SubscriptionSource = 'admin' | 'redeem' | 'purchase'
 
 export interface Subscription {
+  benefitGroupId?: string
   id: string
   user: { id: string, displayName: string }
   /** Name from the grant-time snapshot. */

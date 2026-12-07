@@ -8,6 +8,9 @@ import CampaignManager from './CampaignManager.vue'
 import CampaignCard from './CampaignCard.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import LotteryCard from './LotteryCard.vue'
+import { enrollmentApi } from '@/lib/groupEnrollment'
+const assignments = ref<{ id: string, name: string }[]>([])
+onMounted(async () => { try { assignments.value = await enrollmentApi.assignments() } catch (err) { error.value = errorMessage(err) } })
 const auth = useAuthStore()
 const campaigns = ref<PublicCampaign[]>([])
 const error = ref('')
@@ -21,6 +24,11 @@ onMounted(loadCampaigns)
   <div class="space-y-6">
     <PageHeader title="福利">
       <template #actions>
+        <Button v-for="group in assignments" :key="group.id" as-child variant="outline">
+          <RouterLink :to="{ name: 'group-review', params: { id: group.id } }">
+            审核「{{ group.name }}」入组申请
+          </RouterLink>
+        </Button>
         <template v-if="auth.can('billing.manage')">
           <Button variant="outline" @click="startWithCreate = false; managerOpen = true">
             管理活动

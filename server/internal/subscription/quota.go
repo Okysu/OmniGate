@@ -126,12 +126,7 @@ func compileSub(s *Subscription) (*loadedSub, error) {
 //
 // keyOverflow is the API key's override ("" = follow the user's preference).
 func (s *Service) Decide(ctx context.Context, userID uuid.UUID, model string, keyOverflow string, now time.Time) (*Decision, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+subCols+subFrom+`
-		WHERE s.user_id = $1 AND s.status = 'active' AND s.ends_at > $2 AND s.starts_at <= $2`+liveOrder, userID, now)
-	if err != nil {
-		return nil, err
-	}
-	all, err := collectSubs(rows)
+	all, err := s.LiveSubscriptions(ctx, userID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +284,7 @@ func (s *Service) RecordUsage(ctx context.Context, in RecordInput) error {
 		states = nil
 		// Locking the subscription serializes Records of one subscription, so two
 		// requests cannot open two overlapping sessions.
-		sub, err := getSub(ctx, tx, subscriptionID, true)
+		sub, err := settlementSubscription(ctx, tx, subscriptionID, at, true)
 		if err != nil {
 			return err
 		}
@@ -455,16 +450,17 @@ type UserRef struct {
 
 // SubscriptionView is the API form of a subscription (contract §2).
 type SubscriptionView struct {
-	ID        uuid.UUID   `json:"id"`
-	User      UserRef     `json:"user"`
-	Plan      IDName      `json:"plan"`
-	Status    string      `json:"status"`
-	StartsAt  time.Time   `json:"startsAt"`
-	EndsAt    time.Time   `json:"endsAt"`
-	Source    string      `json:"source"`
-	Models    []string    `json:"models"`
-	Rules     []RuleUsage `json:"rules"`
-	CreatedAt time.Time   `json:"createdAt"`
+	BenefitGroupID *uuid.UUID  `json:"benefitGroupId,omitempty"`
+	ID             uuid.UUID   `json:"id"`
+	User           UserRef     `json:"user"`
+	Plan           IDName      `json:"plan"`
+	Status         string      `json:"status"`
+	StartsAt       time.Time   `json:"startsAt"`
+	EndsAt         time.Time   `json:"endsAt"`
+	Source         string      `json:"source"`
+	Models         []string    `json:"models"`
+	Rules          []RuleUsage `json:"rules"`
+	CreatedAt      time.Time   `json:"createdAt"`
 	// UseOrder is the user's chosen position among their active
 	// subscriptions (0 = used first); null = after them, soonest to expire.
 	UseOrder *int `json:"useOrder"`
@@ -502,7 +498,7 @@ func describe(ctx context.Context, q db.Querier, subs []*Subscription, now time.
 	out := make([]*SubscriptionView, len(loaded))
 	for i, ls := range loaded {
 		v := &SubscriptionView{
-			ID: ls.ID, User: UserRef{ID: ls.UserID, DisplayName: ls.UserName}, Plan: IDName{ID: ls.PlanID, Name: ls.PlanName},
+			BenefitGroupID: ls.BenefitGroupID, ID: ls.ID, User: UserRef{ID: ls.UserID, DisplayName: ls.UserName}, Plan: IDName{ID: ls.PlanID, Name: ls.PlanName},
 			Status: ls.StatusAt(now), StartsAt: ls.StartsAt, EndsAt: ls.EndsAt, Source: ls.Source, Models: ls.Models,
 			Rules: make([]RuleUsage, len(ls.rules)), CreatedAt: ls.CreatedAt, UseOrder: ls.UseOrder,
 		}

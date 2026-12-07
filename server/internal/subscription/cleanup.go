@@ -20,7 +20,7 @@ func (s *Service) Sweep(ctx context.Context, now time.Time) (int64, error) {
 		cutoff time.Time
 	}{
 		{`DELETE FROM quota_usage WHERE subscription_id IN (SELECT id FROM subscriptions
-			WHERE ends_at < $1 OR (status = 'cancelled' AND cancelled_at < $1))`, now.AddDate(0, 0, -30)},
+			WHERE ends_at < $1 OR (status = 'cancelled' AND benefit_group_id IS NULL AND cancelled_at < $1))`, now.AddDate(0, 0, -30)},
 		{`DELETE FROM quota_usage WHERE window_start < $1 AND EXISTS (
 			SELECT 1 FROM subscriptions s, ` + elems + `
 			WHERE s.id = quota_usage.subscription_id AND r.value->>'id' = quota_usage.rule_id

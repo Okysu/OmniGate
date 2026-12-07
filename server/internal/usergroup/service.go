@@ -16,6 +16,7 @@ import (
 	"omnigate/internal/platform/db"
 	"omnigate/internal/platform/tzcache"
 	"omnigate/internal/pricing"
+	"omnigate/internal/subscription"
 )
 
 // cacheTTL bounds how stale another instance's group changes can be.
@@ -307,6 +308,13 @@ func (s *Service) Update(ctx context.Context, p *authz.Principal, id uuid.UUID, 
 			return apperr.VersionConflict()
 		}
 		if g.IsDefault && !before.IsDefault {
+			var enrolled bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM group_enrollment WHERE group_id=$1 AND enabled) OR EXISTS(SELECT 1 FROM group_applications WHERE group_id=$1 AND status='approved')`, id).Scan(&enrolled); err != nil {
+				return err
+			}
+			if enrolled {
+				return fieldError("请先关闭入组申请并处理已有成员资格")
+			}
 			if err := clearDefault(ctx, tx, id, now); err != nil {
 				return err
 			}
@@ -365,6 +373,11 @@ func (s *Service) Delete(ctx context.Context, p *authz.Principal, id uuid.UUID, 
 		if _, err := tx.Exec(ctx, `UPDATE users SET group_id = $2, updated_at = $3 WHERE group_id = $1`, id, def.ID, now); err != nil {
 			return err
 		}
+		for _, uid := range moved {
+			if err := subscription.SyncMemberBenefits(ctx, tx, uid, def.ID, now); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM user_groups WHERE id = $1`, id); err != nil {
 			return err
 		}
@@ -398,50 +411,61 @@ func (s *Service) SetUserGroup(ctx context.Context, p *authz.Principal, userID, 
 	now := s.now()
 	var change *Change
 	err := db.InTx(ctx, s.pool, func(tx db.Tx) error {
-		change = nil
-		to, err := scanGroup(tx.QueryRow(ctx, `SELECT `+groupCols+` FROM user_groups WHERE id = $1`, groupID))
-		if db.IsNoRows(err) {
-			return apperr.Validation("参数校验失败", map[string]any{"groupId": "用户组不存在"})
-		}
-		if err != nil {
-			return err
-		}
-		var from Ref
-		var fromID *uuid.UUID
-		var fromName *string
-		err = tx.QueryRow(ctx, `SELECT u.group_id, g.name FROM users u LEFT JOIN user_groups g ON g.id = u.group_id
-			WHERE u.id = $1 FOR UPDATE OF u`, userID).Scan(&fromID, &fromName)
-		if db.IsNoRows(err) {
-			return apperr.NotFound("用户")
-		}
-		if err != nil {
-			return err
-		}
-		if fromID != nil {
-			from.ID = *fromID
-		}
-		if fromName != nil {
-			from.Name = *fromName
-		}
-		if fromID != nil && *fromID == groupID {
-			return nil
-		}
-		// The user's version is left alone: the group has its own endpoint
-		// and must not invalidate a pending role / status edit.
-		if _, err := tx.Exec(ctx, `UPDATE users SET group_id = $2, updated_at = $3 WHERE id = $1`,
-			userID, groupID, now); err != nil {
-			return err
-		}
-		change = &Change{UserID: userID, From: from, To: to, At: now}
-		return s.record(ctx, tx, p, m, ActionUserChange, "user", userID.String(), map[string]any{
-			"before": from, "after": Ref{ID: to.ID, Name: to.Name}})
+		var err error
+		change, err = s.moveTx(ctx, tx, p, userID, groupID, m, now)
+		return err
 	})
 	if err != nil || change == nil {
 		return nil, err
 	}
-	s.membershipChanged()
-	if s.OnUserMoved != nil {
-		s.OnUserMoved(ctx, *change)
-	}
+	s.afterMove(ctx, change)
 	return change, nil
+}
+
+func (s *Service) moveTx(ctx context.Context, tx db.Tx, p *authz.Principal, userID, groupID uuid.UUID, m Meta, now time.Time) (*Change, error) {
+	to, err := scanGroup(tx.QueryRow(ctx, `SELECT `+groupCols+` FROM user_groups WHERE id = $1 FOR SHARE`, groupID))
+	if db.IsNoRows(err) {
+		return nil, apperr.Validation("参数校验失败", map[string]any{"groupId": "用户组不存在"})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := subscription.LockUser(ctx, tx, userID); err != nil {
+		return nil, err
+	}
+	var from Ref
+	var fromID *uuid.UUID
+	var fromName *string
+	err = tx.QueryRow(ctx, `SELECT u.group_id, g.name FROM users u LEFT JOIN user_groups g ON g.id = u.group_id
+			WHERE u.id = $1 FOR UPDATE OF u`, userID).Scan(&fromID, &fromName)
+	if db.IsNoRows(err) {
+		return nil, apperr.NotFound("用户")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if fromID != nil {
+		from.ID = *fromID
+	}
+	if fromName != nil {
+		from.Name = *fromName
+	}
+	if fromID != nil && *fromID == groupID {
+		return nil, nil
+	}
+	// The user's version is left alone: the group has its own endpoint
+	// and must not invalidate a pending role / status edit.
+	if _, err := tx.Exec(ctx, `UPDATE users SET group_id = $2, updated_at = $3 WHERE id = $1`,
+		userID, groupID, now); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE group_applications SET status='revoked',updated_at=$3 WHERE user_id=$1 AND group_id=$2 AND status='approved'`, userID, from.ID, now); err != nil {
+		return nil, err
+	}
+	if err := subscription.SyncMemberBenefits(ctx, tx, userID, groupID, now); err != nil {
+		return nil, err
+	}
+	change := &Change{UserID: userID, From: from, To: to, At: now}
+	return change, s.record(ctx, tx, p, m, ActionUserChange, "user", userID.String(), map[string]any{
+		"before": from, "after": Ref{ID: to.ID, Name: to.Name}})
 }

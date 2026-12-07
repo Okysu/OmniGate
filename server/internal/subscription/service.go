@@ -497,22 +497,23 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 
 // Subscription is a user's plan instance with snapshotted models and rules.
 type Subscription struct {
-	ID          uuid.UUID
-	UserID      uuid.UUID
-	UserName    string
-	PlanID      uuid.UUID
-	PlanName    string
-	Models      []string
-	Rules       []Rule
-	StartsAt    time.Time
-	EndsAt      time.Time
-	State       string // stored: active | cancelled
-	Source      string
-	SourceRef   *string
-	CancelledAt *time.Time
-	CancelNote  *string
-	CreatedAt   time.Time
-	Version     int
+	BenefitGroupID *uuid.UUID
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	UserName       string
+	PlanID         uuid.UUID
+	PlanName       string
+	Models         []string
+	Rules          []Rule
+	StartsAt       time.Time
+	EndsAt         time.Time
+	State          string // stored: active | cancelled
+	Source         string
+	SourceRef      *string
+	CancelledAt    *time.Time
+	CancelNote     *string
+	CreatedAt      time.Time
+	Version        int
 	// UseOrder is the user's chosen position among their active
 	// subscriptions (0 = used first); nil = after the ordered ones.
 	UseOrder *int
@@ -531,7 +532,7 @@ func (s *Subscription) StatusAt(now time.Time) string {
 }
 
 const subCols = `s.id, s.user_id, u.display_name, s.plan_id, s.plan_name, s.models, s.rules, s.starts_at, s.ends_at,
-	s.status, s.source, s.source_ref, s.cancelled_at, s.cancel_note, s.created_at, s.version, s.use_order`
+	s.status, s.source, s.source_ref, s.cancelled_at, s.cancel_note, s.created_at, s.version, s.use_order, s.benefit_group_id`
 
 // liveOrder is the order subscriptions are used in: the user's chosen order
 // first, then soonest to expire first.
@@ -542,7 +543,7 @@ const subFrom = ` FROM subscriptions s JOIN users u ON u.id = s.user_id`
 func scanSub(row db.Row) (*Subscription, error) {
 	var s Subscription
 	if err := row.Scan(&s.ID, &s.UserID, &s.UserName, &s.PlanID, &s.PlanName, &s.Models, &s.Rules, &s.StartsAt,
-		&s.EndsAt, &s.State, &s.Source, &s.SourceRef, &s.CancelledAt, &s.CancelNote, &s.CreatedAt, &s.Version, &s.UseOrder); err != nil {
+		&s.EndsAt, &s.State, &s.Source, &s.SourceRef, &s.CancelledAt, &s.CancelNote, &s.CreatedAt, &s.Version, &s.UseOrder, &s.BenefitGroupID); err != nil {
 		return nil, err
 	}
 	if s.Models == nil {
@@ -646,7 +647,7 @@ func GrantTx(ctx context.Context, q db.Querier, now time.Time, userID, planID uu
 		var id uuid.UUID
 		var ends time.Time
 		err := q.QueryRow(ctx, `SELECT id, ends_at FROM subscriptions
-			WHERE user_id = $1 AND plan_id = $2 AND status = 'active' AND ends_at > $3
+			WHERE user_id = $1 AND plan_id = $2 AND benefit_group_id IS NULL AND status = 'active' AND ends_at > $3
 			ORDER BY ends_at DESC, id DESC LIMIT 1 FOR UPDATE`, userID, planID, now).Scan(&id, &ends)
 		switch {
 		case err == nil:
@@ -752,6 +753,9 @@ func (s *Service) Cancel(ctx context.Context, actor Actor, id uuid.UUID, note st
 // ListMine returns the user's most recent subscriptions (including expired and
 // cancelled ones) with current usage.
 func (s *Service) ListMine(ctx context.Context, userID uuid.UUID) ([]*SubscriptionView, error) {
+	if err := s.ensureGroupCycle(ctx, userID, s.now()); err != nil {
+		return nil, err
+	}
 	return s.Recent(ctx, userID, mySubsLimit)
 }
 
@@ -912,12 +916,10 @@ func (s *Service) ActivePlans(ctx context.Context) ([]PlanCoverage, error) {
 // LiveSubscriptions returns the user's subscriptions valid at now in the
 // order Decide uses them (liveOrder).
 func (s *Service) LiveSubscriptions(ctx context.Context, userID uuid.UUID, now time.Time) ([]*Subscription, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+subCols+subFrom+`
-		WHERE s.user_id = $1 AND s.status = 'active' AND s.ends_at > $2 AND s.starts_at <= $2`+liveOrder, userID, now)
-	if err != nil {
+	if err := s.ensureGroupCycle(ctx, userID, now); err != nil {
 		return nil, err
 	}
-	return collectSubs(rows)
+	return LiveSubscriptionsTx(ctx, s.pool, userID, now)
 }
 
 // Covers reports whether the subscription's snapshot covers model.

@@ -262,6 +262,7 @@ func (a *App) Start(ctx context.Context) {
 		func() { a.channels.RunCapabilityScheduler(ctx, a.log) },
 		func() { a.channels.RunRecoveryProber(ctx, a.log) },
 		func() { a.subs.RunSweeper(ctx, time.Hour) },
+		func() { a.runGroupBenefits(ctx) },
 		func() { a.adminH.RunAutoEnable(ctx, time.Minute) },
 		func() { a.r6.notify.Run(ctx) },
 		func() { a.r6.notify.RunScanners(ctx) },
@@ -364,6 +365,7 @@ func (a *App) Handler() http.Handler {
 			a.plazaH.Routes(r)
 			a.r6.h.Routes(r)
 			a.r7.limitsH.Routes(r)
+			a.r7.groupsH.EnrollmentRoutes(r)
 			r.Route("/admin", func(r chi.Router) {
 				a.control.AdminRoutes(r)
 				a.r6.h.AdminRoutes(r)
