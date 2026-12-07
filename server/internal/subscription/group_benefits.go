@@ -105,7 +105,7 @@ type BenefitImpact struct {
 }
 
 // ConfigureGroupPlan previews and applies the same selection. Adoption is opt-in and
-// confined to unambiguously free manual grants of the exact hidden plan.
+// confined to verified manual gifts of the exact plan, including retail plans.
 func ConfigureGroupPlan(ctx context.Context, tx db.Tx, gid, pid uuid.UUID, enable, adopt, preview bool, now time.Time) (BenefitImpact, error) {
 	var out BenefitImpact
 	plan, err := PlanTx(ctx, tx, pid, now, false)
@@ -114,9 +114,6 @@ func ConfigureGroupPlan(ctx context.Context, tx db.Tx, gid, pid uuid.UUID, enabl
 	}
 	if enable && plan.Status != PlanActive {
 		return out, PlanArchivedError()
-	}
-	if adopt && (!plan.Hidden || (plan.ListPrice != nil && *plan.ListPrice != 0)) {
-		return out, apperr.Validation("仅可接管不公开销售的免费套餐", nil)
 	}
 	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE group_id=$1 ORDER BY id`, gid)
 	if err != nil {

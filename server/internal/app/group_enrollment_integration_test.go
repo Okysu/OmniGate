@@ -91,6 +91,8 @@ func TestGroupEnrollmentAndBenefits(t *testing.T) {
 	bob := e.h.newClient()
 	bob.login("bob")
 	reviewer := e.userID(bob)
+	dave := e.h.newClient()
+	dave.login("dave")
 	student := e.userID(e.carol)
 	group := e.newGroup(map[string]any{"name": "计算机协会"})
 	other := e.newGroup(map[string]any{"name": "其他组"})
@@ -101,26 +103,44 @@ func TestGroupEnrollmentAndBenefits(t *testing.T) {
 		{"key": "number", "kind": "text", "label": "学号", "required": true, "unique": true, "pattern": "[A-Za-z0-9][0-9]{8}"},
 		{"key": "contact", "kind": "email", "label": "联系邮箱", "required": false},
 	}
-	cfg := map[string]any{"version": 0, "enabled": true, "reviewerId": reviewer, "fields": fields}
+	cfg := map[string]any{"version": 0, "enabled": true, "reviewerIds": []string{reviewer, e.userID(dave)}, "fields": fields}
 	e.mustDo(bob, "PUT", admin+"/enrollment", cfg, 403)
 	e.mustDo(e.admin, "PUT", admin+"/enrollment", cfg, 200)
 	e.mustDo(e.admin, "PUT", admin+"/enrollment", cfg, 409)
+	settings := e.mustDo(e.admin, "GET", admin+"/welfare", nil, 200)["form"].(map[string]any)
+	if ids := settings["reviewerIds"].([]any); len(ids) != 2 || ids[0] != reviewer || ids[1] != e.userID(dave) {
+		t.Fatal(settings)
+	}
+	e.mustDo(dave, "GET", "/api/groups/"+other+"/applications", nil, 403)
+	if rows := e.mustDo(dave, "GET", "/api/groups/review-assignments", nil, 200)["items"].([]any); len(rows) != 1 || rows[0].(map[string]any)["id"] != group {
+		t.Fatal(rows)
+	}
+	e.mustDo(e.admin, "PUT", admin+"/enrollment", map[string]any{"version": 1, "enabled": true, "reviewerId": reviewer, "fields": fields}, 422)
 	e.mustDo(e.carol, "GET", join, nil, 200)
 	e.mustDo(bob, "GET", "/api/groups/"+other+"/applications", nil, 403)
-	plan := e.mustDo(e.admin, "POST", "/api/admin/billing/plans", map[string]any{"name": "国模福利", "duration": "30d", "hidden": true, "models": []string{"m1"}, "rules": []map[string]any{
+	plan := e.mustDo(e.admin, "POST", "/api/admin/billing/plans", map[string]any{"name": "公开套餐", "duration": "30d", "listPrice": "29", "models": []string{"m1"}, "rules": []map[string]any{
 		{"id": "month", "meter": "requests", "window": map[string]any{"kind": "lifetime"}, "limit": "20"},
 		{"id": "week", "meter": "requests", "window": map[string]any{"kind": "session", "duration": "7d"}, "limit": "10"},
 	}}, 201)["id"]
 	alice := e.userID(e.admin)
 	e.moveUser(alice, group)
 	old := e.mustDo(e.admin, "POST", "/api/admin/billing/subscriptions", map[string]any{"userId": alice, "planId": plan, "periods": 1}, 201)
+	// A gift subsequently renewed with wallet funds belongs to its owner.
+	e.moveUser(reviewer, group)
+	personal := e.mustDo(e.admin, "POST", "/api/admin/billing/subscriptions", map[string]any{"userId": reviewer, "planId": plan, "periods": 1}, 201)
+	e.credit(reviewer, "29")
+	e.mustDo(bob, "POST", "/api/billing/purchase", map[string]any{"planId": plan, "expectedPrice": "29"}, 200)
 	req := map[string]any{"planId": plan, "enable": true, "adopt": true, "preview": true}
 	preview := e.mustDo(e.admin, "POST", admin+"/group-plan", req, 200)
-	if preview["adopted"] != float64(1) {
+	if preview["adopted"] != float64(1) || preview["created"] != float64(1) {
 		t.Fatalf("preview %v", preview)
 	}
 	req["preview"] = false
 	e.mustDo(e.admin, "POST", admin+"/group-plan", req, 200)
+	var standalone bool
+	if err := e.pool.QueryRow(ctx, `SELECT benefit_group_id IS NULL FROM subscriptions WHERE id=$1`, personal["id"]).Scan(&standalone); err != nil || !standalone {
+		t.Fatalf("paid subscription ownership: %t, %v", standalone, err)
+	}
 	own := func(c *client) map[string]any {
 		list := e.mustDo(c, "GET", "/api/billing/subscriptions", nil, 200)["items"].([]any)
 		if len(list) != 1 {
@@ -149,7 +169,7 @@ func TestGroupEnrollmentAndBenefits(t *testing.T) {
 	apply(e.carol, "Z09X21118", 422)
 	apply(e.carol, "Z09421118", 200)
 	decision(e.carol, student, "approved", 403)
-	decision(bob, student, "approved", 200)
+	decision(dave, student, "approved", 200)
 	orig := own(e.carol)
 	if orig["benefitGroupId"] != group || orig["id"] == old["id"] {
 		t.Fatal(orig)
@@ -164,9 +184,8 @@ func TestGroupEnrollmentAndBenefits(t *testing.T) {
 	if s := own(e.carol); s["id"] != orig["id"] || s["endsAt"] != orig["endsAt"] || s["status"] != "active" {
 		t.Fatalf("rejoin %v", s)
 	}
-	dave := e.h.newClient()
-	dave.login("dave")
 	apply(dave, "z09421118", 200)
+	decision(dave, e.userID(dave), "approved", 403)
 	decision(bob, e.userID(dave), "approved", 422)
 	// Cross a cycle with an open weekly window and a partially used lifetime allowance.
 	end := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
@@ -209,6 +228,10 @@ func TestGroupEnrollmentAndBenefits(t *testing.T) {
 	if own(e.carol)["status"] != "cancelled" {
 		t.Fatal("expired qualification still active")
 	}
+	cfg["reviewerIds"] = []string{reviewer}
+	cfg["version"] = 1
+	e.mustDo(e.admin, "PUT", admin+"/enrollment", cfg, 200)
+	e.mustDo(dave, "GET", "/api/groups/"+group+"/applications", nil, 403)
 	if s["id"] != orig["id"] || s["status"] != "active" || s["endsAt"] == orig["endsAt"] {
 		t.Fatal(s)
 	}

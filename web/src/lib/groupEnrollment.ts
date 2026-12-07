@@ -13,6 +13,7 @@ export interface FormField {
 export interface GroupForm {
   enabled: boolean
   reviewerId: string | null
+  reviewerIds: string[]
   fields: FormField[]
   version: number
 }

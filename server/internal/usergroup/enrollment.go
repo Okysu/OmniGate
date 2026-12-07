@@ -19,10 +19,11 @@ import (
 )
 
 type enrollment struct {
-	Enabled  bool       `json:"enabled"`
-	Reviewer *uuid.UUID `json:"reviewerId"`
-	Fields   []Field    `json:"fields"`
-	Version  int        `json:"version"`
+	Enabled   bool        `json:"enabled"`
+	Reviewer  *uuid.UUID  `json:"reviewerId"`
+	Reviewers []uuid.UUID `json:"reviewerIds"`
+	Fields    []Field     `json:"fields"`
+	Version   int         `json:"version"`
 }
 
 func readEnrollment(ctx context.Context, q db.Querier, g uuid.UUID) (enrollment, error) {
@@ -77,6 +78,17 @@ func (h *Handler) groupSettings(r *http.Request, g uuid.UUID) (any, error) {
 	form, err := readEnrollment(ctx, h.svc.pool, g)
 	if err != nil {
 		return nil, err
+	}
+	extra, err := h.svc.pool.Query(ctx, `SELECT user_id FROM group_additional_reviewers WHERE group_id=$1 ORDER BY user_id`, g)
+	if err != nil {
+		return nil, err
+	}
+	form.Reviewers, err = db.CollectRows[uuid.UUID](extra)
+	if err != nil {
+		return nil, err
+	}
+	if form.Reviewer != nil {
+		form.Reviewers = append([]uuid.UUID{*form.Reviewer}, form.Reviewers...)
 	}
 	var amount int64
 	if err := h.svc.pool.QueryRow(ctx, `SELECT monthly_credit_nano FROM user_groups WHERE id=$1`, g).Scan(&amount); err != nil {
@@ -135,6 +147,14 @@ func (h *Handler) saveForm(r *http.Request, g uuid.UUID) (any, error) {
 	if err := validateFields(f.Fields); err != nil {
 		return nil, err
 	}
+	legacy := f.Reviewers == nil
+	if legacy && f.Reviewer != nil {
+		f.Reviewers = []uuid.UUID{*f.Reviewer}
+	}
+	f.Reviewer = nil
+	if len(f.Reviewers) > 0 {
+		f.Reviewer = &f.Reviewers[0]
+	}
 	if f.Enabled && f.Reviewer == nil {
 		return nil, fieldError("启用申请前请选择审核员")
 	}
@@ -159,9 +179,23 @@ func (h *Handler) saveForm(r *http.Request, g uuid.UUID) (any, error) {
 				return fieldError("新用户已自动加入默认组")
 			}
 		}
-		if f.Reviewer != nil {
+		if legacy {
+			var hasExtra bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM group_additional_reviewers WHERE group_id=$1)`, g).Scan(&hasExtra); err != nil {
+				return err
+			}
+			if hasExtra {
+				return fieldError("本组有多位审核员，请刷新页面后提交完整审核员列表")
+			}
+		}
+		seen := make(map[uuid.UUID]bool)
+		for _, id := range f.Reviewers {
+			if seen[id] {
+				return fieldError("审核员重复")
+			}
+			seen[id] = true
 			var valid bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND status='active')`, *f.Reviewer).Scan(&valid); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND status='active')`, id).Scan(&valid); err != nil {
 				return err
 			}
 			if !valid {
@@ -177,7 +211,18 @@ func (h *Handler) saveForm(r *http.Request, g uuid.UUID) (any, error) {
 		if err != nil {
 			return err
 		}
-		return h.svc.record(ctx, tx, auth.PrincipalFrom(ctx), MetaOf(r), "group.enrollment_config", "user_group", g.String(), map[string]any{"enabled": f.Enabled, "reviewerId": f.Reviewer})
+		if _, err := tx.Exec(ctx, `DELETE FROM group_additional_reviewers WHERE group_id=$1`, g); err != nil {
+			return err
+		}
+		for i, id := range f.Reviewers {
+			if i == 0 {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO group_additional_reviewers(group_id,user_id) VALUES($1,$2)`, g, id); err != nil {
+				return err
+			}
+		}
+		return h.svc.record(ctx, tx, auth.PrincipalFrom(ctx), MetaOf(r), "group.enrollment_config", "user_group", g.String(), map[string]any{"enabled": f.Enabled, "reviewerId": f.Reviewer, "reviewerIds": f.Reviewers})
 	})
 	return true, err
 }
@@ -299,7 +344,7 @@ func (h *Handler) apply(r *http.Request, g uuid.UUID) (any, error) {
 }
 func (h *Handler) assignments(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	rows, err := h.svc.pool.Query(ctx, `SELECT g.id,g.name FROM group_enrollment e JOIN user_groups g ON g.id=e.group_id WHERE e.reviewer_id=$1 ORDER BY g.name`, auth.PrincipalFrom(ctx).UserID)
+	rows, err := h.svc.pool.Query(ctx, `SELECT g.id,g.name FROM group_enrollment e JOIN user_groups g ON g.id=e.group_id WHERE e.reviewer_id=$1 OR EXISTS(SELECT 1 FROM group_additional_reviewers r WHERE r.group_id=e.group_id AND r.user_id=$1) ORDER BY g.name`, auth.PrincipalFrom(ctx).UserID)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -325,7 +370,7 @@ func canReview(ctx context.Context, q db.Querier, g uuid.UUID, p *authz.Principa
 		return nil
 	}
 	var ok bool
-	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM group_enrollment WHERE group_id=$1 AND reviewer_id=$2)`, g, p.UserID).Scan(&ok); err != nil {
+	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM group_enrollment WHERE group_id=$1 AND reviewer_id=$2 UNION ALL SELECT 1 FROM group_additional_reviewers WHERE group_id=$1 AND user_id=$2)`, g, p.UserID).Scan(&ok); err != nil {
 		return err
 	}
 	if !ok {

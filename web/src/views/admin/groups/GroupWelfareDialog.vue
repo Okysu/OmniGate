@@ -33,13 +33,13 @@ const published = ref(false)
 const plan = computed(() => plans.value.find(p => p.id === planId.value))
 const attaching = computed(() => !linked.value.includes(planId.value))
 const availablePlans = computed(() => plans.value.filter(p => !linked.value.includes(p.id)))
-const canAdopt = computed(() => attaching.value && !!plan.value?.hidden && Number(plan.value.listPrice) === 0)
+const canAdopt = computed(() => attaching.value && !!plan.value)
 const kinds = { text:'短文本', textarea:'长文本', digits:'纯数字（保留前导零）', email:'邮箱', select:'下拉单选' }
 const href = new URL(router.resolve({name:'group-join',params:{id:props.group.id}}).href,window.location.origin).href
 async function load() {
   const [settings,catalog] = await Promise.all([enrollmentApi.settings(props.group.id), fetchAllPlans()])
   form.value = settings.form
-  reviewers.value = settings.form.reviewerId ? [settings.form.reviewerId] : []
+  reviewers.value = settings.form.reviewerIds ?? (settings.form.reviewerId ? [settings.form.reviewerId] : [])
   published.value = settings.form.enabled
   linked.value = settings.plans
   savedCredit.value = settings.monthlyCredit
@@ -64,6 +64,7 @@ async function copyLink() {
 async function save() {
   if(!form.value) return
   form.value.reviewerId = reviewers.value[0] ?? null
+  form.value.reviewerIds = reviewers.value
   await enrollmentApi.save(props.group.id,form.value)
   const settings = await enrollmentApi.settings(props.group.id)
   form.value = settings.form
@@ -111,7 +112,7 @@ async function saveCredit() {
               复制
             </Button>
           </div>
-          <Label>本组审核员</Label><UserPicker v-model="reviewers" :multiple="false" />
+          <Label>本组审核员（可多选）</Label><UserPicker v-model="reviewers" multiple />
           <div v-for="(f,i) in form.fields" :key="f.key" class="space-y-3 rounded-lg border p-4">
             <div class="flex items-end gap-2">
               <div class="flex-1 space-y-2">
