@@ -94,7 +94,7 @@ func ActivePlansTx(ctx context.Context, q db.Querier, now time.Time) ([]*Plan, e
 // LiveSubscriptionsTx is LiveSubscriptions through q.
 func LiveSubscriptionsTx(ctx context.Context, q db.Querier, userID uuid.UUID, now time.Time) ([]*Subscription, error) {
 	rows, err := q.Query(ctx, `SELECT `+subCols+subFrom+`
-		WHERE s.user_id = $1 AND s.status = 'active' AND s.ends_at > $2 AND s.starts_at <= $2 AND (s.benefit_group_id IS NULL OR (s.benefit_group_id=u.group_id AND NOT EXISTS (SELECT 1 FROM group_applications a WHERE a.user_id=u.id AND a.group_id=u.group_id AND a.status='approved' AND a.valid_until <= $2)))`+liveOrder, userID, dbTime(now))
+		WHERE s.user_id = $1 AND s.status = 'active' AND s.ends_at > $2 AND s.starts_at <= $2 AND (s.benefit_group_id IS NULL OR (s.benefit_group_id=u.group_id AND EXISTS (SELECT 1 FROM workspace_group_recipients recipient WHERE recipient.id=u.id) AND NOT EXISTS (SELECT 1 FROM group_applications a WHERE a.user_id=u.id AND a.group_id=u.group_id AND a.status='approved' AND a.valid_until <= $2)))`+liveOrder, userID, dbTime(now))
 	if err != nil {
 		return nil, err
 	}

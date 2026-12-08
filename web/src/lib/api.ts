@@ -116,6 +116,9 @@ function defaultUnauthorizedHandler(): void {
   window.location.assign(`/login?redirect=${redirect}`)
 }
 
+let currentWorkspace: string | null = null
+export function setRequestWorkspace(id: string | null) { currentWorkspace = id }
+
 let unauthorizedHandler: UnauthorizedHandler = defaultUnauthorizedHandler
 
 /** Override what happens on a 401 (the app wires this to the router + auth store). */
@@ -183,6 +186,8 @@ export function buildRequestInit(method: string, path: string, payload: unknown,
   }
   if (needsCsrfHeader(method, path))
     headers['X-Requested-With'] = 'XMLHttpRequest'
+  if (currentWorkspace && needsCsrfHeader(method, path))
+    headers['X-Workspace-ID'] = currentWorkspace
   return { headers, body }
 }
 

@@ -108,7 +108,11 @@ func (s *Service) CompleteLogin(ctx context.Context, ext identity.External, meta
 			}
 		}
 	} else {
-		if !user.ActiveAt(now) {
+		blocked, err := s.store.PersonDisabled(ctx, user.ID, now)
+		if err != nil {
+			return nil, err
+		}
+		if blocked || !user.ActiveAt(now) {
 			s.recordDenied(ctx, ext, DenyAccountDisabled, meta)
 			// The login page shows the reason and end of the suspension
 			// (phase7-api.md §2.1, §4.2).

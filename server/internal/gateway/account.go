@@ -109,6 +109,10 @@ func (g *Gateway) account(w http.ResponseWriter, r *http.Request) {
 	if a == nil {
 		return
 	}
+	if id := r.URL.Query().Get("workspace_id"); id != "" && id != a.UserID.String() {
+		writeError(w, r, protocol.OpenAIChat, protocol.NewError(protocol.ErrPermission, "key is scoped to its own workspace"))
+		return
+	}
 	ctx := r.Context()
 	out := accountJSON{Object: "account", Key: accountKeyJSON{ID: a.Key.ID, Name: a.Key.Name, ExpiresAt: a.Key.ExpiresAt, SpendLimit: a.Key.Policy.SpendLimit}}
 	out.User.ID, out.User.DisplayName = a.UserID, a.UserName

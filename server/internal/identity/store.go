@@ -309,7 +309,7 @@ func (s *Store) LookupSession(ctx context.Context, token string, now time.Time, 
 	err := s.pool.QueryRow(ctx, `
 		SELECT s.id, s.last_seen_at, `+userCols+`
 		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2 AND s.last_seen_at > $3`,
+		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2 AND s.last_seen_at > $3 AND NOT `+SuspendedSibling("u.id", "$2"),
 		HashToken(token), now, now.Add(-idle)).
 		Scan(append([]any{&su.SessionID, &su.LastSeenAt}, u.scanDest()...)...)
 	if db.IsNoRows(err) {
@@ -331,7 +331,7 @@ func (s *Store) TouchSession(ctx context.Context, id uuid.UUID, now time.Time) e
 func (s *Store) ListSessions(ctx context.Context, userID uuid.UUID, now time.Time, idle time.Duration) ([]Session, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, user_id, created_at, last_seen_at, expires_at, user_agent, ip_prefix FROM sessions
-		WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $2 AND last_seen_at > $3
+		WHERE user_id IN `+WorkspaceIDs("$1")+` AND revoked_at IS NULL AND expires_at > $2 AND last_seen_at > $3
 		ORDER BY last_seen_at DESC`, userID, now, now.Add(-idle))
 	if err != nil {
 		return nil, err
@@ -352,7 +352,7 @@ func (s *Store) ListSessions(ctx context.Context, userID uuid.UUID, now time.Tim
 func (s *Store) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID, reason string, now time.Time) error {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE sessions SET revoked_at = $3, revoked_reason = $4
-		WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`, sessionID, userID, now, reason)
+		WHERE id = $1 AND user_id IN `+WorkspaceIDs("$2")+` AND revoked_at IS NULL`, sessionID, userID, now, reason)
 	if err != nil {
 		return err
 	}
@@ -366,7 +366,7 @@ func (s *Store) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID, 
 func (s *Store) RevokeOtherSessions(ctx context.Context, userID, keep uuid.UUID, reason string, now time.Time) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE sessions SET revoked_at = $3, revoked_reason = $4
-		WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`, userID, keep, now, reason)
+		WHERE user_id IN `+WorkspaceIDs("$1")+` AND id <> $2 AND revoked_at IS NULL`, userID, keep, now, reason)
 	if err != nil {
 		return 0, err
 	}

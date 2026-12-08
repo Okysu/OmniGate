@@ -482,7 +482,7 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (*Auth, error
 	var until *time.Time
 	k, err := scanKeyWithUser(s.pool.QueryRow(ctx, `SELECT k.id, k.user_id, k.name, k.prefix, k.status, k.policy, k.expires_at,
 		k.last_used_at, k.created_at, k.version, u.display_name, u.status, u.role, u.disabled_reason, u.disabled_until, u.group_id
-		FROM gateway_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = $1`, h), &a.UserName, &userStatus, &a.UserRole,
+		FROM gateway_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = $1 AND NOT `+identity.SuspendedSibling("u.id", "$2"), h, now), &a.UserName, &userStatus, &a.UserRole,
 		&reason, &until, &a.GroupID)
 	if db.IsNoRows(err) {
 		s.put(ck, nil, now)

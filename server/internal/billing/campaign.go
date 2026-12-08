@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"omnigate/internal/apperr"
+	"omnigate/internal/identity"
 	"omnigate/internal/money"
 	"omnigate/internal/platform/db"
 	"omnigate/internal/subscription"
@@ -314,7 +315,7 @@ func (s *Service) ClaimCampaign(ctx context.Context, actor Actor, id, key uuid.U
 			return campaignConflict("campaign_sold_out", "活动已领完")
 		}
 		var count int
-		if err = tx.QueryRow(ctx, `SELECT count(*) FROM benefit_claims WHERE campaign_id=$1 AND user_id=$2`, id, actor.ID).Scan(&count); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM benefit_claims WHERE campaign_id=$1 AND user_id IN `+identity.WorkspaceIDs("$2"), id, actor.ID).Scan(&count); err != nil {
 			return err
 		}
 		if count >= c.PerUserLimit {

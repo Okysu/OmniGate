@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"omnigate/internal/apperr"
+	"omnigate/internal/identity"
 	"omnigate/internal/money"
 	"omnigate/internal/platform/db"
 	"omnigate/internal/platform/httpx"
@@ -223,7 +224,7 @@ func (h *Handler) claimCampaign(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) myCampaignClaims(w http.ResponseWriter, r *http.Request) {
-	rows, err := h.svc.pool.Query(r.Context(), `SELECT campaign_id,count(*) FROM benefit_claims WHERE user_id=$1 GROUP BY campaign_id`, actor(r).ID)
+	rows, err := h.svc.pool.Query(r.Context(), `SELECT campaign_id,count(*) FROM benefit_claims WHERE user_id IN `+identity.WorkspaceIDs("$1")+` GROUP BY campaign_id`, actor(r).ID)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

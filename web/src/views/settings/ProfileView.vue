@@ -7,6 +7,8 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import GithubIcon from '@/components/GithubIcon.vue'
+import LinkLoginMethod from '@/components/LinkLoginMethod.vue'
+import WorkspacePanel from '@/components/WorkspacePanel.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { Badge } from '@/components/ui/badge'
@@ -203,9 +205,12 @@ onMounted(() => {
           <p v-else class="text-muted-foreground text-sm">
             暂无关联的身份。
           </p>
+          <LinkLoginMethod class="mt-4" />
         </CardContent>
       </Card>
     </div>
+
+    <WorkspacePanel manage />
 
     <Card>
       <CardHeader>

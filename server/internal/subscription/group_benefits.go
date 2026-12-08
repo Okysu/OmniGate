@@ -23,7 +23,7 @@ func SyncMemberBenefits(ctx context.Context, tx db.Tx, uid, gid uuid.UUID, now t
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT gp.plan_id FROM group_plans gp JOIN plans p ON p.id=gp.plan_id WHERE gp.group_id=$1 AND p.status='active' ORDER BY gp.plan_id`, gid)
+	rows, err := tx.Query(ctx, `SELECT gp.plan_id FROM group_plans gp JOIN plans p ON p.id=gp.plan_id WHERE gp.group_id=$1 AND $2 IN (SELECT id FROM workspace_group_recipients) AND p.status='active' ORDER BY gp.plan_id`, gid, uid)
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func ConfigureGroupPlan(ctx context.Context, tx db.Tx, gid, pid uuid.UUID, enabl
 	if enable && plan.Status != PlanActive {
 		return out, PlanArchivedError()
 	}
-	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE group_id=$1 ORDER BY id`, gid)
+	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE group_id=$1 AND id IN (SELECT id FROM workspace_group_recipients) ORDER BY id`, gid)
 	if err != nil {
 		return out, err
 	}

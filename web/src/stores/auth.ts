@@ -1,7 +1,7 @@
 import type { MyGroup, User } from '@/lib/types'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { ApiError, isApiError } from '@/lib/api'
+import { ApiError, isApiError, setRequestWorkspace } from '@/lib/api'
 import { authApi, meApi } from '@/lib/endpoints'
 import { myGroupOf } from '@/lib/groups'
 
@@ -30,12 +30,14 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const me = await meApi.get()
       user.value = me.user
+      setRequestWorkspace(me.user.id)
       permissions.value = me.permissions
       group.value = myGroupOf(me)
       error.value = null
     }
     catch (err) {
       if (isApiError(err) && err.status === 401) {
+        setRequestWorkspace(null)
         user.value = null
         permissions.value = []
         group.value = null
@@ -68,6 +70,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function clear(): void {
+    setRequestWorkspace(null)
     user.value = null
     permissions.value = []
     group.value = null

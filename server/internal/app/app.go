@@ -334,6 +334,7 @@ func (a *App) Handler() http.Handler {
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(httpx.AccessLog(a.log, "data"), a.gw.RequestLogging, dataCORS)
 		a.gw.Routes(r)
+		r.Get("/workspaces/account", a.queryWorkspaces)
 	})
 	// OpenAI's legacy billing endpoints without the /v1 prefix (some clients
 	// that show a balance call them so).
@@ -356,6 +357,7 @@ func (a *App) Handler() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(a.authH.RequireSession)
 			a.authH.SessionRoutes(r)
+			a.workspaceRoutes(r)
 			a.channelH.Routes(r)
 			a.keysH.Routes(r)
 			a.pricingH.Routes(r)

@@ -12,8 +12,8 @@ import (
 )
 
 const groupCreditDue = ` FROM users u JOIN user_groups g ON g.id=u.group_id
-	WHERE u.status='active' AND g.monthly_credit_nano>0
-	AND NOT EXISTS (SELECT 1 FROM group_monthly_grants grant_log WHERE grant_log.group_id=g.id AND grant_log.user_id=u.id AND grant_log.grant_month=$1)
+	WHERE u.id IN (SELECT id FROM workspace_group_recipients) AND u.status='active' AND g.monthly_credit_nano>0
+	AND NOT EXISTS (SELECT 1 FROM group_monthly_grants grant_log WHERE grant_log.group_id=g.id AND grant_log.user_id IN (SELECT w.id FROM workspace_directory w WHERE w.person_id=(SELECT person_id FROM workspace_directory WHERE id=u.id)) AND grant_log.grant_month=$1)
 	AND NOT EXISTS (SELECT 1 FROM group_applications a WHERE a.group_id=g.id AND a.user_id=u.id AND a.status='approved' AND a.valid_until <= $2)`
 
 func (s *Service) RefreshGroupCredits(ctx context.Context, now time.Time) error {

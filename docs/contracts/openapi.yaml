@@ -5975,10 +5975,59 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /v1/workspaces/account:
+    get:
+      tags: [gateway]
+      operationId: getWorkspaceAccounts
+      summary: 查询已授权工作区的余额与有效套餐
+      security:
+        - workspaceQueryKey: []
+      parameters:
+        - name: workspace_id
+          in: query
+          description: 省略时返回此查询 Key 获准访问的所有工作区
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 按币种汇总可用余额，各工作区的订阅分别列出
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workspaces, availableByCurrency]
+                properties:
+                  availableByCurrency:
+                    type: object
+                    additionalProperties: { type: string }
+                  workspaces:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, wallet, subscriptions]
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        wallet:
+                          type: object
+                          required: [balance, reserved, available, currency]
+                          additionalProperties: { type: string }
+                        subscriptions:
+                          type: array
+                          items: { $ref: "#/components/schemas/Subscription" }
+        "401":
+          description: 查询 Key 无效或已撤销
+        "403":
+          description: 工作区未获授权
+
   /v1/account:
     get:
       tags: [gateway]
       operationId: getGatewayAccount
+      parameters:
+        - name: workspace_id
+          in: query
+          description: 可选，仅接受当前模型 Key 所属工作区的 ID
+          schema: { type: string, format: uuid }
       summary: 用 API Key 查询余额与套餐额度
       description: |
         只凭模型 API Key（`Authorization: Bearer og-…` 或 `x-api-key`）查询所属账号的钱包余额、当前 Key 的消费限额与已用、
@@ -6899,6 +6948,12 @@ components:
         （默认在 `OMNIGATE_PUBLIC_URL` 为 https 时开启）。值为 256 位随机数（base64url），服务端只保存其 SHA-256。
         绝对有效期 `OMNIGATE_SESSION_TTL`（默认 720h），空闲超时 `OMNIGATE_SESSION_IDLE_TTL`（默认 168h，按 lastSeenAt 计算，
         lastSeenAt 每分钟最多刷新一次）。账号被停用后会话立即失效。缺失或无效时返回 `401 unauthenticated`。
+
+    workspaceQueryKey:
+      type: http
+      scheme: bearer
+      bearerFormat: ogw_<64 hex digits>
+      description: 在个人设置中创建并选择工作区，仅可读取余额与套餐。
 
     gatewayKey:
       type: http

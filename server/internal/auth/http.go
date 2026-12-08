@@ -83,6 +83,11 @@ func (h *Handler) Routes(r chi.Router) {
 // SessionRoutes mounts endpoints that require an authenticated session.
 func (h *Handler) SessionRoutes(r chi.Router) {
 	r.Post("/auth/logout", h.logout)
+	r.Post("/auth/link/start", h.startLink)
+	r.Get("/auth/link/pending", h.pendingLink)
+	r.Delete("/auth/link/pending", h.clearLink)
+	r.Post("/auth/link/confirm", h.confirmLink)
+	r.Post("/me/workspaces/switch", h.switchWorkspace)
 	r.Get("/me", h.me)
 	r.Get("/me/sessions", h.listSessions)
 	r.Delete("/me/sessions/{id}", h.revokeSession)
@@ -103,13 +108,14 @@ func (h *Handler) listProviders(w http.ResponseWriter, _ *http.Request) {
 }
 
 type oauthState struct {
-	Provider string `json:"p"`
-	State    string `json:"s"`
-	Nonce    string `json:"n"`
-	Verifier string `json:"v"`
-	Redirect string `json:"r"`
-	Invite   string `json:"i,omitempty"`
-	Expires  int64  `json:"e"`
+	Link     *linkIntent `json:"link,omitempty"`
+	Provider string      `json:"p"`
+	State    string      `json:"s"`
+	Nonce    string      `json:"n"`
+	Verifier string      `json:"v"`
+	Redirect string      `json:"r"`
+	Invite   string      `json:"i,omitempty"`
+	Expires  int64       `json:"e"`
 }
 
 func (h *Handler) callbackURL(provider string) string {
@@ -135,6 +141,10 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if inv := strings.TrimSpace(r.URL.Query().Get("invite")); len(inv) <= 32 {
 		st.Invite = inv
 	}
+	h.beginOAuth(w, r, p, st, false)
+}
+
+func (h *Handler) beginOAuth(w http.ResponseWriter, r *http.Request, p Provider, st oauthState, asJSON bool) {
 	raw, _ := json.Marshal(st)
 	sealed, err := h.stateBox.Seal(raw, stateCookie)
 	if err != nil {
@@ -151,6 +161,25 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		Name: stateCookie, Value: sealed, Path: "/api/auth/", MaxAge: int(stateTTL.Seconds()),
 		HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteLaxMode,
 	})
+	if st.Link != nil {
+		u, err := url.Parse(target)
+		if err != nil {
+			httpx.WriteError(w, r, apperr.Internal(err))
+			return
+		}
+		q := u.Query()
+		if p.Type() == "oidc" {
+			q.Set("prompt", "login")
+		} else {
+			q.Set("prompt", "select_account")
+		}
+		u.RawQuery = q.Encode()
+		target = u.String()
+	}
+	if asJSON {
+		httpx.WriteJSON(w, 200, map[string]string{"url": target})
+		return
+	}
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
@@ -183,6 +212,10 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.log.WarnContext(r.Context(), "login exchange failed", "provider", providerID, "err", err)
 		h.fail(w, r, "oauth_failed")
+		return
+	}
+	if st.Link != nil {
+		h.linkCallback(w, r, st, ext)
 		return
 	}
 	m := h.meta(r)
@@ -320,6 +353,10 @@ func (h *Handler) RequireSession(next http.Handler) http.Handler {
 		}
 		if p == nil {
 			httpx.WriteError(w, r, apperr.Unauthenticated())
+			return
+		}
+		if id := r.Header.Get("X-Workspace-ID"); id != "" && id != p.UserID.String() {
+			httpx.WriteError(w, r, apperr.New(apperr.KindConflict, "workspace_changed", "当前工作区已切换，请刷新页面"))
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))

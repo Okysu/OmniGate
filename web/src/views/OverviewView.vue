@@ -2,6 +2,7 @@
 import type { StatsSummary, Subscription, Wallet as WalletInfo } from '@/lib/types'
 import { computed, onMounted, ref } from 'vue'
 import { Activity, ArrowRight, Boxes, CircleCheck, Coins, KeyRound, Package, ScrollText, Timer, Wallet } from '@lucide/vue'
+import WorkspacePanel from '@/components/WorkspacePanel.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import QuotaBar from '@/components/quota/QuotaBar.vue'
 import AlertsSummaryCard from '@/components/notifications/AlertsSummaryCard.vue'
@@ -105,6 +106,8 @@ const quickLinks = computed(() => [
 <template>
   <div class="space-y-7">
     <PageHeader :title="`${greeting}，${auth.user?.displayName ?? ''}`" description="OmniGate 控制台概览" />
+
+    <WorkspacePanel />
 
     <!-- Quick command strip -->
     <nav v-if="quickLinks.length" class="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="快捷入口">
