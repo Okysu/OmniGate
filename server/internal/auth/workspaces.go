@@ -62,7 +62,7 @@ func (h *Handler) linkCallback(w http.ResponseWriter, r *http.Request, st *oauth
 			return
 		}
 		if u == nil || u.ID != p.UserID || ext.Provider != l.Source {
-			http.Redirect(w, r, profilePath+"?link=mismatch", 302)
+			http.Redirect(w, r, profilePath+"?link=mismatch", http.StatusFound)
 			return
 		}
 		l.SourceSubject = ext.Subject
@@ -90,7 +90,7 @@ func (h *Handler) linkCallback(w http.ResponseWriter, r *http.Request, st *oauth
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: sealed, Path: "/api/auth/", HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteLaxMode, MaxAge: int(stateTTL.Seconds())})
-	http.Redirect(w, r, profilePath+"?link=confirm", 302)
+	http.Redirect(w, r, profilePath+"?link=confirm", http.StatusFound)
 }
 func (h *Handler) verifiedLink(r *http.Request) (*linkIntent, error) {
 	p := PrincipalFrom(r.Context())
