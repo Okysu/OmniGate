@@ -92,7 +92,7 @@ const channelById = computed(() => new Map(props.channels.map(c => [c.id, c])))
 const sortedChannels = computed(() => [...props.channels].sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name)))
 
 function served(c: Channel): string[] {
-  return channelServedModels(c, form.models)
+  return channelServedModels(c, [...form.models, ...form.fallbackModels])
 }
 const servingChannels = computed(() => sortedChannels.value.filter(c => c.status === 'enabled' && served(c).length > 0))
 const unusedServing = computed(() => servingChannels.value.filter(c => !form.targets.some(t => t.channelId === c.id)))
@@ -125,6 +125,8 @@ const overrideHint = computed(() => {
   switch (form.strategy) {
     case 'priority':
       return '优先级与权重都会生效：先按优先级分组，组内按权重随机。'
+    case 'adaptive':
+      return '权重覆盖值用作基础权重，网关按实际表现临时调整。'
     case 'weighted':
       return '「权重」策略忽略优先级，只有权重覆盖生效。'
     default:
@@ -296,6 +298,77 @@ async function reloadLatest() {
 
         <Separator />
 
+        <section class="grid gap-4 lg:grid-cols-2">
+          <div class="space-y-2">
+            <Label for="route-fallback">回退模型 <span class="text-muted-foreground font-normal">（按顺序，最多 {{ MAX_FALLBACKS }} 个）</span></Label>
+            <p class="text-muted-foreground text-xs">
+              请求模型没有可用渠道，或尝试后满足重试条件时，依次尝试回退模型。所选渠道可只提供回退模型。
+              <strong class="text-foreground">按实际提供服务的模型计价</strong>并计入套餐配额，请求日志会标注「回退 → 模型」。
+            </p>
+            <ol v-if="form.fallbackModels.length" class="space-y-1.5">
+              <li v-for="(m, i) in form.fallbackModels" :key="m" class="flex items-center gap-2 rounded-md border px-2 py-1">
+                <span class="text-muted-foreground w-4 text-xs tabular-nums">{{ i + 1 }}</span>
+                <span class="min-w-0 flex-1 truncate font-mono text-xs">{{ m }}</span>
+                <Button type="button" variant="ghost" size="icon-sm" :disabled="i === 0" :aria-label="`上移 ${m}`" @click="moveFallback(i, -1)">
+                  <ArrowUp />
+                </Button>
+                <Button type="button" variant="ghost" size="icon-sm" :disabled="i === form.fallbackModels.length - 1" :aria-label="`下移 ${m}`" @click="moveFallback(i, 1)">
+                  <ArrowDown />
+                </Button>
+                <Button type="button" variant="ghost" size="icon-sm" :aria-label="`移除 ${m}`" @click="form.fallbackModels.splice(i, 1)">
+                  <Trash2 />
+                </Button>
+              </li>
+            </ol>
+            <div class="flex gap-2">
+              <SuggestInput
+                id="route-fallback"
+                v-model="fallbackDraft"
+                :options="fallbackSuggestions"
+                :exclude="form.fallbackModels"
+                placeholder="模型名，回车添加"
+                mono
+                class="flex-1"
+                :disabled="form.fallbackModels.length >= MAX_FALLBACKS"
+                :invalid="!!fallbackError"
+                @select="addFallback"
+                @enter="(e) => { e.preventDefault(); addFallback() }"
+              />
+              <Button type="button" variant="outline" :disabled="!fallbackDraft.trim() || form.fallbackModels.length >= MAX_FALLBACKS" @click="addFallback">
+                <Plus />
+                添加
+              </Button>
+            </div>
+            <p v-if="fallbackError" class="text-destructive text-xs" role="alert">
+              {{ fallbackError }}
+            </p>
+            <p v-else-if="fallbackMatchesRule.length" class="text-xs text-amber-700 dark:text-amber-400">
+              {{ fallbackMatchesRule.join('、') }} 也匹配本规则，回退时会再次使用本规则的渠道设置。
+            </p>
+          </div>
+          <div class="space-y-3">
+            <div class="flex items-center gap-3">
+              <Switch id="route-timed" v-model="form.timed" />
+              <Label for="route-timed">仅在指定时段生效</Label>
+            </div>
+            <template v-if="form.timed">
+              <div class="grid grid-cols-2 gap-2">
+                <FormField label="每日开始" for="route-start">
+                  <Input id="route-start" v-model="form.start" type="time" />
+                </FormField>
+                <FormField label="每日结束" for="route-end">
+                  <Input id="route-end" v-model="form.end" type="time" />
+                </FormField>
+              </div>
+              <FormField label="时区" for="route-zone" :error="errors['match.daily']" hint="支持跨午夜。时段结束后继续向下匹配路由规则。">
+                <Input id="route-zone" v-model="form.timezone" placeholder="Asia/Shanghai" />
+              </FormField>
+            </template>
+          </div>
+        </section>
+
+        <Separator />
+
         <!-- 选路策略 -->
         <section class="space-y-4">
           <h3 class="text-sm font-semibold">
@@ -340,15 +413,19 @@ async function reloadLatest() {
             </h3>
             <Button v-if="unusedServing.length && form.models.length" type="button" variant="ghost" size="sm" @click="addAllServing">
               <Plus />
-              添加全部提供匹配模型的渠道（{{ unusedServing.length }}）
+              添加提供主模型或回退模型的渠道（{{ unusedServing.length }}）
             </Button>
           </div>
           <div class="bg-muted/40 text-muted-foreground flex gap-2 rounded-lg border border-dashed p-3 text-xs">
             <Info class="mt-0.5 size-3.5 shrink-0" />
             <div class="space-y-1">
-              <p>不添加目标渠道时，使用该模型的全部可用渠道（沿用渠道自身的优先级与权重）。添加后，只在这些渠道中选择。</p>
-              <p><strong class="text-foreground">规则永远不会扩大访问范围</strong>：最终候选 = 用户本来可以使用的渠道 ∩ 目标渠道。用户无权使用的渠道即使列在这里也会被跳过。</p>
+              <p>留空时使用全部可用平台渠道。指定渠道后，默认只在所选范围内路由。</p>
+              <p>所选平台渠道提供某个回退模型时，该模型沿用本规则的渠道设置。其他回退模型按自身路由匹配。自有和共享渠道优先，所有尝试均受 Key 权限约束。</p>
             </div>
+          </div>
+          <div v-if="form.targets.length" class="flex items-center gap-3">
+            <Switch id="route-prefer-targets" v-model="form.preferTargets" />
+            <Label for="route-prefer-targets">优先使用所选渠道，允许回退到其他可用平台渠道</Label>
           </div>
           <p v-if="errors.targets" class="text-destructive text-xs" role="alert">
             {{ errors.targets }}
@@ -470,54 +547,6 @@ async function reloadLatest() {
                   未勾选的失败类型直接返回给客户端，不再尝试其他渠道。全部不勾选 = 不重试。
                 </p>
               </fieldset>
-            </div>
-
-            <div class="space-y-2">
-              <Label for="route-fallback">回退模型 <span class="text-muted-foreground font-normal">（按顺序，最多 {{ MAX_FALLBACKS }} 个）</span></Label>
-              <p class="text-muted-foreground text-xs">
-                请求模型的所有候选渠道都失败后，依次改用这些模型（同样经过 API Key 策略与路由规则）。回退只发生在流式响应开始之前；
-                <strong class="text-foreground">按实际提供服务的模型计价</strong>并计入套餐配额，请求日志会标注「回退 → 模型」。
-              </p>
-              <ol v-if="form.fallbackModels.length" class="space-y-1.5">
-                <li v-for="(m, i) in form.fallbackModels" :key="m" class="flex items-center gap-2 rounded-md border px-2 py-1">
-                  <span class="text-muted-foreground w-4 text-xs tabular-nums">{{ i + 1 }}</span>
-                  <span class="min-w-0 flex-1 truncate font-mono text-xs">{{ m }}</span>
-                  <Button type="button" variant="ghost" size="icon-sm" :disabled="i === 0" :aria-label="`上移 ${m}`" @click="moveFallback(i, -1)">
-                    <ArrowUp />
-                  </Button>
-                  <Button type="button" variant="ghost" size="icon-sm" :disabled="i === form.fallbackModels.length - 1" :aria-label="`下移 ${m}`" @click="moveFallback(i, 1)">
-                    <ArrowDown />
-                  </Button>
-                  <Button type="button" variant="ghost" size="icon-sm" :aria-label="`移除 ${m}`" @click="form.fallbackModels.splice(i, 1)">
-                    <Trash2 />
-                  </Button>
-                </li>
-              </ol>
-              <div class="flex gap-2">
-                <SuggestInput
-                  id="route-fallback"
-                  v-model="fallbackDraft"
-                  :options="fallbackSuggestions"
-                  :exclude="form.fallbackModels"
-                  placeholder="模型名，回车添加"
-                  mono
-                  class="flex-1"
-                  :disabled="form.fallbackModels.length >= MAX_FALLBACKS"
-                  :invalid="!!fallbackError"
-                  @select="addFallback"
-                  @enter="(e) => { e.preventDefault(); addFallback() }"
-                />
-                <Button type="button" variant="outline" :disabled="!fallbackDraft.trim() || form.fallbackModels.length >= MAX_FALLBACKS" @click="addFallback">
-                  <Plus />
-                  添加
-                </Button>
-              </div>
-              <p v-if="fallbackError" class="text-destructive text-xs" role="alert">
-                {{ fallbackError }}
-              </p>
-              <p v-else-if="fallbackMatchesRule.length" class="text-xs text-amber-700 dark:text-amber-400">
-                {{ fallbackMatchesRule.join('、') }} 也匹配本规则，回退时会再次使用本规则的渠道设置。
-              </p>
             </div>
           </div>
         </section>

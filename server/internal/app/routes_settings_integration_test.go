@@ -252,6 +252,63 @@ func TestRouteRules(t *testing.T) {
 	}
 }
 
+func TestRouteFallbackOnlyTargets(t *testing.T) {
+	e := setupGateway(t)
+	preferred, other := newModelUpstream(t, 0), newModelUpstream(t, 0)
+	add := func(name string, u *modelUpstream) string {
+		return e.platformChannel(map[string]any{"name": name, "type": "openai", "baseUrl": u.srv.URL + "/v1", "models": models("E")})
+	}
+	target := add("preferred", preferred)
+	add("other", other)
+	e.mustDo(e.admin, http.MethodPost, "/api/admin/prices", map[string]any{"kind": "sell", "model": "E", "inputPerM": "1000", "outputPerM": "2000"}, 201)
+	route := e.mustDo(e.admin, http.MethodPost, "/api/admin/routes", map[string]any{
+		"name": "D to E", "match": map[string]any{"models": []string{"D"}}, "fallbackModels": []string{"E"}, "strategy": "adaptive", "targets": []map[string]any{{"channelId": target}},
+	}, 201)
+	_, key := e.key(e.admin, map[string]any{"name": "normal"})
+	call := func(key string) int {
+		code, _, _ := readBody(gwPost(t, context.Background(), e.h.srv.URL, "/v1/chat/completions", key, chat("D")))
+		return code
+	}
+	if code := call(key); code != 200 || preferred.lastModel() != "up-E" || other.hits.Load() != 0 {
+		t.Fatalf("rewrite = %d, preferred %q, other hits %d", code, preferred.lastModel(), other.hits.Load())
+	}
+	if err := e.app.FlushLogs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	logs := e.mustDo(e.admin, http.MethodGet, "/api/logs?model=D", nil, 200)
+	entry := logs["items"].([]any)[0].(map[string]any)
+	if entry["model"] != "D" || entry["servedModel"] != "E" || entry["charge"] != "0.014" {
+		t.Fatalf("rewrite log = %v", entry)
+	}
+	preview := func() []any {
+		return e.mustDo(e.admin, http.MethodPost, "/api/admin/routes/preview", map[string]any{"model": "D", "inbound": "openai.chat"}, 200)["candidates"].([]any)
+	}
+	c := preview()
+	if len(c) != 1 || c[0].(map[string]any)["model"] != "E" || c[0].(map[string]any)["effectiveWeight"] == nil {
+		t.Fatalf("preview = %v", c)
+	}
+	_, limited := e.key(e.admin, map[string]any{"name": "D only", "policy": map[string]any{"allowedModels": []string{"D"}}})
+	if code := call(limited); code != 404 || preferred.hits.Load() != 1 {
+		t.Fatalf("restricted fallback = %d", code)
+	}
+	e.mustDo(e.admin, http.MethodPatch, "/api/admin/routes/"+route["id"].(string), map[string]any{"version": 1, "preferTargets": true}, 200)
+	c = preview()
+	if len(c) != 2 || c[0].(map[string]any)["channelId"] != target {
+		t.Fatalf("preferred preview = %v", c)
+	}
+	preferred.status.Store(502)
+	if code := call(key); code != 200 || other.lastModel() != "up-E" {
+		t.Fatalf("preferred failover = %d, other model %q", code, other.lastModel())
+	}
+	primary := newModelUpstream(t, 0)
+	primaryID := e.platformChannel(map[string]any{"name": "primary", "type": "openai", "baseUrl": primary.srv.URL + "/v1", "models": models("D")})
+	e.mustDo(e.admin, http.MethodPatch, "/api/admin/routes/"+route["id"].(string), map[string]any{"version": 2, "targets": []map[string]any{{"channelId": target}, {"channelId": primaryID}}}, 200)
+	before := preferred.hits.Load() + other.hits.Load()
+	if code := call(key); code != 200 || primary.lastModel() != "up-D" || preferred.hits.Load()+other.hits.Load() != before {
+		t.Fatalf("primary must serve D before trying E, status=%d", code)
+	}
+}
+
 func TestRouteFallbackAndRetry(t *testing.T) {
 	e := setupGateway(t)
 	base := e.h.srv.URL

@@ -13,6 +13,43 @@ import (
 	"omnigate/internal/money"
 )
 
+func TestDailyRuleAcrossMidnight(t *testing.T) {
+	w := DailyWindow{Start: "22:00", End: "02:00", Timezone: "Asia/Shanghai"}
+	r := Rule{Enabled: true, Match: Match{Models: []string{"D"}, Daily: &w}}
+	for _, tc := range []struct {
+		hour, minute int
+		want         bool
+	}{{13, 59, false}, {14, 0, true}, {17, 59, true}, {18, 0, false}} {
+		at := time.Date(2026, 12, 9, tc.hour, tc.minute, 0, 0, time.UTC)
+		if got := r.matchesAt("D", identity.RoleUser, at); got != tc.want {
+			t.Errorf("at %v matched %v", at, got)
+		}
+	}
+	for _, bad := range []DailyWindow{{"09:00", "09:00", "UTC"}, {"25:00", "02:00", "UTC"}, {"09:00", "17:00", "no/such/zone"}} {
+		if bad.valid() {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
+func TestPerformanceWeightsRecover(t *testing.T) {
+	var p Performance
+	now := time.Now()
+	id := uuid.New()
+	for i := 0; i < 6; i++ {
+		p.Observe(id, "fast", true, 100*time.Millisecond, now)
+		p.Observe(id, "slow", true, 4*time.Second, now)
+		p.Observe(id, "down", false, 0, now)
+	}
+	fast, slow, down := p.Factor(id, "fast", now), p.Factor(id, "slow", now), p.Factor(id, "down", now)
+	if !(fast > 1 && slow < 1 && slow > down && down > 0) {
+		t.Fatalf("factors fast=%v slow=%v down=%v", fast, slow, down)
+	}
+	if p.Factor(id, "other", now) != 1 || p.Factor(id, "down", now.Add(performanceTTL)) != 1 {
+		t.Fatal("cold and expired history must use base weight")
+	}
+}
+
 func TestMatchModel(t *testing.T) {
 	cases := []struct {
 		pattern, model string

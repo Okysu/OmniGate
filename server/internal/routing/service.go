@@ -133,13 +133,17 @@ func (s *Service) Run(ctx context.Context) {
 // Match returns the first enabled rule (by position) matching model and role,
 // or nil. The returned rule must not be modified.
 func (s *Service) Match(model string, role identity.Role) *Rule {
+	return s.MatchAt(model, role, time.Now())
+}
+
+func (s *Service) MatchAt(model string, role identity.Role, at time.Time) *Rule {
 	if s == nil {
 		return nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, r := range s.rules {
-		if r.Matches(model, role) {
+		if r.matchesAt(model, role, at) {
 			return r
 		}
 	}
@@ -189,6 +193,7 @@ func (s *Service) get(ctx context.Context, q db.Querier, id uuid.UUID, lock bool
 // one model matched by the rule.
 func (s *Service) validateTargets(ctx context.Context, q db.Querier, r *Rule) error {
 	details := map[string]any{}
+	r.ScopedFallbacks = nil
 	for i, t := range r.Targets {
 		field := fmt.Sprintf("targets[%d].channelId", i)
 		var exists bool
@@ -207,8 +212,17 @@ func (s *Service) validateTargets(ctx context.Context, q db.Querier, r *Rule) er
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(models, r.MatchesAnyModel) {
-			details[field] = "该渠道不提供规则匹配的任何模型"
+		supports := slices.ContainsFunc(models, r.MatchesAnyModel)
+		for _, fallback := range r.FallbackModels {
+			if slices.Contains(models, fallback) {
+				supports = true
+				if !slices.Contains(r.ScopedFallbacks, fallback) {
+					r.ScopedFallbacks = append(r.ScopedFallbacks, fallback)
+				}
+			}
+		}
+		if !supports {
+			details[field] = "该渠道未提供匹配模型或回退模型"
 		}
 	}
 	if len(details) > 0 {
@@ -229,7 +243,7 @@ func (s *Service) audit(ctx context.Context, q db.Querier, a Actor, m RequestMet
 
 func summary(r *Rule) map[string]any {
 	return map[string]any{"name": r.Name, "enabled": r.Enabled, "match": r.Match, "targets": r.Targets, "strategy": r.Strategy,
-		"protocolPreference": r.ProtocolPreference, "retry": r.Retry, "fallbackModels": r.FallbackModels}
+		"protocolPreference": r.ProtocolPreference, "preferTargets": r.PreferTargets, "retry": r.Retry, "fallbackModels": r.FallbackModels}
 }
 
 func invalid(details map[string]any) error { return apperr.Validation("参数校验失败", details) }
@@ -246,12 +260,12 @@ func (s *Service) Create(ctx context.Context, a Actor, in Input, m RequestMeta) 
 	}
 	now := s.now()
 	r.ID, r.Version, r.CreatedAt, r.UpdatedAt = id, 1, now, now
-	raw, err := json.Marshal(r.spec())
-	if err != nil {
-		return nil, err
-	}
 	err = db.InTx(ctx, s.pool, func(tx db.Tx) error {
 		if err := s.validateTargets(ctx, tx, r); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(r.spec())
+		if err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM route_rules`).Scan(&r.Position); err != nil {

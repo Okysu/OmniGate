@@ -192,6 +192,7 @@ func (g *Gateway) attemptCustom(w http.ResponseWriter, r *http.Request, st *reqS
 		gerr, class = g.customUnary(ctx, w, r, st, rt, ps, resp, ttft, fail)
 	}
 	if gerr == nil {
+		st.upstreamTTFB = firstByte
 		g.latency.Observe(rt.ID, st.info.Model, firstByte)
 	}
 	return gerr, class

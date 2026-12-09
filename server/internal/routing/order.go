@@ -13,8 +13,9 @@ import (
 
 // Candidate is one channel as seen by the ordering strategies.
 type Candidate struct {
-	Priority int
-	Weight   int
+	Preferred bool
+	Priority  int
+	Weight    int
 	// Hops is the number of protocol conversion steps (0 = native).
 	Hops int
 	// LatencyMs is the recent time-to-first-byte EWMA (nil = no data).
@@ -50,6 +51,12 @@ func Order(strategy, preference string, cands []Candidate, rr uint64, rnd func()
 	native := preference != PreferIgnore
 	slices.SortStableFunc(items, func(x, y item) int {
 		a, b := cands[x.i], cands[y.i]
+		if a.Preferred != b.Preferred {
+			if a.Preferred {
+				return -1
+			}
+			return 1
+		}
 		if c := tier(strategy, a, b); c != 0 {
 			return c
 		}
@@ -76,7 +83,7 @@ func Order(strategy, preference string, cands []Candidate, rr uint64, rnd func()
 
 func tier(strategy string, a, b Candidate) int {
 	switch strategy {
-	case StrategyWeighted, StrategyRoundRobin:
+	case StrategyWeighted, StrategyAdaptive, StrategyRoundRobin:
 		return 0
 	case StrategyLeastLatency:
 		return compareNilLast(a.LatencyMs, b.LatencyMs, func(x, y float64) int {

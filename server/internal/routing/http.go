@@ -25,6 +25,8 @@ type RuleRef struct {
 
 // PreviewCandidate is one channel in attempt order.
 type PreviewCandidate struct {
+	Model           string    `json:"model"`
+	EffectiveWeight *float64  `json:"effectiveWeight,omitempty"`
 	ChannelID       uuid.UUID `json:"channelId"`
 	ChannelName     string    `json:"channelName"`
 	ChannelType     string    `json:"channelType"`

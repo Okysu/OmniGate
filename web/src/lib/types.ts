@@ -1750,7 +1750,7 @@ export interface ChannelCapabilities {
 // Round 5: route rules & system settings (docs/contracts/phase4-api.md §2, §3).
 // ---------------------------------------------------------------------------
 
-export type RouteStrategy = 'priority' | 'weighted' | 'round_robin' | 'least_latency' | 'lowest_cost'
+export type RouteStrategy = 'priority' | 'weighted' | 'round_robin' | 'least_latency' | 'lowest_cost' | 'adaptive'
 export type ProtocolPreference = 'native_first' | 'ignore'
 /** Status-code based retry classes; see lib/retry.ts for labels and defaults. */
 export type RetryOn = 'rate_limit' | 'server_error' | 'timeout' | 'network' | 'auth_error' | 'not_found' | 'client_error'
@@ -1764,6 +1764,7 @@ export interface RouteTarget {
 }
 
 export interface RouteMatch {
+  daily?: { start: string, end: string, timezone: string }
   /** Exact logical model names or `*` globs ("gpt-*", "*"); 1–100. */
   models: string[]
   /** Empty = every role. */
@@ -1777,6 +1778,7 @@ export interface RouteRetry {
 }
 
 export interface RouteRule {
+  preferTargets?: boolean
   id: string
   name: string
   description: string
@@ -1795,6 +1797,7 @@ export interface RouteRule {
 
 /** Writable fields of a rule (create body; PATCH adds `version`). */
 export interface RouteRuleInput {
+  preferTargets?: boolean
   name: string
   description: string
   enabled: boolean
@@ -1819,6 +1822,8 @@ export interface RoutePreviewInput {
 }
 
 export interface RouteCandidate {
+  model?: string
+  effectiveWeight?: number
   channelId: string
   channelName: string
   channelType: ChannelType | string

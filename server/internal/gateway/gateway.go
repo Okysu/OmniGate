@@ -94,16 +94,17 @@ type Options struct {
 }
 
 type Gateway struct {
-	keys    *keys.Service
-	reg     *channel.Registry
-	prices  *pricing.Service
-	billing Billing
-	quota   Quota
-	logs    *requestlog.Writer
-	log     *slog.Logger
-	opts    Options
-	wg      sync.WaitGroup
-	latency *routing.Latency
+	keys        *keys.Service
+	reg         *channel.Registry
+	prices      *pricing.Service
+	billing     Billing
+	quota       Quota
+	logs        *requestlog.Writer
+	log         *slog.Logger
+	opts        Options
+	wg          sync.WaitGroup
+	performance routing.Performance
+	latency     *routing.Latency
 }
 
 func New(k *keys.Service, reg *channel.Registry, prices *pricing.Service, b Billing, q Quota, logs *requestlog.Writer, log *slog.Logger, o Options) *Gateway {
@@ -150,11 +151,20 @@ func (g *Gateway) retryOn(ctx context.Context) []string {
 }
 
 // match returns the route rule for model and role (nil when none).
-func (g *Gateway) match(model string, role identity.Role) *routing.Rule {
+func (g *Gateway) match(model string, role identity.Role, at time.Time) *routing.Rule {
 	if g.opts.Routes == nil {
 		return nil
 	}
-	return g.opts.Routes.Match(model, role)
+	return g.opts.Routes.MatchAt(model, role, at)
+}
+
+// A fallback served by a selected channel keeps the originating rule.
+// Other models follow the rules for a direct request.
+func (g *Gateway) fallbackRule(source *routing.Rule, model string, role identity.Role, at time.Time) *routing.Rule {
+	if slices.Contains(source.ScopedFallbacks, model) {
+		return source
+	}
+	return g.match(model, role, at)
 }
 
 // Wait blocks until background settlement goroutines finish (shutdown, tests).
@@ -318,17 +328,33 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, protocol.Anthropic, protocol.NewError(protocol.ErrPermission, "model not allowed for this key"))
 		return
 	}
-	cands := g.reg.Candidates(a.UserID, req.Model, a.Key.Policy.AllowedChannels)
+	now := time.Now()
+	rule := g.match(req.Model, a.UserRole, now)
+	cands, _ := g.candidates(a.UserID, a.Key.Policy.AllowedChannels, req.Model, protocol.Anthropic, rule)
+	if len(cands) == 0 && rule != nil {
+		for _, fallback := range rule.FallbackModels {
+			if fallback == req.Model || !a.Key.Policy.AllowsModel(fallback) {
+				continue
+			}
+			fallbackRule := g.fallbackRule(rule, fallback, a.UserRole, now)
+			cands, _ = g.candidates(a.UserID, a.Key.Policy.AllowedChannels, fallback, protocol.Anthropic, fallbackRule)
+			if len(cands) > 0 {
+				rule = fallbackRule
+				break
+			}
+		}
+	}
 	if len(cands) == 0 {
 		writeError(w, r, protocol.Anthropic, protocol.NewError(protocol.ErrModelNotFound, fmt.Sprintf("model %q is not available for this API key", req.Model)))
 		return
 	}
-	for _, rt := range order(cands, protocol.Anthropic, req.Model) {
-		target := channel.Target{Channel: rt.ID, Model: req.Model}
+	for _, c := range g.arrange(r.Context(), cands, rule, now, false) {
+		rt := c.rt
+		target := channel.Target{Channel: rt.ID, Model: c.model}
 		if rt.Type != channel.TypeAnthropic || !g.reg.Breaker.Allow(target) {
 			continue
 		}
-		up, _ := rt.UpstreamModel(req.Model)
+		up, _ := rt.UpstreamModel(c.model)
 		out, err := protocol.RewriteForPassthrough(protocol.Anthropic, body, up, false)
 		if err != nil {
 			break
@@ -381,30 +407,17 @@ func last(s []string) any {
 	return s[len(s)-1]
 }
 
-// order sorts candidates for one request without a route rule: priority
-// (desc) first — the administrator's explicit choice — then protocol fit
-// (channels that need no conversion, then one conversion step, then two), then
-// a weighted shuffle within each group (see routing.Order).
-func order(cands []*channel.Runtime, client, model string) []*channel.Runtime {
-	rc := make([]routing.Candidate, len(cands))
-	for i, c := range cands {
-		rc[i] = routing.Candidate{Priority: c.Priority, Weight: c.Weight, Hops: protocol.ConversionHops(client, c.Dialect(client, model))}
-	}
-	out := make([]*channel.Runtime, len(cands))
-	for i, j := range routing.Order(routing.StrategyPriority, routing.PreferNative, rc, 0, rand.Float64) {
-		out[i] = cands[j]
-	}
-	return out
-}
-
 // routeCand is a candidate channel with route-rule overrides applied.
 type routeCand struct {
-	rt       *channel.Runtime
-	tier     channel.Tier // relative to the requesting user
-	priority int
-	weight   int
-	upstream string // upstream dialect for this request
-	hops     int
+	model           string
+	preferred       bool
+	effectiveWeight *float64
+	rt              *channel.Runtime
+	tier            channel.Tier // relative to the requesting user
+	priority        int
+	weight          int
+	upstream        string // upstream dialect for this request
+	hops            int
 }
 
 // candidates returns the channels that may serve model: the user's usable
@@ -431,13 +444,23 @@ func (g *Gateway) candidates(userID uuid.UUID, allowed []uuid.UUID, model, diale
 				kept = append(kept, rt)
 			}
 		}
+		if rule.PreferTargets {
+			for _, rt := range all {
+				if rt.TierFor(userID) == channel.TierPlatform {
+					if _, listed := rule.TargetFor(rt.ID); !listed {
+						kept = append(kept, rt)
+					}
+				}
+			}
+		}
 		all = kept
 	}
 	for _, rt := range all {
-		c := routeCand{rt: rt, tier: rt.TierFor(userID), priority: rt.Priority, weight: rt.Weight, upstream: rt.Dialect(dialect, model)}
+		c := routeCand{model: model, rt: rt, tier: rt.TierFor(userID), priority: rt.Priority, weight: rt.Weight, upstream: rt.Dialect(dialect, model)}
 		c.hops = protocol.ConversionHops(dialect, c.upstream)
 		if rule != nil && c.tier == channel.TierPlatform {
 			if t, ok := rule.TargetFor(rt.ID); ok {
+				c.preferred = rule.PreferTargets
 				if t.Priority != nil {
 					c.priority = *t.Priority
 				}
@@ -458,7 +481,7 @@ func (g *Gateway) candidates(userID uuid.UUID, allowed []uuid.UUID, model, diale
 // arrange returns the attempt order: own → shared → platform. Own and shared
 // channels use the default order (priority, protocol fit, weight); the
 // platform tier is ranked by the rule's strategy.
-func (g *Gateway) arrange(ctx context.Context, cands []routeCand, model string, rule *routing.Rule, at time.Time, advance bool) []routeCand {
+func (g *Gateway) arrange(ctx context.Context, cands []routeCand, rule *routing.Rule, at time.Time, advance bool) []routeCand {
 	out := make([]routeCand, 0, len(cands))
 	for _, tier := range channel.Tiers {
 		var group []routeCand
@@ -471,9 +494,9 @@ func (g *Gateway) arrange(ctx context.Context, cands []routeCand, model string, 
 			continue
 		}
 		if tier == channel.TierPlatform {
-			out = append(out, g.rank(ctx, group, model, rule, at, advance)...)
+			out = append(out, g.rank(ctx, group, rule, at, advance)...)
 		} else {
-			out = append(out, g.rank(ctx, group, model, nil, at, false)...)
+			out = append(out, g.rank(ctx, group, nil, at, false)...)
 		}
 	}
 	return out
@@ -507,7 +530,7 @@ func (g *Gateway) costOf(ctx context.Context, rt *channel.Runtime, model string,
 
 // rank orders candidates by the rule's strategy (default: priority with
 // native protocol first). advance=false peeks the round-robin counter.
-func (g *Gateway) rank(ctx context.Context, cands []routeCand, model string, rule *routing.Rule, at time.Time, advance bool) []routeCand {
+func (g *Gateway) rank(ctx context.Context, cands []routeCand, rule *routing.Rule, at time.Time, advance bool) []routeCand {
 	strategy, pref := routing.StrategyPriority, routing.PreferNative
 	var rr uint64
 	if rule != nil {
@@ -522,12 +545,16 @@ func (g *Gateway) rank(ctx context.Context, cands []routeCand, model string, rul
 	}
 	rc := make([]routing.Candidate, len(cands))
 	for i, c := range cands {
-		rc[i] = routing.Candidate{Priority: c.priority, Weight: c.weight, Hops: c.hops}
+		rc[i] = routing.Candidate{Preferred: c.preferred, Priority: c.priority, Weight: c.weight, Hops: c.hops}
 		switch strategy {
+		case routing.StrategyAdaptive:
+			w := float64(max(c.weight, 1)) * g.performance.Factor(c.rt.ID, c.model, at)
+			cands[i].effectiveWeight = &w
+			rc[i].Weight = int(math.Round(100 * w))
 		case routing.StrategyLeastLatency:
-			rc[i].LatencyMs = g.latencyOf(c.rt.ID, model)
+			rc[i].LatencyMs = g.latencyOf(c.rt.ID, c.model)
 		case routing.StrategyLowestCost:
-			rc[i].Cost = g.costOf(ctx, c.rt, model, at)
+			rc[i].Cost = g.costOf(ctx, c.rt, c.model, at)
 		}
 	}
 	out := make([]routeCand, len(cands))
@@ -539,6 +566,7 @@ func (g *Gateway) rank(ctx context.Context, cands []routeCand, model string, rul
 
 // reqState carries everything about one gateway request.
 type reqState struct {
+	upstreamTTFB   time.Duration
 	controlChecked map[string]bool
 	controlBody    []byte // text-only JSON for multipart prompts; binary uploads stay local
 	// deferHealth is set while an attempt may still be retried on the same
@@ -727,7 +755,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 	a, info := st.auth, st.info
 	maxAttempts := g.maxAttempts(r.Context())
 	retryOn := g.retryOn(r.Context())
-	rule := g.match(info.Model, a.UserRole)
+	rule := g.match(info.Model, a.UserRole, st.start)
 	// The rule's retry policy governs the platform tier; own and shared
 	// channels are each tried at most once and follow the general retry classes.
 	retry := routing.Retry{MaxAttempts: maxAttempts, RetryOn: retryOn}
@@ -749,11 +777,11 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 		}
 		mrule := rule
 		if i > 0 {
-			// Fallback model: same key policy and routing as a direct request.
+			// Check the fallback model against the same key policy.
 			if model == info.Model || !a.Key.Policy.AllowsModel(model) {
 				continue
 			}
-			mrule = g.match(model, a.UserRole)
+			mrule = g.fallbackRule(rule, model, a.UserRole, st.start)
 			if err := st.switchModel(model); err != nil {
 				continue
 			}
@@ -783,7 +811,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 			continue
 		}
 		platformAttempts, admitted := 0, false
-		ordered := g.arrange(r.Context(), cands, model, mrule, st.start, true)
+		ordered := g.arrange(r.Context(), cands, mrule, st.start, true)
 		if i == 0 {
 			ordered = g.pin(st, ordered) // fallback models are never pinned
 		}
@@ -801,7 +829,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 					break
 				}
 				lastResort = true
-				queue = append(queue, g.byRecovery(blocked, model)...)
+				queue = append(queue, g.byRecovery(blocked)...)
 			}
 			c := queue[qi]
 			forced := qi >= len(ordered)
@@ -871,7 +899,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 			// no other candidate and no fallback model: a quick upstream
 			// restart then only delays the request. Retries count against the
 			// tier's maxAttempts like any other attempt.
-			alone := i == len(models)-1 && !g.hasAlternative(queue[qi+1:], model)
+			alone := i == len(models)-1 && !g.hasAlternative(queue[qi+1:])
 			var waited time.Duration
 			for retries := 0; ; retries++ {
 				if c.tier == channel.TierPlatform {
@@ -883,8 +911,19 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				canRetry := alone && retries < len(sameChannelBackoff) && attempts < routing.HardAttemptCap &&
 					(c.tier != channel.TierPlatform || platformAttempts < policy.MaxAttempts)
 				st.deferHealth, st.retryAfter = canRetry, 0
+				st.upstreamTTFB = 0
 				gerr, class := g.attempt(w, r, st, c.rt, c.tier)
 				st.deferHealth = false
+				if r.Context().Err() == nil {
+					switch {
+					case gerr == nil && st.entry.ErrorClass == nil && st.upstreamTTFB > 0:
+						g.performance.Observe(c.rt.ID, model, true, st.upstreamTTFB, time.Now())
+					case class == routing.RetryServerError || class == routing.RetryTimeout || class == routing.RetryNetwork || class == routing.RetryRateLimit || class == routing.RetryAuthError || class == routing.RetryNotFound:
+						g.performance.Observe(c.rt.ID, model, false, 0, time.Now())
+					case gerr == nil && st.entry.ErrorClass != nil && *st.entry.ErrorClass != protocol.ErrClientClosed && *st.entry.ErrorClass != protocol.ErrContextLengthExceeded:
+						g.performance.Observe(c.rt.ID, model, false, 0, time.Now())
+					}
+				}
 				if gerr == nil {
 					st.pending = nil // recovered within the request
 					st.affinity.Served(c.rt.ID, i == 0)
@@ -982,9 +1021,9 @@ func (g *Gateway) flushPending(st *reqState) {
 
 // hasAlternative reports whether a remaining candidate would accept the
 // request for model.
-func (g *Gateway) hasAlternative(rest []routeCand, model string) bool {
+func (g *Gateway) hasAlternative(rest []routeCand) bool {
 	for _, c := range rest {
-		if !g.reg.Breaker.Blocked(channel.Target{Channel: c.rt.ID, Model: model}) {
+		if !g.reg.Breaker.Blocked(channel.Target{Channel: c.rt.ID, Model: c.model}) {
 			return true
 		}
 	}
@@ -992,11 +1031,11 @@ func (g *Gateway) hasAlternative(rest []routeCand, model string) bool {
 }
 
 // byRecovery orders blocked candidates soonest to recover first.
-func (g *Gateway) byRecovery(cands []routeCand, model string) []routeCand {
+func (g *Gateway) byRecovery(cands []routeCand) []routeCand {
 	out := slices.Clone(cands)
 	at := make(map[uuid.UUID]time.Time, len(out))
 	for _, c := range out {
-		at[c.rt.ID] = g.reg.Breaker.RetryAt(channel.Target{Channel: c.rt.ID, Model: model})
+		at[c.rt.ID] = g.reg.Breaker.RetryAt(channel.Target{Channel: c.rt.ID, Model: c.model})
 	}
 	slices.SortStableFunc(out, func(a, b routeCand) int { return at[a.rt.ID].Compare(at[b.rt.ID]) })
 	return out
@@ -1077,6 +1116,10 @@ func (g *Gateway) pin(st *reqState, ordered []routeCand) []routeCand {
 	}
 	idx := slices.IndexFunc(ordered, func(c routeCand) bool { return c.rt.ID == id })
 	if idx < 0 || g.reg.Breaker.State(id) == "open" {
+		st.affinity.Broken()
+		return ordered
+	}
+	if !ordered[idx].preferred && slices.ContainsFunc(ordered[:idx], func(c routeCand) bool { return c.tier == ordered[idx].tier && c.preferred }) {
 		st.affinity.Broken()
 		return ordered
 	}
@@ -1364,6 +1407,7 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		gerr, class = g.unary(w, st, rt, resp, upDialect, upstreamModel, ttft, fail)
 	}
 	if gerr == nil {
+		st.upstreamTTFB = firstByte
 		g.latency.Observe(rt.ID, st.info.Model, firstByte)
 	}
 	return gerr, class

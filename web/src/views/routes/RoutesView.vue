@@ -423,6 +423,7 @@ const STRATEGY_CLASSES: Record<string, string> = {
                 </TableCell>
                 <TableCell class="hidden max-w-64 md:table-cell">
                   <div class="flex flex-wrap gap-1" :title="r.match.models.join('\n')">
+                    <span v-if="r.match.daily" class="text-xs">{{ r.match.daily.start }}–{{ r.match.daily.end }} · {{ r.match.daily.timezone }}</span>
                     <Badge v-for="m in r.match.models.slice(0, 4)" :key="m" variant="secondary" class="h-5 max-w-40 font-mono text-[11px]" :class="isGlob(m) ? 'text-violet-700 dark:text-violet-400' : ''">
                       <span class="truncate">{{ m }}</span>
                     </Badge>

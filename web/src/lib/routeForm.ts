@@ -26,9 +26,10 @@ export const MAX_ATTEMPTS = 5
 export const PRIORITY_RANGE = [-1000000, 1000000] as const
 export const WEIGHT_RANGE = [1, 1000] as const
 
-export const STRATEGIES: RouteStrategy[] = ['priority', 'weighted', 'round_robin', 'least_latency', 'lowest_cost']
+export const STRATEGIES: RouteStrategy[] = ['priority', 'weighted', 'adaptive', 'round_robin', 'least_latency', 'lowest_cost']
 
 export const STRATEGY_LABELS: Record<RouteStrategy, string> = {
+  adaptive: '自适应权重',
   priority: '优先级',
   weighted: '权重',
   round_robin: '轮询',
@@ -37,6 +38,7 @@ export const STRATEGY_LABELS: Record<RouteStrategy, string> = {
 }
 
 export const STRATEGY_DESCRIPTIONS: Record<RouteStrategy, string> = {
+  adaptive: '根据当前实例近期的渠道成功率和首字节延迟调整基础权重。表现好的渠道会获得更多流量，连续 30 分钟无样本后恢复基础权重。',
   priority: '先尝试优先级最高的一组渠道，组内按权重随机；失败后回退到下一优先级。与默认路由相同。',
   weighted: '忽略优先级，所有候选渠道按权重随机选择，适合按比例分流。',
   round_robin: '按顺序轮流使用候选渠道（每个网关实例单独计数），流量均匀分摊。',
@@ -114,6 +116,12 @@ export interface TargetRow {
 }
 
 export interface RouteFormState {
+
+  preferTargets: boolean
+  timed: boolean
+  start: string
+  end: string
+  timezone: string
   name: string
   description: string
   enabled: boolean
@@ -139,6 +147,12 @@ export function emptyTarget(channelId = ''): TargetRow {
 
 export function emptyRouteForm(): RouteFormState {
   return {
+
+    preferTargets: false,
+    timed: false,
+    start: '09:00',
+    end: '18:00',
+    timezone: 'Asia/Shanghai',
     name: '',
     description: '',
     enabled: true,
@@ -155,6 +169,12 @@ export function emptyRouteForm(): RouteFormState {
 
 export function formFromRule(r: RouteRule): RouteFormState {
   return {
+
+    preferTargets: r.preferTargets ?? false,
+    timed: !!r.match?.daily,
+    start: r.match?.daily?.start ?? '09:00',
+    end: r.match?.daily?.end ?? '18:00',
+    timezone: r.match?.daily?.timezone ?? 'Asia/Shanghai',
     name: r.name,
     description: r.description ?? '',
     enabled: r.enabled,
@@ -205,7 +225,9 @@ export function buildRoutePayload(f: RouteFormState): RouteRuleInput {
     name: f.name.trim(),
     description: f.description.trim(),
     enabled: f.enabled,
-    match: { models: cleanList(f.models), roles: [...new Set(f.roles)] },
+
+    preferTargets: f.preferTargets,
+    match: { models: cleanList(f.models), roles: [...new Set(f.roles)], ...(f.timed && { daily: { start: f.start, end: f.end, timezone: f.timezone.trim() } }) },
     targets: f.targets
       .filter(t => t.channelId)
       .map(t => ({ channelId: t.channelId, priority: optionalInt(t.priority), weight: optionalInt(t.weight) })),
@@ -233,6 +255,8 @@ function intError(raw: string, [min, max]: readonly [number, number]): string | 
 /** Client-side checks; keys match the server's 422 `details` (e.g. `targets[0].weight`). */
 export function validateRouteForm(f: RouteFormState): Record<string, string> {
   const e: Record<string, string> = {}
+  if (f.timed && (!f.start || !f.end || f.start === f.end || !f.timezone.trim()))
+    e['match.daily'] = '请填写时区，并选择不同的开始与结束时间'
   const name = f.name.trim()
   if (!name || name.length > MAX_NAME)
     e.name = `长度应为 1–${MAX_NAME} 个字符`

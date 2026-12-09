@@ -215,7 +215,7 @@ const BREAKER_DOT: Record<string, string> = {
               </TableRow>
             </TableHeader>
             <TableBody>
-              <template v-for="(c, i) in result.candidates" :key="c.channelId">
+              <template v-for="(c, i) in result.candidates" :key="`${c.model ?? shownFor?.model}:${c.channelId}`">
                 <TableRow :class="c.skipped ? 'text-muted-foreground opacity-60' : ''" :data-skipped="c.skipped ? 'true' : undefined">
                   <TableCell class="tabular-nums">
                     <CircleSlash v-if="c.skipped" class="size-3.5" aria-label="跳过" />
@@ -225,6 +225,9 @@ const BREAKER_DOT: Record<string, string> = {
                     <RouterLink :to="`/console/channels/${c.channelId}`" class="block truncate font-medium hover:underline" :title="c.channelName">
                       {{ c.channelName }}
                     </RouterLink>
+                    <p v-if="c.model && c.model !== shownFor?.model" class="text-muted-foreground text-xs">
+                      回退 → {{ c.model }}
+                    </p>
                     <p v-if="c.skipped" class="truncate text-xs" :title="c.skipped">
                       跳过：{{ c.skipped }}
                     </p>
@@ -242,7 +245,7 @@ const BREAKER_DOT: Record<string, string> = {
                     {{ c.priority }}
                   </TableCell>
                   <TableCell class="text-right tabular-nums">
-                    {{ c.weight }}
+                    {{ c.weight }}<span v-if="c.effectiveWeight != null" title="近期表现调整后的临时权重"> → {{ Number(c.effectiveWeight.toFixed(2)) }}</span>
                   </TableCell>
                   <TableCell>
                     <div class="flex items-center gap-1.5 whitespace-nowrap">
@@ -273,7 +276,7 @@ const BREAKER_DOT: Record<string, string> = {
           没有候选渠道：该用户没有可用于此模型的渠道，请求会失败（503）。
         </p>
         <p v-if="result.candidates.length" class="text-muted-foreground text-xs">
-          共 {{ result.candidates.length }} 个候选，{{ tried }} 个会被尝试；单个模型最多尝试 {{ result.maxAttempts }} 次。
+          共 {{ result.candidates.length }} 个候选，{{ tried }} 个可尝试；单个模型最多尝试 {{ result.maxAttempts }} 次。
         </p>
         <p v-if="hasTiers || tierOrderText" class="text-muted-foreground text-xs" data-testid="preview-tier-note">
           先尝试自有渠道，再共享渠道，最后平台渠道；路由规则只作用于平台渠道；自有/共享渠道不计费<template v-if="tierOrderText">

@@ -46,6 +46,7 @@ describe('route form ↔ payload', () => {
   it('round-trips a rule', () => {
     const body = buildRoutePayload(formFromRule(rule))
     expect(body).toEqual({
+      preferTargets: false,
       name: 'GPT 走便宜渠道',
       description: '说明',
       enabled: true,
@@ -60,6 +61,14 @@ describe('route form ↔ payload', () => {
       fallbackModels: ['gpt-4o-mini'],
     })
     expect(buildRoutePatch(formFromRule(rule), 7).version).toBe(7)
+  })
+
+  it('round-trips a scheduled fallback and clears its window', () => {
+    const daily = { start: '22:00', end: '06:00', timezone: 'Asia/Shanghai' }
+    const form = formFromRule({ ...rule, strategy: 'adaptive', fallbackModels: ['E'], preferTargets: true, match: { models: ['D'], roles: [], daily } })
+    expect(buildRoutePayload(form)).toMatchObject({ strategy: 'adaptive', fallbackModels: ['E'], preferTargets: true, match: { models: ['D'], daily } })
+    form.timed = false
+    expect(buildRoutePayload(form).match.daily).toBeUndefined()
   })
 
   it('maps defaults of a new rule', () => {

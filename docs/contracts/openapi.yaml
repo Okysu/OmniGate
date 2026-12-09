@@ -12391,7 +12391,7 @@ components:
 
     RouteStrategy:
       type: string
-      enum: [priority, weighted, round_robin, least_latency, lowest_cost]
+      enum: [priority, weighted, adaptive, round_robin, least_latency, lowest_cost]
       description: |
         `priority`（默认）：优先级分组，组内按权重随机；`weighted`：忽略优先级，全部按权重随机；`round_robin`：按 targets 顺序
         （targets 为空时按渠道列表顺序）轮询，进程内计数；`least_latency`：按近期上游首字节延迟（进程内 EWMA，α = 0.3，只统计成功的尝试）
@@ -12428,6 +12428,14 @@ components:
       additionalProperties: false
       required: [models]
       properties:
+        daily:
+          type: object
+          required: [start, end, timezone]
+          properties:
+            start: { type: string, example: "22:00" }
+            end: { type: string, example: "06:00" }
+            timezone: { type: string, example: Asia/Shanghai }
+          description: 每日生效时段，起点包含，终点不包含，可跨午夜。
         models:
           type: array
           minItems: 1
@@ -12474,6 +12482,10 @@ components:
         position:
           type: integer
           description: 规则顺序，从 0 开始；按顺序匹配，第一个命中的规则生效
+        preferTargets:
+          type: boolean
+          default: false
+          description: 优先尝试所选平台渠道，随后可尝试其他可用平台渠道。
         match:
           $ref: "#/components/schemas/RouteMatch"
         targets:
@@ -12481,7 +12493,7 @@ components:
           maxItems: 50
           items:
             $ref: "#/components/schemas/RouteTarget"
-          description: 空 = 该模型的全部可用渠道。最终候选 = 用户本来可用的渠道（含 Key 的 allowedChannels 限制）∩ targets，规则永远不会扩大访问范围
+          description: 空表示全部可用平台渠道。指定后默认限制平台候选集，开启 preferTargets 可允许其他平台候选回退。
         strategy:
           $ref: "#/components/schemas/RouteStrategy"
         protocolPreference:
@@ -12495,7 +12507,7 @@ components:
           maxItems: 5
           items:
             type: string
-          description: 本模型所有尝试都失败后依次改用的逻辑模型（精确名称）。回退模型同样经过 Key 策略、路由（匹配它自己的规则的 targets / 策略）、配额与预留
+          description: 本模型所有尝试都失败后依次改用的逻辑模型（精确名称）。保存规则时所选平台渠道覆盖的回退模型沿用本规则选路，否则匹配该模型自己的规则。每次回退仍检查 Key 策略、配额与预留
         version:
           type: integer
         createdAt:
@@ -12521,6 +12533,10 @@ components:
           maxLength: 500
         enabled:
           type: boolean
+        preferTargets:
+          type: boolean
+          default: false
+          description: 优先尝试所选平台渠道，随后可尝试其他可用平台渠道。
         match:
           $ref: "#/components/schemas/RouteMatch"
         targets:
@@ -12569,6 +12585,12 @@ components:
       type: object
       required: [channelId, channelName, channelType, tier, priority, weight, upstreamDialect, conversionHops, breaker, latencyMs, costPerM, skipped]
       properties:
+        model:
+          type: string
+          description: 此候选实际调用的逻辑模型
+        effectiveWeight:
+          type: number
+          description: 自适应策略本次排序使用的临时权重
         channelId:
           type: string
           format: uuid

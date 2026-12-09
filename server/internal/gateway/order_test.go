@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -28,6 +29,18 @@ func names(list []*channel.Runtime) string {
 }
 
 func TestOrderPrefersNativeProtocol(t *testing.T) {
+	order := func(channels []*channel.Runtime, client, model string) []*channel.Runtime {
+		cands := make([]routeCand, len(channels))
+		for i, c := range channels {
+			cands[i] = routeCand{rt: c, model: model, priority: c.Priority, weight: c.Weight, hops: protocol.ConversionHops(client, c.Dialect(client, model))}
+		}
+		ranked := new(Gateway).rank(t.Context(), cands, nil, time.Now(), false)
+		out := make([]*channel.Runtime, len(ranked))
+		for i, c := range ranked {
+			out[i] = c.rt
+		}
+		return out
+	}
 	anth := rt("anthropic", channel.TypeAnthropic, 0, 100, "")
 	chat := rt("chat", channel.TypeOpenAI, 0, 100, "")
 	resp := rt("responses", channel.TypeOpenAI, 0, 1, "responses")
