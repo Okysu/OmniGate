@@ -40,6 +40,8 @@ type snapshot struct {
 	ActorID uuid.UUID
 }
 type Input struct {
+	// ObserveJev records time spent on an actual classifier call, including failures.
+	ObserveJev               func(time.Duration) `json:"-"`
 	RequestID                string
 	UserID, KeyID, ChannelID uuid.UUID
 	Model, Dialect           string
@@ -296,7 +298,12 @@ func (s *Service) Check(ctx context.Context, in Input, checked map[string]bool) 
 	if strings.TrimSpace(text) == "" || len([]rune(text)) < p.MinChars {
 		return false, nil
 	}
-	scores, reason, prob, checkErr := s.classify(ctx, p, fit(text))
+	prompt := fit(text)
+	started := time.Now()
+	scores, reason, prob, checkErr := s.classify(ctx, p, prompt)
+	if in.ObserveJev != nil {
+		in.ObserveJev(time.Since(started))
+	}
 	checked[rule.ID] = true
 	if checkErr == nil && prob == nil {
 		return false, nil

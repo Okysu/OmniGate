@@ -168,31 +168,32 @@ type userRef struct {
 }
 
 type logView struct {
-	ID             uuid.UUID       `json:"id"`
-	RequestID      string          `json:"requestId"`
-	StartedAt      time.Time       `json:"startedAt"`
-	User           *userRef        `json:"user"`
-	KeyID          *uuid.UUID      `json:"keyId"`
-	KeyName        *string         `json:"keyName"`
-	Inbound        string          `json:"inbound"`
-	Model          string          `json:"model"`
-	ServedModel    string          `json:"servedModel"`
-	ChannelID      *uuid.UUID      `json:"channelId"`
-	ChannelName    *string         `json:"channelName"`
-	UpstreamModel  *string         `json:"upstreamModel"`
-	Stream         bool            `json:"stream"`
-	StatusCode     int             `json:"statusCode"`
-	ErrorClass     *string         `json:"errorClass"`
-	ErrorMessage   *string         `json:"errorMessage"`
-	Attempts       int             `json:"attempts"`
-	FallbackPath   json.RawMessage `json:"fallbackPath"`
-	TTFTMs         *int64          `json:"ttftMs"`
-	DurationMs     int64           `json:"durationMs"`
-	Usage          logUsage        `json:"usage"`
-	Cost           *string         `json:"cost"`
-	Charge         string          `json:"charge"`
-	SubscriptionID *uuid.UUID      `json:"subscriptionId"`
-	QuotaCharge    string          `json:"quotaCharge"`
+	ID              uuid.UUID       `json:"id"`
+	RequestID       string          `json:"requestId"`
+	StartedAt       time.Time       `json:"startedAt"`
+	User            *userRef        `json:"user"`
+	KeyID           *uuid.UUID      `json:"keyId"`
+	KeyName         *string         `json:"keyName"`
+	Inbound         string          `json:"inbound"`
+	Model           string          `json:"model"`
+	ServedModel     string          `json:"servedModel"`
+	ChannelID       *uuid.UUID      `json:"channelId"`
+	ChannelName     *string         `json:"channelName"`
+	UpstreamModel   *string         `json:"upstreamModel"`
+	Stream          bool            `json:"stream"`
+	StatusCode      int             `json:"statusCode"`
+	ErrorClass      *string         `json:"errorClass"`
+	ErrorMessage    *string         `json:"errorMessage"`
+	Attempts        int             `json:"attempts"`
+	FirstByteTiming json.RawMessage `json:"timing,omitempty"`
+	FallbackPath    json.RawMessage `json:"fallbackPath"`
+	TTFTMs          *int64          `json:"ttftMs"`
+	DurationMs      int64           `json:"durationMs"`
+	Usage           logUsage        `json:"usage"`
+	Cost            *string         `json:"cost"`
+	Charge          string          `json:"charge"`
+	SubscriptionID  *uuid.UUID      `json:"subscriptionId"`
+	QuotaCharge     string          `json:"quotaCharge"`
 	// ChannelTier: own | shared | platform (null: no channel attempted, or
 	// logged before tiers existed). Own/shared requests have no cost.
 	ChannelTier *string `json:"channelTier"`
@@ -252,7 +253,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		l.reasoning_tokens, l.usage_estimated, l.cost_nano, l.charge_nano, l.subscription_id, l.quota_charge_nano,
 		COALESCE(l.served_model, l.model), l.channel_tier, l.image_count, l.image_input_tokens, l.price_multiplier,
 		l.audio_seconds, l.audio_input_tokens, l.audio_output_tokens, l.input_characters, l.price_tier, l.affinity, l.affinity_rule,
-		l.client, l.client_version, l.compat_warnings, l.request_method, l.request_path
+		l.client, l.client_version, l.compat_warnings, l.request_method, l.request_path, l.first_byte_timing
 		FROM request_logs l LEFT JOIN users u ON u.id = l.user_id`+f.sql()+
 		` ORDER BY l.started_at DESC, l.id DESC LIMIT $`+strconv.Itoa(len(args)-1)+` OFFSET $`+strconv.Itoa(len(args)), args...)
 	if err != nil {
@@ -265,6 +266,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		var v logView
 		var uid *uuid.UUID
 		var uname *string
+		var timing *string
 		var ttft *int32
 		var dur int32
 		var cost, charge, quota int64
@@ -274,7 +276,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 			&ttft, &dur, &v.Usage.Input, &v.Usage.Output, &v.Usage.CacheRead, &v.Usage.CacheWrite, &v.Usage.Reasoning,
 			&v.Usage.Estimated, &cost, &charge, &v.SubscriptionID, &quota, &v.ServedModel, &v.ChannelTier, &v.ImageCount,
 			&v.Usage.ImageInputTokens, &v.PriceMultiplier, &v.AudioSeconds, &v.Usage.AudioInputTokens, &v.Usage.AudioOutputTokens,
-			&v.Usage.InputCharacters, &v.PriceTier, &v.Affinity, &v.AffinityRule, &client, &clientVersion, &v.CompatWarnings, &v.Method, &v.Path); err != nil {
+			&v.Usage.InputCharacters, &v.PriceTier, &v.Affinity, &v.AffinityRule, &client, &clientVersion, &v.CompatWarnings, &v.Method, &v.Path, &timing); err != nil {
 			httpx.WriteError(w, r, err)
 			return
 		}
@@ -283,6 +285,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 			if uname != nil {
 				v.User.DisplayName = *uname
 			}
+		}
+		if timing != nil {
+			v.FirstByteTiming = json.RawMessage(*timing)
 		}
 		if ttft != nil {
 			t := int64(*ttft)

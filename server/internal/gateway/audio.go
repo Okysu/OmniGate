@@ -155,12 +155,14 @@ func (g *Gateway) audioBinary(w http.ResponseWriter, r *http.Request, st *reqSta
 	streamClass := routing.RetryNetwork
 	buf := make([]byte, audioChunk)
 	for {
+		waitStart := st.beforeOutput()
 		n, err := resp.Body.Read(buf)
+		st.endStage(stageStream, waitStart)
 		if n > 0 {
 			idle.Reset(g.opts.StreamIdle)
 			if !st.written {
 				g.writeHeaders(w, st, ct)
-				t := time.Since(st.start).Milliseconds()
+				t := st.markFirstByte()
 				firstByte = &t
 			}
 			if _, werr := w.Write(buf[:n]); werr != nil {

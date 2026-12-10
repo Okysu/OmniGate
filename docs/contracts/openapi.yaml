@@ -10686,10 +10686,23 @@ components:
           format: int64
           description: 按字符计费的语音合成请求的 `input` Unicode 字符数（`perMCharacters`）；按 token 计量或其他请求为 0（实现新增，见 phase9-api.md §4）
 
+    FirstByteTiming:
+      type: object
+      description: 首字节前的累计毫秒数，失败且无首字节时统计至失败。未进入的阶段省略。
+      required: [gatewayMs]
+      properties:
+        gatewayMs: { type: integer, format: int64, description: 其他用时（含网关处理及重试退避） }
+        jevMs: { type: integer, format: int64 }
+        pluginMs: { type: integer, format: int64 }
+        headersMs: { type: integer, format: int64 }
+        streamWaitMs: { type: integer, format: int64 }
+
     FallbackAttempt:
       type: object
       required: [channelId, channelName, statusCode, errorClass, durationMs]
       properties:
+        timing:
+          $ref: "#/components/schemas/FirstByteTiming"
         channelId:
           type: string
           format: uuid
@@ -10775,6 +10788,8 @@ components:
         attempts:
           type: integer
           description: 上游尝试次数
+        timing:
+          $ref: "#/components/schemas/FirstByteTiming"
         fallbackPath:
           type: array
           items:

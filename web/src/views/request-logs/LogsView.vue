@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FirstByteBreakdown from './FirstByteBreakdown.vue'
 import type { GatewayKey, RequestLog, User } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -697,6 +698,12 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                         </dd>
                       </dl>
                       <div class="space-y-2">
+                        <div v-if="l.timing" class="space-y-2 border-b pb-3">
+                          <p class="font-medium">
+                            {{ l.ttftMs == null ? '截至请求结束的耗时' : '首字节耗时分解' }}
+                          </p>
+                          <FirstByteBreakdown :timing="l.timing" />
+                        </div>
                         <p class="text-muted-foreground">
                           路由尝试（{{ l.attempts }} 次）
                         </p>
@@ -709,6 +716,7 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                             </Badge>
                             <span v-if="a.errorClass" class="font-mono">{{ a.errorClass }}</span>
                             <span class="text-muted-foreground ml-auto tabular-nums">{{ formatMs(a.durationMs) }}</span>
+                            <FirstByteBreakdown v-if="a.timing && l.attempts > 1" :timing="a.timing" class="w-full border-t pt-1" />
                           </li>
                         </ol>
                         <p v-else class="text-muted-foreground">

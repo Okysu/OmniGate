@@ -24,13 +24,24 @@ import (
 	"omnigate/internal/protocol"
 )
 
+// FirstByteTiming partitions elapsed time up to the TTFT boundary (or failure).
+// A nil stage was not entered; a measured sub-millisecond stage is zero.
+type FirstByteTiming struct {
+	GatewayMs    int64  `json:"gatewayMs"`
+	JevMs        *int64 `json:"jevMs,omitempty"`
+	PluginMs     *int64 `json:"pluginMs,omitempty"`
+	HeadersMs    *int64 `json:"headersMs,omitempty"`
+	StreamWaitMs *int64 `json:"streamWaitMs,omitempty"`
+}
+
 // Attempt is one upstream try within a request.
 type Attempt struct {
-	ChannelID   uuid.UUID `json:"channelId"`
-	ChannelName string    `json:"channelName"`
-	StatusCode  int       `json:"statusCode"`
-	ErrorClass  *string   `json:"errorClass"`
-	DurationMs  int64     `json:"durationMs"`
+	Timing      *FirstByteTiming `json:"timing,omitempty"`
+	ChannelID   uuid.UUID        `json:"channelId"`
+	ChannelName string           `json:"channelName"`
+	StatusCode  int              `json:"statusCode"`
+	ErrorClass  *string          `json:"errorClass"`
+	DurationMs  int64            `json:"durationMs"`
 }
 
 // Entry is one gateway request.
@@ -56,6 +67,7 @@ type Entry struct {
 	ErrorClass    *string
 	ErrorMessage  *string
 	Attempts      []Attempt
+	Timing        *FirstByteTiming
 	TTFTMs        *int64
 	DurationMs    int64
 	Usage         protocol.Usage
@@ -310,19 +322,24 @@ var columns = []string{"id", "started_at", "request_id", "user_id", "key_id", "k
 	"ttft_ms", "duration_ms", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens",
 	"usage_estimated", "cost_nano", "charge_nano", "sell_price_id", "cost_price_id", "ip_prefix", "subscription_id", "quota_charge_nano", "served_model", "channel_tier",
 	"image_count", "image_input_tokens", "price_multiplier", "audio_seconds", "audio_input_tokens", "audio_output_tokens", "input_characters", "price_tier",
-	"affinity", "affinity_rule", "client", "client_version", "compat_warnings", "request_method", "request_path"}
+	"affinity", "affinity_rule", "client", "client_version", "compat_warnings", "request_method", "request_path", "first_byte_timing"}
 
 func row(e *Entry) []any {
 	path, _ := json.Marshal(e.Attempts)
 	if e.Attempts == nil {
 		path = []byte("[]")
 	}
+	var timing any
+	if e.Timing != nil {
+		raw, _ := json.Marshal(e.Timing)
+		timing = string(raw)
+	}
 	return []any{e.ID, e.StartedAt, e.RequestID, e.UserID, e.KeyID, e.KeyName, e.Inbound, e.Model, e.ChannelID,
 		e.ChannelName, e.UpstreamModel, e.Stream, e.StatusCode, e.ErrorClass, e.ErrorMessage, len(e.Attempts), string(path),
 		e.TTFTMs, e.DurationMs, e.Usage.Input, e.Usage.Output, e.Usage.CacheRead, e.Usage.CacheWrite, e.Usage.Reasoning,
 		e.Usage.Estimated, int64(e.Cost), int64(e.Charge), e.SellPriceID, e.CostPriceID, e.IPPrefix, e.SubscriptionID, int64(e.QuotaCharge),
 		servedModel(e), channelTier(e), e.Usage.Images, e.Usage.ImageInput, e.PriceMultiplier, e.Usage.AudioSeconds, e.Usage.AudioInput,
-		e.Usage.AudioOutput, e.Usage.Characters, e.PriceTier, e.Affinity, e.AffinityRule, e.Client, e.ClientVersion, e.CompatWarnings, e.Method, e.Path}
+		e.Usage.AudioOutput, e.Usage.Characters, e.PriceTier, e.Affinity, e.AffinityRule, e.Client, e.ClientVersion, e.CompatWarnings, e.Method, e.Path, timing}
 }
 
 func (w *Writer) insert(ctx context.Context, batch []*Entry) error {

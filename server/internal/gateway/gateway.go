@@ -566,6 +566,8 @@ func (g *Gateway) rank(ctx context.Context, cands []routeCand, rule *routing.Rul
 
 // reqState carries everything about one gateway request.
 type reqState struct {
+	timing         timingPoint
+	firstByte      timingPoint
 	upstreamTTFB   time.Duration
 	controlChecked map[string]bool
 	controlBody    []byte // text-only JSON for multipart prompts; binary uploads stay local
@@ -859,6 +861,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				allBlocked = append(allBlocked, target)
 				continue
 			}
+			attemptStart := st.timing.now()
 			if g.opts.Control != nil {
 				if st.controlChecked == nil {
 					st.controlChecked = map[string]bool{}
@@ -867,7 +870,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				if st.multipart != nil {
 					body = st.controlBody
 				}
-				stop, err := g.opts.Control.Check(r.Context(), control.Input{RequestID: st.entry.RequestID, UserID: a.UserID, KeyID: a.Key.ID, ChannelID: c.rt.ID, Model: model, Dialect: st.dialect, Body: body}, st.controlChecked)
+				stop, err := g.opts.Control.Check(r.Context(), control.Input{ObserveJev: func(elapsed time.Duration) { st.timing.add(stageJev, elapsed) }, RequestID: st.entry.RequestID, UserID: a.UserID, KeyID: a.Key.ID, ChannelID: c.rt.ID, Model: model, Dialect: st.dialect, Body: body}, st.controlChecked)
 				if err != nil {
 					g.reg.Breaker.Release(target)
 					g.log.ErrorContext(r.Context(), "request control failed", "err", err)
@@ -913,6 +916,12 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				st.deferHealth, st.retryAfter = canRetry, 0
 				st.upstreamTTFB = 0
 				gerr, class := g.attempt(w, r, st, c.rt, c.tier)
+				end := st.firstByte
+				if gerr != nil || end.at.IsZero() {
+					end = st.timing.now()
+					st.firstByte = timingPoint{}
+				}
+				st.entry.Attempts[len(st.entry.Attempts)-1].Timing = end.since(attemptStart)
 				st.deferHealth = false
 				if r.Context().Err() == nil {
 					switch {
@@ -937,6 +946,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 					attempts < routing.HardAttemptCap && (g.reg.Breaker.Allow(target) || g.reg.Breaker.ForceAllow(target)) {
 					st.stripReasoning = true
 					retries-- // not a transient-failure retry: keeps its backoff schedule
+					attemptStart = st.timing.now()
 					continue
 				}
 				// Strict session affinity: the bound channel's error is returned
@@ -968,6 +978,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 					g.flushPending(st)
 					break
 				}
+				attemptStart = st.timing.now()
 			}
 		}
 	}
@@ -1308,11 +1319,15 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		hreq := plugin.UpstreamRequest{Dialect: upDialect, Path: rt.DefaultPath(upDialect), Headers: headers, Body: body}
 		var out *plugin.UpstreamRequest
 		var err error
+		hookStart := time.Now()
 		if st.multipart != nil {
 			// transformRequest only applies to JSON bodies (phase7-api.md §1).
 			out, err = rt.Plugin.RunSignHook(ctx, env, hreq)
 		} else {
 			out, err = rt.Plugin.RunHooks(ctx, env, hreq)
+		}
+		if st.multipart == nil || rt.Plugin.SignsRequests() {
+			st.endStage(stagePlugin, hookStart)
 		}
 		if err != nil {
 			msg := err.Error()
@@ -1361,7 +1376,9 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	}
 	errHeaderTimeout := errors.New("upstream header timeout")
 	stopTimer := rt.HeaderTimer(func() { cancel(errHeaderTimeout) })
+	headerStart := time.Now()
 	resp, err := g.reg.Do(rt, req)
+	st.endStage(stageHeaders, headerStart)
 	stopTimer()
 	if err != nil {
 		switch {
@@ -1377,7 +1394,7 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	}
 	defer resp.Body.Close()
 	att.StatusCode = resp.StatusCode
-	ttft := time.Since(st.start).Milliseconds()
+	ttft := st.markFirstByte()
 	firstByte := time.Since(attStart) // upstream time to first byte (headers)
 
 	if resp.StatusCode >= 300 {
@@ -1585,7 +1602,7 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 		}
 		if !st.written {
 			g.writeHeaders(w, st, "text/event-stream; charset=utf-8")
-			t := time.Since(st.start).Milliseconds()
+			t := st.markFirstByte()
 			firstByte = &t
 		}
 		if _, err := w.Write(b); err != nil {
@@ -1600,7 +1617,9 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 	var streamErr *protocol.GatewayError
 	streamClass := routing.RetryServerError // malformed or incomplete stream
 	for {
+		waitStart := st.beforeOutput()
 		ev, err := reader.Next()
+		st.endStage(stageStream, waitStart)
 		if err == io.EOF {
 			break
 		}
@@ -1697,7 +1716,12 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 // finish prices the request, settles billing and writes the log entry.
 func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 	e := st.entry
-	e.DurationMs = time.Since(st.start).Milliseconds()
+	end := st.timing.now()
+	e.DurationMs = end.at.Sub(st.start).Milliseconds()
+	if e.TTFTMs != nil && !st.firstByte.at.IsZero() {
+		end = st.firstByte
+	}
+	e.Timing = end.since(timingPoint{at: st.start})
 	if gerr != nil {
 		c, m := gerr.Class, gerr.Message
 		e.ErrorClass, e.ErrorMessage, e.StatusCode = &c, &m, gerr.Status

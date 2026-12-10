@@ -109,12 +109,16 @@ func (g *Gateway) attemptCustom(w http.ResponseWriter, r *http.Request, st *reqS
 
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
+	pluginStart := time.Now()
 	ps, err := rt.Plugin.NewProtocolSession(ctx, rt.PluginEnv(g.reg.HTTPFor(rt), g.opts.UserAgent))
+	st.endStage(stagePlugin, pluginStart)
 	if err != nil {
 		return pluginFail(err)
 	}
 	defer ps.Close()
+	pluginStart = time.Now()
 	spec, _, err := ps.BuildRequest(ctx, chatBody)
+	st.endStage(stagePlugin, pluginStart)
 	if err != nil {
 		return pluginFail(err)
 	}
@@ -143,7 +147,9 @@ func (g *Gateway) attemptCustom(w http.ResponseWriter, r *http.Request, st *reqS
 
 	errHeaderTimeout := errors.New("upstream header timeout")
 	stopTimer := rt.HeaderTimer(func() { cancel(errHeaderTimeout) })
+	headerStart := time.Now()
 	resp, err := g.reg.Do(rt, req)
+	st.endStage(stageHeaders, headerStart)
 	stopTimer()
 	if err != nil {
 		switch {
@@ -159,14 +165,16 @@ func (g *Gateway) attemptCustom(w http.ResponseWriter, r *http.Request, st *reqS
 	}
 	defer resp.Body.Close()
 	att.StatusCode = resp.StatusCode
-	ttft := time.Since(st.start).Milliseconds()
+	ttft := st.markFirstByte()
 	firstByte := time.Since(attStart)
 
 	if resp.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		status, msg := resp.StatusCode, protocol.UpstreamErrorMessage(raw)
 		if ps.HasNormalizeError() {
+			pluginStart = time.Now()
 			ne, _, err := ps.NormalizeError(ctx, plugin.NewUpstreamResponse(resp.StatusCode, resp.Header, raw))
+			st.endStage(stagePlugin, pluginStart)
 			if err != nil {
 				// Fall back to the status code classification.
 				g.log.WarnContext(r.Context(), "normalizeError failed", "channel_id", rt.ID, "plugin", rt.Plugin.Key, "err", err)
@@ -207,7 +215,9 @@ func (g *Gateway) customUnary(ctx context.Context, w http.ResponseWriter, r *htt
 	if int64(len(raw)) > g.opts.MaxRespBytes {
 		return fail(protocol.NewError(protocol.ErrUpstreamInvalid, "upstream response too large"), "", false)
 	}
+	pluginStart := time.Now()
 	out, err := ps.ParseResponse(ctx, plugin.NewUpstreamResponse(resp.StatusCode, resp.Header, raw))
+	st.endStage(stagePlugin, pluginStart)
 	if err != nil {
 		g.log.WarnContext(r.Context(), "parseResponse failed", "channel_id", rt.ID, "plugin", rt.Plugin.Key, "err", err)
 		return fail(pluginError(err), routing.RetryServerError, true)
@@ -256,7 +266,7 @@ func (g *Gateway) customStream(ctx context.Context, w http.ResponseWriter, r *ht
 		}
 		if !st.written {
 			g.writeHeaders(w, st, "text/event-stream; charset=utf-8")
-			t := time.Since(st.start).Milliseconds()
+			t := st.markFirstByte()
 			firstByte = &t
 		}
 		if _, err := w.Write(b); err != nil {
@@ -307,10 +317,15 @@ func (g *Gateway) customStream(ctx context.Context, w http.ResponseWriter, r *ht
 
 	buf := make([]byte, 32<<10)
 	for {
+		waitStart := st.beforeOutput()
 		n, rerr := resp.Body.Read(buf)
+		st.endStage(stageStream, waitStart)
 		if n > 0 {
 			idle.Reset(g.opts.StreamIdle)
-			if !events(ps.ParseStream(ctx, buf[:n])) {
+			hookStart := st.beforeOutput()
+			raw, err := ps.ParseStream(ctx, buf[:n])
+			st.endStage(stagePlugin, hookStart)
+			if !events(raw, err) {
 				break
 			}
 		}
@@ -327,17 +342,22 @@ func (g *Gateway) customStream(ctx context.Context, w http.ResponseWriter, r *ht
 			break
 		}
 	}
-	if streamErr == nil && events(ps.EndStream(ctx)) {
-		tail, err := cs.Finish()
-		ok := emit(tail)
-		switch {
-		case err != nil:
-			streamErr = pluginError(err)
-		case !ok:
-			clientGone()
+	if streamErr == nil {
+		hookStart := st.beforeOutput()
+		raw, hookErr := ps.EndStream(ctx)
+		st.endStage(stagePlugin, hookStart)
+		if events(raw, hookErr) {
+			tail, err := cs.Finish()
+			ok := emit(tail)
+			switch {
+			case err != nil:
+				streamErr = pluginError(err)
+			case !ok:
+				clientGone()
+			}
 		}
-	}
 
+	}
 	// Only reported usage is billed (see attempt).
 	usage, ok := cs.Usage()
 	if !ok && streamErr == nil {

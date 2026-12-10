@@ -467,6 +467,10 @@ func TestImageRoutingRetryAndTiers(t *testing.T) {
 			t.Fatalf("json via plugin = %d %s", code, raw)
 		}
 		j := good.last()
+		timing := e.lastLog(e.admin, "model=img-p")["timing"].(map[string]any)
+		if timing["pluginMs"] == nil || timing["headersMs"] == nil || timing["streamWaitMs"] != nil {
+			t.Fatalf("plugin image timing: %v", timing)
+		}
 		if j.Path != "/custom/images/generations" || j.JSON["tenant"] != "t-1" || j.Header.Get("X-Custom-Key") != "sk-custom-999" || j.Auth != "" {
 			t.Fatalf("json hooks: path=%s body=%v", j.Path, j.JSON)
 		}

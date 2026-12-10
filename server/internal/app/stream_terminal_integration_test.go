@@ -69,6 +69,11 @@ func TestGatewayResponsesTerminalBilling(t *testing.T) {
 				t.Fatalf("response = %d %s", status, raw)
 			}
 			log := e.lastLog(e.admin, "userId="+userID)
+			timing := log["timing"].(map[string]any)
+			sum := timing["gatewayMs"].(float64) + timing["headersMs"].(float64) + timing["streamWaitMs"].(float64)
+			if sum != log["ttftMs"] || timing["pluginMs"] != nil || timing["jevMs"] != nil {
+				t.Fatalf("TTFT %v, stages %v", log["ttftMs"], timing)
+			}
 			wantCharge, wantQuota, wantBalance := "0", "0", "100"
 			if tc.malformed {
 				if log["errorClass"] != "upstream_invalid_response" || !strings.Contains(raw, "upstream_invalid_response") {

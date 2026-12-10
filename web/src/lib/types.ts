@@ -648,7 +648,16 @@ export type InboundProtocol
     | 'openai.audio.speech'
     | 'openai.completions'
 
+export interface FirstByteTiming {
+  gatewayMs: number
+  jevMs?: number
+  pluginMs?: number
+  headersMs?: number
+  streamWaitMs?: number
+}
+
 export interface FallbackAttempt {
+  timing?: FirstByteTiming
   channelId: string
   channelName: string
   statusCode: number
@@ -657,6 +666,7 @@ export interface FallbackAttempt {
 }
 
 export interface RequestLog {
+  timing?: FirstByteTiming
   method?: string
   path?: string
   id: string

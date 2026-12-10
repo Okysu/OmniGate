@@ -81,6 +81,10 @@ func TestControlActionsAndExactIdentity(t *testing.T) {
 			if len(logs) != 1 || logs[0].(map[string]any)["requestId"] != ev["requestId"] {
 				t.Fatalf("request association logs=%v event=%v", logs, ev)
 			}
+			timing := logs[0].(map[string]any)["timing"].(map[string]any)
+			if timing["jevMs"] == nil || (timing["headersMs"] != nil) != (want == 200) || timing["streamWaitMs"] != nil {
+				t.Fatalf("timing for %s: %v", action, timing)
+			}
 			adminMsgs := e.notifs(e.admin, "admin.message")
 			if len(adminMsgs) != 1 || !strings.Contains(fmt.Sprint(adminMsgs[0]["body"]), uid) {
 				t.Fatalf("admin notification=%v", adminMsgs)
@@ -134,6 +138,17 @@ func TestControlRetryDoesNotRepeatScreenOrNotification(t *testing.T) {
 	code, _, _ := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, chatBody))
 	if code < 500 || up.hits.Load() < 2 || calls.Load() != 1 {
 		t.Fatalf("retry status=%d upstream=%d classifier=%d", code, up.hits.Load(), calls.Load())
+	}
+	log := e.lastLog(e.admin, "model=m1")
+	path := log["fallbackPath"].([]any)
+	if len(path) < 2 {
+		t.Fatalf("missing retry: %v", path)
+	}
+	for i, attempt := range path {
+		timing := attempt.(map[string]any)["timing"].(map[string]any)
+		if (timing["jevMs"] != nil) != (i == 0) || timing["headersMs"] == nil || timing["streamWaitMs"] != nil {
+			t.Fatalf("attempt %d: %v", i, timing)
+		}
 	}
 	if msgs := e.notifs(e.admin, "admin.message"); len(msgs) != 1 {
 		t.Fatalf("repeated notifications=%v", msgs)
