@@ -6,6 +6,26 @@ import (
 	"testing"
 )
 
+func TestClaudeCodeClientToolSearchResult(t *testing.T) {
+	body := `{"model":"m","max_tokens":100,"tools":[{"name":"read","defer_loading":true,"input_schema":{"type":"object"}},{"name":"search","input_schema":{"type":"object"}}],"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"s1","name":"search","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"s1","content":[{"type":"text","text":"found"},{"type":"tool_reference","tool_name":"read"},{"type":"tool_reference","tool_name":"search"}]}]}]}`
+	out, _, err := ConvertRequest(Anthropic, OpenAIChat, []byte(body), "deepseek-flash", "", Strict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req ChatRequest
+	if err := json.Unmarshal(out, &req); err != nil {
+		t.Fatal(err)
+	}
+	msg := req.Messages[len(req.Messages)-1]
+	var text string
+	if err := json.Unmarshal(msg.Content, &text); err != nil || msg.Role != "tool" || msg.ToolCallID != "s1" || text != "found\n[tool_reference: \"read\"]\n\n[tool_reference: \"search\"]\n" || len(req.Tools) != 2 || req.Tools[0].Function.Name != "read" {
+		t.Fatalf("converted tool search: %s", out)
+	}
+	if _, _, err := ConvertRequest(Anthropic, OpenAIChat, []byte(strings.Replace(body, `"tool_name":"read"`, `"tool_name":""`, 1)), "deepseek-flash", "", Strict); err == nil {
+		t.Fatal("accepted an empty tool reference")
+	}
+}
+
 func TestDeepSeekClaudeCodeReasoningReplay(t *testing.T) {
 	response := []byte(`{"id":"r","status":"completed","output":[{"type":"reasoning","content":[{"type":"reasoning_text","text":"plan"}]},{"type":"function_call","call_id":"call1","name":"read","arguments":"{}"}]}`)
 	out, _, err := ConvertResponse(Anthropic, OpenAIResponses, response, "deepseek-v4.1-flash")

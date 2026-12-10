@@ -248,6 +248,8 @@ type AnthropicBlock struct {
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"` // string | []block
 	IsError   bool            `json:"is_error,omitempty"`
+	// tool_reference inside a client tool search result
+	ToolName string `json:"tool_name,omitempty"`
 	// thinking
 	Thinking  string `json:"thinking,omitempty"`
 	Signature string `json:"signature,omitempty"`

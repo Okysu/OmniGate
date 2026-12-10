@@ -912,6 +912,13 @@ func toolResultContent(bl AnthropicBlock, is *issues) (json.RawMessage, error) {
 				switch c.Type {
 				case "text":
 					parts = append(parts, ChatPart{Type: "text", Text: c.Text})
+				case "tool_reference":
+					if strings.TrimSpace(c.ToolName) == "" {
+						return nil, fmt.Errorf("tool_reference 缺少 tool_name")
+					}
+					// Chat receives the functions in tools already. Preserve the search
+					// result as tool output, without creating another invocation.
+					parts = append(parts, ChatPart{Type: "text", Text: fmt.Sprintf("\n[tool_reference: %q]\n", c.ToolName)})
 				case "image":
 					url, err := imageURLFromSource(c.Source)
 					if err != nil {
