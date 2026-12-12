@@ -1,5 +1,6 @@
 import type {
   AdjustQuotaInput,
+  AdminReferralRebate,
   SendNotificationInput,
   SendNotificationResult,
   EmailDelivery,
@@ -347,6 +348,8 @@ export const billingApi = {
   /** phase15 §4.4: rebate records, newest first. */
   referralRebates: (params: { page: number, pageSize: number }, signal?: AbortSignal) =>
     api.get<Paginated<ReferralRebate>>('/api/billing/referral/rebates', { query: { ...params }, signal }),
+  adminReferralRebates: (params: { page: number, pageSize: number }, signal?: AbortSignal) =>
+    api.get<Paginated<AdminReferralRebate>>('/api/admin/billing/referral/rebates', { query: { ...params }, signal }),
 }
 
 export interface ListSubscriptionsParams {

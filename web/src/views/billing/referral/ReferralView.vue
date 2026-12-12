@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { ReferralInfo, ReferralRebate } from '@/lib/types'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { AdminReferralRebate, ReferralInfo, ReferralRebate } from '@/lib/types'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Coins, Gift, Info, Link2, RefreshCw, Users } from '@lucide/vue'
 import CopyButton from '@/components/CopyButton.vue'
@@ -18,14 +18,17 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useCurrency } from '@/composables/useCurrency'
 import { billingApi } from '@/lib/endpoints'
 import { formatDateTime } from '@/lib/format'
+import { FALLBACK_CURRENCY } from '@/lib/money'
 import { isAbortError, queryInt } from '@/lib/query'
 import { formatRate, referralRuleText } from '@/lib/referral'
+import { useAuthStore } from '@/stores/auth'
 
 const PAGE_SIZE = 20
 
 const route = useRoute()
 const router = useRouter()
-const { money } = useCurrency()
+const auth = useAuthStore()
+const { currency, money } = useCurrency()
 
 // ---------- referral info ----------
 const info = ref<ReferralInfo | null>(null)
@@ -44,12 +47,20 @@ async function loadInfo() {
     infoLoading.value = false
   }
 }
-onMounted(loadInfo)
 const invitees = computed(() => info.value?.invitees ?? [])
 
 // ---------- rebates ----------
 const page = computed(() => queryInt(route.query.page, 1))
-const rebates = ref<ReferralRebate[]>([])
+const canViewAll = computed(() => auth.can('billing.manage'))
+const showAll = computed(() => canViewAll.value && route.query.scope === 'all')
+watch(showAll, (all) => {
+  if (!all && !info.value)
+    void loadInfo()
+}, { immediate: true })
+function setScope(all: boolean) {
+  void router.replace({ query: { ...route.query, scope: all ? 'all' : undefined, page: undefined } })
+}
+const rebates = ref<(ReferralRebate | AdminReferralRebate)[]>([])
 const total = ref(0)
 const rebatesLoading = ref(false)
 const rebatesError = ref<unknown>(null)
@@ -58,15 +69,20 @@ async function loadRebates() {
   controller?.abort()
   const ctrl = new AbortController()
   controller = ctrl
+  rebates.value = []
+  total.value = 0
   rebatesLoading.value = true
   rebatesError.value = null
   try {
-    const res = await billingApi.referralRebates({ page: page.value, pageSize: PAGE_SIZE }, ctrl.signal)
+    const list = showAll.value ? billingApi.adminReferralRebates : billingApi.referralRebates
+    const res = await list({ page: page.value, pageSize: PAGE_SIZE }, ctrl.signal)
+    if (ctrl.signal.aborted)
+      return
     rebates.value = res.items ?? []
     total.value = res.total ?? 0
   }
   catch (err) {
-    if (!isAbortError(err))
+    if (!ctrl.signal.aborted && !isAbortError(err))
       rebatesError.value = err
   }
   finally {
@@ -74,11 +90,12 @@ async function loadRebates() {
       rebatesLoading.value = false
   }
 }
-watch(page, loadRebates, { immediate: true })
+watch([page, showAll], loadRebates, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
 
 function refresh() {
-  void loadInfo()
+  if (!showAll.value)
+    void loadInfo()
   void loadRebates()
 }
 </script>
@@ -87,7 +104,7 @@ function refresh() {
   <div class="space-y-6">
     <PageHeader title="邀请返利" description="分享你的邀请链接，好友注册后用兑换码充值，你将获得余额返利。">
       <template #badge>
-        <Badge v-if="info" :variant="info.enabled ? 'default' : 'secondary'">
+        <Badge v-if="info && !showAll" :variant="info.enabled ? 'default' : 'secondary'">
           {{ info.enabled ? '返利进行中' : '返利未开启' }}
         </Badge>
       </template>
@@ -99,8 +116,16 @@ function refresh() {
       </template>
     </PageHeader>
 
-    <ErrorState v-if="infoError" :error="infoError" @retry="loadInfo" />
-    <template v-else>
+    <div v-if="canViewAll" class="flex gap-2" role="group" aria-label="返利记录范围">
+      <Button size="sm" :variant="showAll ? 'outline' : 'default'" :aria-pressed="!showAll" @click="setScope(false)">
+        我的返利
+      </Button>
+      <Button size="sm" :variant="showAll ? 'default' : 'outline'" :aria-pressed="showAll" @click="setScope(true)">
+        全站返利
+      </Button>
+    </div>
+    <ErrorState v-if="!showAll && infoError" :error="infoError" @retry="loadInfo" />
+    <template v-else-if="!showAll">
       <div
         v-if="info && !info.enabled"
         role="status"
@@ -203,16 +228,19 @@ function refresh() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>时间</TableHead>
-                <TableHead>好友</TableHead>
+                <TableHead>到账时间</TableHead>
+                <TableHead v-if="showAll">
+                  邀请人
+                </TableHead>
+                <TableHead>受邀人</TableHead>
                 <TableHead class="text-right">
                   充值金额
                 </TableHead>
-                <TableHead class="hidden text-right sm:table-cell">
-                  比例
+                <TableHead class="text-right">
+                  返利比例
                 </TableHead>
                 <TableHead class="text-right">
-                  返利
+                  实际返利
                 </TableHead>
               </TableRow>
             </TableHeader>
@@ -221,15 +249,20 @@ function refresh() {
                 <TableCell class="whitespace-nowrap tabular-nums">
                   {{ formatDateTime(r.createdAt) }}
                 </TableCell>
-                <TableCell>{{ r.inviteeName }}</TableCell>
-                <TableCell class="text-right whitespace-nowrap tabular-nums">
-                  {{ money(r.recharge) }}
+                <TableCell v-if="showAll && 'inviterId' in r" :title="r.inviterId">
+                  {{ r.inviterName }}
                 </TableCell>
-                <TableCell class="hidden text-right tabular-nums sm:table-cell">
-                  {{ formatRate(r.rate) }}
+                <TableCell :title="'inviteeId' in r ? r.inviteeId : undefined">
+                  {{ r.inviteeName }}
+                </TableCell>
+                <TableCell class="text-right whitespace-nowrap tabular-nums">
+                  {{ showAll ? (currency ?? FALLBACK_CURRENCY).symbol + r.recharge : money(r.recharge) }}
+                </TableCell>
+                <TableCell class="text-right tabular-nums">
+                  {{ showAll ? r.rate + '%' : formatRate(r.rate) }}
                 </TableCell>
                 <TableCell class="text-right whitespace-nowrap text-emerald-700 tabular-nums dark:text-emerald-400">
-                  {{ money(r.rebate, { signed: true }) }}
+                  {{ showAll ? '+' + (currency ?? FALLBACK_CURRENCY).symbol + r.rebate : money(r.rebate, { signed: true }) }}
                 </TableCell>
               </TableRow>
             </TableBody>

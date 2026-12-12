@@ -1204,6 +1204,13 @@ export interface ReferralRebate {
   createdAt: string
 }
 
+/** Site-wide payout record with both account identities (billing.manage). */
+export interface AdminReferralRebate extends ReferralRebate {
+  inviterId: string
+  inviterName: string
+  inviteeId: string
+}
+
 /** `GET / PUT /api/billing/preferences` (billing.own). */
 export interface BillingPreferences {
   quotaOverflow: QuotaOverflow

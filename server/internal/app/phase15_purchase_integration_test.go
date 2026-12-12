@@ -276,6 +276,29 @@ func TestReferralRebates(t *testing.T) {
 		t.Fatalf("ledger = %v", l)
 	}
 	n := e.expectNotifs(e.carol, "wallet.credited", 1)[0]
+	const adminRebates = "/api/admin/billing/referral/rebates"
+	e.mustDo(e.carol, http.MethodGet, adminRebates, nil, 403)
+	// A later rate change must not alter a historical payout.
+	st = e.mustDo(e.admin, http.MethodGet, "/api/admin/settings", nil, 200)
+	e.mustDo(e.admin, http.MethodPatch, "/api/admin/settings", map[string]any{"version": st["version"], "settings": map[string]any{
+		"billing": map[string]any{"referralRate": "15"}}}, 200)
+	report := e.mustDo(e.admin, http.MethodGet, adminRebates+"?pageSize=1", nil, 200)
+	rows := report["items"].([]any)
+	if report["total"] != float64(1) || len(rows) != 1 {
+		t.Fatalf("admin rebate list = %v", report)
+	}
+	row := rows[0].(map[string]any)
+	inviter := e.mustDo(e.carol, http.MethodGet, "/api/me", nil, 200)["user"].(map[string]any)
+	invitee := e.mustDo(bob, http.MethodGet, "/api/me", nil, 200)["user"].(map[string]any)
+	if row["id"] != l["refId"] || row["createdAt"] != l["createdAt"] || row["rebate"] != l["amount"] ||
+		row["rate"] != "12.5" || row["recharge"] != "50" || row["inviterId"] != inviter["id"] ||
+		row["inviteeId"] != bobID || row["inviterName"] != inviter["displayName"] || row["inviteeName"] != invitee["displayName"] {
+		t.Fatalf("admin rebate = %v, ledger = %v", row, l)
+	}
+	next := e.mustDo(e.admin, http.MethodGet, adminRebates+"?page=2&pageSize=1", nil, 200)
+	if next["total"] != float64(1) || len(next["items"].([]any)) != 0 {
+		t.Fatalf("second page = %v", next)
+	}
 	if !strings.Contains(stringify(n), "邀请返利") {
 		t.Fatalf("notification = %v", n)
 	}

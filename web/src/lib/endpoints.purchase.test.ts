@@ -30,11 +30,13 @@ describe('billingApi purchase & referral (phase15)', () => {
     await billingApi.purchases({ page: 2, pageSize: 10 })
     await billingApi.referral()
     await billingApi.referralRebates({ page: 1, pageSize: 20 })
+    await billingApi.adminReferralRebates({ page: 2, pageSize: 20 })
     expect(call(m, 0)).toMatchObject({ url: '/api/billing/purchase/options', method: 'GET' })
     expect(call(m, 1)).toMatchObject({ url: '/api/billing/purchase', method: 'POST', body: { planId: 'p1', fromSubscriptionId: 's1', expectedPrice: '12.5' } })
     expect(call(m, 2).url).toBe('/api/billing/purchases?page=2&pageSize=10')
     expect(call(m, 3).url).toBe('/api/billing/referral')
     expect(call(m, 4).url).toBe('/api/billing/referral/rebates?page=1&pageSize=20')
+    expect(call(m, 5)).toMatchObject({ url: '/api/admin/billing/referral/rebates?page=2&pageSize=20', method: 'GET' })
   })
 
   it('surfaces price_changed details', async () => {

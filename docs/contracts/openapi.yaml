@@ -3091,6 +3091,37 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/admin/billing/referral/rebates:
+    get:
+      tags: [billing]
+      operationId: listAdminReferralRebates
+      summary: 全站已到账的邀请返利，按钱包入账时间倒序
+      x-required-permission: billing.manage
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: 每笔返利及对应的邀请人和受邀人
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/AdminReferralRebate"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/billing/subscriptions:
     get:
       tags: [billing]
@@ -11925,6 +11956,22 @@ components:
         rebate:
           $ref: "#/components/schemas/Money"
         createdAt: { type: string, format: date-time }
+
+    AdminReferralRebate:
+      type: object
+      required: [id, inviterId, inviterName, inviteeId, inviteeName, recharge, rate, rebate, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        inviterId: { type: string, format: uuid }
+        inviterName: { type: string }
+        inviteeId: { type: string, format: uuid }
+        inviteeName: { type: string }
+        recharge:
+          $ref: "#/components/schemas/Money"
+        rate: { type: string, description: 充值时的返利百分比, example: "12.5" }
+        rebate:
+          $ref: "#/components/schemas/Money"
+        createdAt: { type: string, format: date-time, description: 钱包入账时间 }
 
     Subscription:
       type: object

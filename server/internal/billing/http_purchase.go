@@ -214,6 +214,33 @@ type rebateJSON struct {
 	CreatedAt   time.Time `json:"createdAt"`
 }
 
+func rebateView(b ReferralRebate) rebateJSON {
+	return rebateJSON{ID: b.ID, InviteeName: b.InviteeName, Recharge: b.Recharge.String(), Rate: b.Rate,
+		Rebate: b.Rebate.String(), CreatedAt: b.CreatedAt}
+}
+
+type adminRebateJSON struct {
+	rebateJSON
+	InviterID   uuid.UUID `json:"inviterId"`
+	InviterName string    `json:"inviterName"`
+	InviteeID   uuid.UUID `json:"inviteeId"`
+}
+
+func (h *Handler) adminReferralRebates(w http.ResponseWriter, r *http.Request) {
+	pg := httpx.ParsePage(r)
+	items, total, err := h.svc.listAdminReferralRebates(r.Context(), pg.Offset(), pg.PageSize)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	out := make([]adminRebateJSON, len(items))
+	for i, b := range items {
+		out[i] = adminRebateJSON{rebateJSON: rebateView(b.ReferralRebate), InviterID: b.InviterID,
+			InviterName: b.InviterName, InviteeID: b.InviteeID}
+	}
+	httpx.WriteJSON(w, http.StatusOK, httpx.List[adminRebateJSON]{Items: out, Total: total, Page: pg.Page, PageSize: pg.PageSize})
+}
+
 func (h *Handler) referralRebates(w http.ResponseWriter, r *http.Request) {
 	pg := httpx.ParsePage(r)
 	items, total, err := h.svc.ListReferralRebates(r.Context(), auth.PrincipalFrom(r.Context()).UserID, pg.Offset(), pg.PageSize)
@@ -223,8 +250,7 @@ func (h *Handler) referralRebates(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]rebateJSON, len(items))
 	for i, b := range items {
-		out[i] = rebateJSON{ID: b.ID, InviteeName: b.InviteeName, Recharge: b.Recharge.String(), Rate: b.Rate,
-			Rebate: b.Rebate.String(), CreatedAt: b.CreatedAt}
+		out[i] = rebateView(b)
 	}
 	httpx.WriteJSON(w, http.StatusOK, httpx.List[rebateJSON]{Items: out, Total: total, Page: pg.Page, PageSize: pg.PageSize})
 }

@@ -44,6 +44,7 @@ func (h *Handler) AdminRoutes(r chi.Router) {
 	m.Post("/benefits/campaigns", h.saveCampaign)
 	m.Put("/benefits/campaigns/{id}", h.saveCampaign)
 	m.Get("/billing/settings", h.getSettings)
+	m.Get("/billing/referral/rebates", h.adminReferralRebates)
 	m.Get("/billing/lottery", h.getLotteryConfig)
 	m.Put("/billing/lottery", h.putLotteryConfig)
 	m.Put("/billing/settings", h.putSettings)

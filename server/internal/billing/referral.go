@@ -263,6 +263,43 @@ type ReferralRebate struct {
 	CreatedAt   time.Time
 }
 
+type adminReferralRebate struct {
+	ReferralRebate
+	InviterID   uuid.UUID
+	InviterName string
+	InviteeID   uuid.UUID
+}
+
+func (s *Service) listAdminReferralRebates(ctx context.Context, offset, limit int) ([]adminReferralRebate, int, error) {
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM referral_rebates`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT b.id, inviter.id, inviter.display_name, invitee.id, invitee.display_name,
+			b.recharge_nano, b.rate, l.amount_nano, l.created_at
+		FROM referral_rebates b
+		JOIN users inviter ON inviter.id = b.inviter_id
+		JOIN users invitee ON invitee.id = b.invitee_id
+		JOIN ledger_entries l ON l.id = b.ledger_entry_id
+		ORDER BY l.created_at DESC, b.id DESC LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []adminReferralRebate
+	for rows.Next() {
+		var r adminReferralRebate
+		var recharge, rebate int64
+		if err := rows.Scan(&r.ID, &r.InviterID, &r.InviterName, &r.InviteeID, &r.InviteeName,
+			&recharge, &r.Rate, &rebate, &r.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		r.Recharge, r.Rebate, r.CreatedAt = money.Amount(recharge), money.Amount(rebate), r.CreatedAt.UTC()
+		out = append(out, r)
+	}
+	return out, total, rows.Err()
+}
+
 // ListReferralRebates returns the rebates paid to userID newest first.
 func (s *Service) ListReferralRebates(ctx context.Context, userID uuid.UUID, offset, limit int) ([]ReferralRebate, int, error) {
 	var total int
