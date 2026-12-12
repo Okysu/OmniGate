@@ -2,7 +2,7 @@ module omnigate
 
 go 1.26.6
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/coder/websocket v1.8.15
@@ -10,7 +10,7 @@ require (
 	github.com/dop251/goja v0.0.0-20261007200356-e2ea74d3d210
 	github.com/evanw/esbuild v0.28.2
 	github.com/go-chi/chi/v5 v5.3.2
-	github.com/go-jose/go-jose/v4 v4.1.4
+	github.com/go-jose/go-jose/v4 v4.1.6
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/pressly/goose/v3 v3.28.0
