@@ -412,6 +412,10 @@ func (s *Service) Redeem(ctx context.Context, actor Actor, code string, meta Req
 	}
 	s.dispatch(ctx, credited)
 	s.dispatch(ctx, inviter)
+	if inviter != nil {
+		// Reward failures must never roll back or invalidate a paid redemption.
+		s.awardSpark(ctx, actor, inviter.userID, meta)
+	}
 	return &res, nil
 }
 

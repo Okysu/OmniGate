@@ -1,10 +1,33 @@
 import { describe, expect, it, vi } from 'vitest'
-import { benefitsApi, benefitDateInput, benefitDateISO, formatBenefitDate, campaignState, emptyCampaign, type PublicCampaign } from './benefits'
+import { benefitsApi, benefitDateInput, benefitDateISO, formatBenefitDate, campaignState, emptyCampaign, newSparkTier, type PublicCampaign } from './benefits'
 import { api } from './api'
 import { buildPlanPayload, emptyPlanForm, formFromPlan, validatePlanForm } from './planForm'
 import type { Plan } from './types'
 
 describe('活动写入请求', () => {
+  it('星火档位默认为草稿，保留自定义门槛、组合奖励，按预览版本补发', async () => {
+    const tier = newSparkTier()
+    expect(tier).toMatchObject({ status: 'draft', price: '0', perUserLimit: 1, conditions: { minPaidInvitees: 3 } })
+    expect(emptyCampaign().conditions.minPaidInvitees).toBeUndefined()
+    tier.conditions.minPaidInvitees = 5
+    tier.rewards = [
+      { type: 'balance', amount: '10' },
+      { type: 'reset_card', kind: 'both', quantity: 2, validDays: 14, planIds: ['plus'] },
+      { type: 'subscription', planId: 'gift' },
+    ]
+    const post = vi.spyOn(api, 'post').mockResolvedValue({})
+    const get = vi.spyOn(api, 'get').mockResolvedValue({})
+    try {
+      await benefitsApi.save(tier)
+      expect(post.mock.calls[0]?.[1]).toMatchObject({ conditions: { minPaidInvitees: 5 }, rewards: tier.rewards })
+      await benefitsApi.sparkPreview('tier')
+      expect(get).toHaveBeenCalledWith('/api/admin/benefits/campaigns/tier/spark')
+      await benefitsApi.sparkBackfill('tier', 7, ['a', 'b'])
+      expect(post).toHaveBeenLastCalledWith('/api/admin/benefits/campaigns/tier/spark', { version: 7, userIds: ['a', 'b'] })
+    }
+    finally { post.mockRestore(); get.mockRestore() }
+  })
+
   it('新建时不发送空 UUID，编辑时只通过 URL 指定活动 ID', async () => {
     const c = { ...emptyCampaign(), title: '测试活动', stock: -1 }
     const post = vi.spyOn(api, 'post').mockResolvedValue(c)

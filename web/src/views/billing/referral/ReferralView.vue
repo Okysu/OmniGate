@@ -2,7 +2,9 @@
 import type { AdminReferralRebate, ReferralInfo, ReferralRebate } from '@/lib/types'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Coins, Gift, Info, Link2, RefreshCw, Users } from '@lucide/vue'
+import { Coins, Flame, Gift, Info, Link2, RefreshCw, Users } from '@lucide/vue'
+import { benefitsApi, campaignRewardTitle, campaignState, type PublicCampaign } from '@/lib/benefits'
+import CampaignManager from '@/views/benefits/CampaignManager.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import DataPagination from '@/components/DataPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -29,12 +31,27 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const { currency, money } = useCurrency()
+const manageSpark = ref(false)
+const tiers = ref<PublicCampaign[]>([])
+const claims = ref<Record<string, number>>({})
+const sparkError = ref<unknown>(null)
+async function loadSpark() {
+  sparkError.value = null
+  try {
+    const list = await benefitsApi.list()
+    const active = list.items.filter(c => c.minPaidInvitees && campaignState(c) !== '已结束')
+    claims.value = active.length ? (await benefitsApi.claims()).counts : {}
+    tiers.value = active.sort((a, b) => (a.minPaidInvitees ?? 0) - (b.minPaidInvitees ?? 0))
+  }
+  catch (err) { sparkError.value = err }
+}
 
 // ---------- referral info ----------
 const info = ref<ReferralInfo | null>(null)
 const infoLoading = ref(false)
 const infoError = ref<unknown>(null)
 async function loadInfo() {
+  void loadSpark()
   infoLoading.value = true
   infoError.value = null
   try {
@@ -109,12 +126,16 @@ function refresh() {
         </Badge>
       </template>
       <template #actions>
+        <Button v-if="canViewAll" variant="outline" size="sm" @click="manageSpark = true">
+          <Flame />管理星火计划
+        </Button>
         <Button variant="outline" size="sm" :disabled="infoLoading || rebatesLoading" @click="refresh">
           <RefreshCw :class="infoLoading || rebatesLoading ? 'animate-spin' : ''" />
           刷新
         </Button>
       </template>
     </PageHeader>
+    <CampaignManager v-if="canViewAll" v-model:open="manageSpark" :start-with-create="false" spark @saved="loadSpark" />
 
     <div v-if="canViewAll" class="flex gap-2" role="group" aria-label="返利记录范围">
       <Button size="sm" :variant="showAll ? 'outline' : 'default'" :aria-pressed="!showAll" @click="setScope(false)">
@@ -171,6 +192,34 @@ function refresh() {
         <StatTile label="累计返利" :icon="Coins" :value="info ? money(info.rebateTotal) : '—'" :loading="!info" />
       </div>
 
+      <ErrorState v-if="sparkError" :error="sparkError" @retry="loadSpark" />
+      <Card v-else-if="tiers.length && info">
+        <CardHeader>
+          <CardTitle class="flex items-center gap-2 text-base">
+            <Flame class="size-4" />星火计划 · 有效直邀 {{ info.paidInvitees }} 人
+          </CardTitle>
+          <CardDescription>
+            只统计给你带来过到账返利的直邀好友，同一人多次充值只计一次。各档可累计，每档限领一次。新增返利后自动发奖，未到账可查看活动并领取。
+          </CardDescription>
+        </CardHeader>
+        <CardContent class="divide-y">
+          <div v-for="tier in tiers" :key="tier.id" class="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+            <div>
+              <p class="font-medium">
+                {{ tier.title }} · 满 {{ tier.minPaidInvitees }} 人
+              </p>
+              <p class="text-muted-foreground">
+                {{ campaignRewardTitle(tier) }}
+              </p>
+            </div>
+            <Button as-child variant="outline" size="sm">
+              <RouterLink :to="`/benefits/${tier.id}`">
+                {{ claims[tier.id] ? '已发放' : campaignState(tier) !== '进行中' ? campaignState(tier) : info.paidInvitees >= (tier.minPaidInvitees ?? 0) ? '查看领取条件' : '还差 ' + ((tier.minPaidInvitees ?? 0) - info.paidInvitees) + ' 人' }}
+              </RouterLink>
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader>
           <CardTitle class="text-base">

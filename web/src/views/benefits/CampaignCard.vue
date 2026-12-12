@@ -34,6 +34,9 @@ const state = computed(() => campaignState(props.campaign, now.value))
         {{ campaignRewardTitle(campaign) }}
       </p>
       <div class="text-muted-foreground space-y-1 text-xs">
+        <p v-if="campaign.minPaidInvitees">
+          星火计划 · 有效直邀满 {{ campaign.minPaidInvitees }} 人
+        </p>
         <p>{{ Number(campaign.price) > 0 ? `$${campaign.price} / 次` : '免费领取' }} · 每人 {{ campaign.perUserLimit }} 次</p>
         <p v-if="campaign.stock >= 0">
           剩余 {{ campaign.stock }} 份

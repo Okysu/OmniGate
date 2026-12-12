@@ -25,6 +25,7 @@ export interface Campaign {
 }
 export interface PublicCampaign extends Pick<Campaign, 'id' | 'title' | 'description' | 'rewardType' | 'reward' | 'rewards' | 'amount' | 'price' | 'stock' | 'perUserLimit' | 'startsAt' | 'endsAt'> {
   requirements: string[]
+  minPaidInvitees?: number
   plan?: CatalogPlan
 }
 export function emptyReward(type: CampaignRewardItem['type'] = 'balance'): CampaignRewardItem {
@@ -36,6 +37,21 @@ export function emptyReward(type: CampaignRewardItem['type'] = 'balance'): Campa
 export function emptyCampaign(): Campaign {
   return { id: '', title: '', description: '', status: 'draft', rewardType: 'balance', reward: null, rewards: [emptyReward()], planId: null, amount: '1', price: '0', stock: -1, perUserLimit: 1, startsAt: null, endsAt: null, conditions: emptyAudience(), version: 0 }
 }
+export function newSparkTier(): Campaign {
+  const c = emptyCampaign()
+  c.title = '星火计划'
+  c.conditions.minPaidInvitees = 3
+  c.rewards = [{ type: 'balance', amount: '5' }]
+  return c
+}
+export interface SparkPreview {
+  version: number
+  items: { id: string, name: string, paidInvitees: number }[]
+  total: number
+  stock: number
+  available: boolean
+}
+export interface SparkResult { granted: string[], failed: Record<string, string> }
 export function campaignRewards(c: Pick<Campaign, 'rewardType' | 'reward' | 'rewards' | 'amount'> & { planId?: string | null, plan?: CatalogPlan }): CampaignRewardItem[] {
   if (c.rewards?.length) return c.rewards
   if (c.rewardType === 'bundle') return []
@@ -63,6 +79,8 @@ export const benefitsApi = {
   claims: () => api.get<{ counts: Record<string, number> }>('/api/benefits/claims'),
   claim: (id: string, requestId: string, expectedPrice: string) => api.post(`/api/benefits/campaigns/${id}/claim`, { requestId, expectedPrice }),
   adminList: () => api.get<{ items: Campaign[] }>('/api/admin/benefits/campaigns'),
+  sparkPreview: (id: string) => api.get<SparkPreview>(`/api/admin/benefits/campaigns/${id}/spark`),
+  sparkBackfill: (id: string, version: number, userIds: string[]) => api.post<SparkResult>(`/api/admin/benefits/campaigns/${id}/spark`, { version, userIds }),
   save: (c: Campaign) => {
     const body = { title: c.title, description: c.description, status: c.status, rewards: campaignRewards(c).map(({ plan: _plan, ...reward }) => reward), price: c.price, stock: c.stock, perUserLimit: c.perUserLimit, startsAt: c.startsAt, endsAt: c.endsAt, conditions: c.conditions, version: c.version }
     return c.id ? api.put<Campaign>(`/api/admin/benefits/campaigns/${c.id}`, body) : api.post<Campaign>('/api/admin/benefits/campaigns', body)

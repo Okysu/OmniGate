@@ -1187,6 +1187,7 @@ export interface ReferralInfo {
   /** `{publicUrl}/login?invite=<code>`. */
   link: string
   invitedCount: number
+  paidInvitees: number
   rebateTotal: string
   /** Newest 50 invitees. */
   invitees: Invitee[]

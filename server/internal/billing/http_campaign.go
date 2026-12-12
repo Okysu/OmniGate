@@ -2,6 +2,7 @@ package billing
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -23,6 +24,9 @@ func (h *Handler) PublicCampaignRoutes(r chi.Router) {
 
 func (h *Handler) campaignPublicView(r *http.Request, c *Campaign) (map[string]any, error) {
 	requirements := []string{}
+	if n := c.Conditions.MinPaidInvitees; n > 0 {
+		requirements = append(requirements, fmt.Sprintf("星火计划 · 累计直邀至少 %d 位产生过到账返利的好友，每位只计一次", n))
+	}
 	if len(c.Conditions.GroupIDs) > 0 {
 		requirements = append(requirements, "指定用户组")
 	}
@@ -72,6 +76,9 @@ func (h *Handler) campaignPublicView(r *http.Request, c *Campaign) (map[string]a
 		requirements = append(requirements, "订阅来源符合活动要求")
 	}
 	out := map[string]any{"id": c.ID, "title": c.Title, "description": c.Description, "rewardType": c.RewardType, "reward": c.Reward, "rewards": c.rewardItems(), "amount": c.Amount, "price": c.Price, "stock": c.Stock, "perUserLimit": c.PerUserLimit, "startsAt": c.StartsAt, "endsAt": c.EndsAt, "requirements": requirements}
+	if c.Conditions.MinPaidInvitees > 0 {
+		out["minPaidInvitees"] = c.Conditions.MinPaidInvitees
+	}
 	if c.PlanID != nil {
 		p, err := subscription.PlanTx(r.Context(), h.svc.pool, *c.PlanID, h.svc.now(), false)
 		if err != nil {

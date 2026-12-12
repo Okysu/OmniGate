@@ -181,6 +181,7 @@ type referralJSON struct {
 	Code         string        `json:"code"`
 	Link         string        `json:"link"`
 	InvitedCount int           `json:"invitedCount"`
+	PaidInvitees int           `json:"paidInvitees"`
 	RebateTotal  string        `json:"rebateTotal"`
 	Invitees     []inviteeJSON `json:"invitees"`
 }
@@ -197,7 +198,7 @@ func (h *Handler) referral(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := referralJSON{Enabled: info.Config.Enabled, Rate: info.Config.Rate, MinRecharge: info.Config.MinRecharge.String(),
-		Code: info.Code, Link: InviteLink(h.PublicURL, info.Code), InvitedCount: info.InvitedCount,
+		Code: info.Code, Link: InviteLink(h.PublicURL, info.Code), InvitedCount: info.InvitedCount, PaidInvitees: info.PaidInvitees,
 		RebateTotal: info.RebateTotal.String(), Invitees: []inviteeJSON{}}
 	for _, v := range info.Invitees {
 		out.Invitees = append(out.Invitees, inviteeJSON{DisplayName: v.DisplayName, JoinedAt: v.JoinedAt, RebateTotal: v.RebateTotal.String()})

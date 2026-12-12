@@ -34,6 +34,7 @@ type AudienceFilter struct {
 	RegisteredBefore          *time.Time  `json:"registeredBefore"`
 	MinSpend                  string      `json:"minSpend"`
 	RequirePurchase           bool        `json:"requirePurchase"`
+	MinPaidInvitees           int         `json:"minPaidInvitees,omitempty"`
 }
 
 func decodeAudienceFilter(raw []byte, f *AudienceFilter) error {
@@ -47,6 +48,9 @@ func (f AudienceFilter) NeedsSubscription() bool {
 }
 
 func (f AudienceFilter) Validate() error {
+	if f.MinPaidInvitees < 0 || f.MinPaidInvitees > 1000000 {
+		return apperr.Validation("有效直邀人数须在 0 至 100 万之间", nil)
+	}
 	for _, ids := range [][]uuid.UUID{f.UserIDs, f.GroupIDs, f.PlanIDs, f.ExcludePlanIDs, f.VerifiedPurchaseUserIDs} {
 		if len(ids) > 1000 {
 			return apperr.Validation("筛选名单最多 1000 项", nil)
@@ -80,6 +84,14 @@ func (f AudienceFilter) Validate() error {
 	return nil
 }
 
+// PaidInviteesSQL counts only direct, credited referrals for workspace u.
+// Multiple workspaces of one invitee count once, and self-referrals never count.
+const PaidInviteesSQL = `(SELECT COUNT(DISTINCT friend.person_id)
+	FROM referral_rebates rb
+	JOIN workspace_directory friend ON friend.id=rb.invitee_id
+	JOIN workspace_directory owner ON owner.id=rb.inviter_id
+	WHERE rb.inviter_id=u.id AND rb.rebate_nano>0 AND friend.person_id<>owner.person_id)`
+
 type audienceSQL struct {
 	parts []string
 	args  []any
@@ -96,6 +108,9 @@ func audienceWhere(ctx context.Context, q db.Querier, f AudienceFilter) (*audien
 	}
 	b := &audienceSQL{parts: []string{"u.status = 'active'"}}
 	b.add("u.role = ANY($?)", rolesWith(authz.BillingOwn))
+	if f.MinPaidInvitees > 0 {
+		b.add(PaidInviteesSQL+" >= $?", f.MinPaidInvitees)
+	}
 	if len(f.UserIDs) > 0 {
 		b.add("u.id = ANY($?)", f.UserIDs)
 	}

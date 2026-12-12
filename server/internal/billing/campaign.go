@@ -115,6 +115,9 @@ func (s *Service) SaveCampaign(ctx context.Context, actor Actor, id uuid.UUID, i
 	if err := in.Conditions.Validate(); err != nil {
 		return nil, err
 	}
+	if in.Conditions.MinPaidInvitees > 0 && (price != 0 || in.PerUserLimit != 1) {
+		return nil, apperr.Validation("星火计划仅支持免费奖励，每档每人限一次", nil)
+	}
 	in.Amount = amount.String()
 	for i := range in.Rewards {
 		if in.Rewards[i].Amount != "" {
@@ -163,6 +166,9 @@ func (s *Service) SaveCampaign(ctx context.Context, actor Actor, id uuid.UUID, i
 			var claims int
 			if err = tx.QueryRow(ctx, `SELECT count(*) FROM benefit_claims WHERE campaign_id=$1`, id).Scan(&claims); err != nil {
 				return err
+			}
+			if claims > 0 && old.Conditions.MinPaidInvitees != in.Conditions.MinPaidInvitees {
+				return apperr.Validation("已有领取记录，不能修改星火计划的直邀门槛", nil)
 			}
 			if claims > 0 && (old.RewardType != in.RewardType || old.Amount != amount.String() || old.Price != price.String() || !samePlan(old.PlanID, in.PlanID) || !sameReward(old.Reward, in.Reward) || !sameRewardItems(old.rewardItems(), in.rewardItems())) {
 				return apperr.Validation("已有领取记录，不能修改奖励或价格；请新建活动", nil)
@@ -278,6 +284,10 @@ func (s *Service) checkCampaign(ctx context.Context, q db.Querier, c *Campaign, 
 }
 
 func (s *Service) ClaimCampaign(ctx context.Context, actor Actor, id, key uuid.UUID, expected money.Amount, meta RequestMeta) (*CampaignClaim, error) {
+	return s.claimCampaign(ctx, actor, actor.ID, id, key, expected, meta, "", 0)
+}
+
+func (s *Service) claimCampaign(ctx context.Context, actor Actor, recipient, id, key uuid.UUID, expected money.Amount, meta RequestMeta, sparkSource string, version int) (*CampaignClaim, error) {
 	if key == uuid.Nil {
 		return nil, apperr.Validation("缺少领取请求编号", nil)
 	}
@@ -287,10 +297,10 @@ func (s *Service) ClaimCampaign(ctx context.Context, actor Actor, id, key uuid.U
 		out = nil
 		wallet = nil
 		now := s.now()
-		if err := subscription.LockUser(ctx, tx, actor.ID); err != nil {
+		if err := subscription.LockUser(ctx, tx, recipient); err != nil {
 			return err
 		}
-		old, err := claimByKey(ctx, tx, actor.ID, key)
+		old, err := claimByKey(ctx, tx, recipient, key)
 		if err == nil {
 			if old.CampaignID != id {
 				return campaignConflict("request_reused", "请求编号已用于其他活动")
@@ -308,6 +318,9 @@ func (s *Service) ClaimCampaign(ctx context.Context, actor Actor, id, key uuid.U
 		if err != nil {
 			return err
 		}
+		if sparkSource != "" && (c.Version != version || c.Conditions.MinPaidInvitees <= 0 || c.Price != "0" || c.PerUserLimit != 1) {
+			return apperr.VersionConflict()
+		}
 		if c.Status != "active" || c.StartsAt != nil && now.Before(*c.StartsAt) || c.EndsAt != nil && !now.Before(*c.EndsAt) {
 			return campaignConflict("campaign_unavailable", "活动未开始或已结束")
 		}
@@ -315,13 +328,13 @@ func (s *Service) ClaimCampaign(ctx context.Context, actor Actor, id, key uuid.U
 			return campaignConflict("campaign_sold_out", "活动已领完")
 		}
 		var count int
-		if err = tx.QueryRow(ctx, `SELECT count(*) FROM benefit_claims WHERE campaign_id=$1 AND user_id IN `+identity.WorkspaceIDs("$2"), id, actor.ID).Scan(&count); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM benefit_claims WHERE campaign_id=$1 AND user_id IN `+identity.WorkspaceIDs("$2"), id, recipient).Scan(&count); err != nil {
 			return err
 		}
 		if count >= c.PerUserLimit {
 			return campaignConflict("campaign_limit", "已达到本活动的领取次数上限")
 		}
-		if err = s.checkCampaign(ctx, tx, c, actor.ID); err != nil {
+		if err = s.checkCampaign(ctx, tx, c, recipient); err != nil {
 			return err
 		}
 		price, _ := money.Parse(c.Price)
@@ -363,7 +376,7 @@ func (s *Service) ClaimCampaign(ctx context.Context, actor Actor, id, key uuid.U
 		}
 		var balanceLedger *uuid.UUID
 		if price > 0 || balance > 0 {
-			wallet, err = s.lockWallet(ctx, tx, actor.ID, true)
+			wallet, err = s.lockWallet(ctx, tx, recipient, true)
 			if err != nil {
 				return err
 			}
@@ -401,7 +414,7 @@ func (s *Service) ClaimCampaign(ctx context.Context, actor Actor, id, key uuid.U
 				if price > 0 {
 					source = subscription.SourcePurchase
 				}
-				sub, _, e := subscription.GrantTx(ctx, tx, now, actor.ID, p.ID, 1, source, claimID.String())
+				sub, _, e := subscription.GrantTx(ctx, tx, now, recipient, p.ID, 1, source, claimID.String())
 				if e != nil {
 					return e
 				}
@@ -418,7 +431,7 @@ func (s *Service) ClaimCampaign(ctx context.Context, actor Actor, id, key uuid.U
 					}
 					purchaseIndex++
 					if allocated > 0 {
-						_, e = tx.Exec(ctx, `INSERT INTO plan_purchases(id,user_id,action,plan_id,plan_name,subscription_id,price_nano,ledger_entry_id,created_at) VALUES($1,$2,'new',$3,$4,$5,$6,$7,$8)`, uuid.Must(uuid.NewV7()), actor.ID, p.ID, p.Name, sub.ID, int64(allocated), out.LedgerID, now)
+						_, e = tx.Exec(ctx, `INSERT INTO plan_purchases(id,user_id,action,plan_id,plan_name,subscription_id,price_nano,ledger_entry_id,created_at) VALUES($1,$2,'new',$3,$4,$5,$6,$7,$8)`, uuid.Must(uuid.NewV7()), recipient, p.ID, p.Name, sub.ID, int64(allocated), out.LedgerID, now)
 						if e != nil {
 							return e
 						}
@@ -430,7 +443,7 @@ func (s *Service) ClaimCampaign(ctx context.Context, actor Actor, id, key uuid.U
 					v := now.Add(time.Duration(r.ValidDays) * 24 * time.Hour)
 					expires = &v
 				}
-				batch, e := subscription.IssueCardsTx(ctx, tx, now, actor.ID, subscription.IssueCardsInput{Kind: r.Kind, Quantity: r.Quantity, ExpiresAt: expires, PlanIDs: r.PlanIDs, Note: "福利活动：" + c.Title, Target: subscription.CardTarget{Type: subscription.CardTargetUsers, UserIDs: []uuid.UUID{actor.ID}}}, []uuid.UUID{actor.ID})
+				batch, e := subscription.IssueCardsTx(ctx, tx, now, recipient, subscription.IssueCardsInput{Kind: r.Kind, Quantity: r.Quantity, ExpiresAt: expires, PlanIDs: r.PlanIDs, Note: "福利活动：" + c.Title, Target: subscription.CardTarget{Type: subscription.CardTargetUsers, UserIDs: []uuid.UUID{recipient}}}, []uuid.UUID{recipient})
 				if e != nil {
 					return e
 				}
@@ -449,10 +462,16 @@ func (s *Service) ClaimCampaign(ctx context.Context, actor Actor, id, key uuid.U
 			}
 		}
 		results, _ := json.Marshal(out.Rewards)
-		if _, err = tx.Exec(ctx, `INSERT INTO benefit_claims(id,campaign_id,user_id,request_id,subscription_id,ledger_id,created_at,reset_card_batch_id,lottery_chances,reward_results) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, claimID, id, actor.ID, key, out.SubscriptionID, out.LedgerID, now, out.ResetCardBatchID, out.LotteryChances, string(results)); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO benefit_claims(id,campaign_id,user_id,request_id,subscription_id,ledger_id,created_at,reset_card_batch_id,lottery_chances,reward_results) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, claimID, id, recipient, key, out.SubscriptionID, out.LedgerID, now, out.ResetCardBatchID, out.LotteryChances, string(results)); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, actor, meta, "benefit.claim", "campaign", id.String(), map[string]any{"claimId": claimID, "price": c.Price, "rewardType": c.RewardType, "amount": c.Amount, "planId": c.PlanID, "subscriptionId": out.SubscriptionID, "resetCardBatchId": out.ResetCardBatchID, "lotteryChances": out.LotteryChances, "rewards": out.Rewards})
+		md := map[string]any{"claimId": claimID, "price": c.Price, "rewardType": c.RewardType, "amount": c.Amount, "planId": c.PlanID, "subscriptionId": out.SubscriptionID, "resetCardBatchId": out.ResetCardBatchID, "lotteryChances": out.LotteryChances, "rewards": out.Rewards}
+		if sparkSource != "" {
+			md["userId"] = recipient
+			md["minPaidInvitees"] = c.Conditions.MinPaidInvitees
+			return s.audit(ctx, tx, actor, meta, sparkSource, "campaign", id.String(), md)
+		}
+		return s.audit(ctx, tx, actor, meta, "benefit.claim", "campaign", id.String(), md)
 	})
 	if err == nil && wallet != nil {
 		s.dispatch(ctx, wallet)

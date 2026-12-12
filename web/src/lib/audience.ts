@@ -2,6 +2,7 @@ import { api } from './api'
 
 /** Lists use OR; different fields use AND on the same active subscription. */
 export interface AudienceFilter {
+  minPaidInvitees?: number
   verifiedPurchaseUserIds: string[]
   userIds: string[]
   groupIds: string[]

@@ -12,6 +12,7 @@ import (
 
 	"omnigate/internal/money"
 	"omnigate/internal/platform/db"
+	"omnigate/internal/subscription"
 )
 
 // Referral rebates (docs/contracts/phase15-api.md §4): every user has a
@@ -202,6 +203,7 @@ type ReferralInfo struct {
 	Config       ReferralConfig
 	Code         string
 	InvitedCount int
+	PaidInvitees int
 	RebateTotal  money.Amount
 	Invitees     []Invitee
 }
@@ -222,8 +224,8 @@ func (s *Service) ReferralInfo(ctx context.Context, userID uuid.UUID) (*Referral
 		return nil, err
 	}
 	out := &ReferralInfo{Config: s.referralConfig(ctx), Code: code, Invitees: []Invitee{}}
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM referrals WHERE inviter_id = $1`, userID).
-		Scan(&out.InvitedCount); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM referrals WHERE inviter_id=u.id),`+subscription.PaidInviteesSQL+` FROM users u WHERE u.id=$1`, userID).
+		Scan(&out.InvitedCount, &out.PaidInvitees); err != nil {
 		return nil, err
 	}
 	var total int64
