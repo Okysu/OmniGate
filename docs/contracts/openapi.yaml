@@ -6253,7 +6253,7 @@ paths:
       tags: [gateway]
       operationId: getLegacyBillingUsage
       summary: OpenAI 兼容的用量查询（旧版 dashboard 接口）
-      description: 恒返回 `{object: list, total_usage: 0}`（忽略 start_date / end_date），也可不带 `/v1` 前缀访问。
+      description: '恒返回 `{object: list, total_usage: 0}`（忽略 start_date / end_date），也可不带 `/v1` 前缀访问。'
       security:
         - gatewayKey: []
         - gatewayApiKey: []
