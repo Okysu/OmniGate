@@ -133,28 +133,43 @@ func (s *Service) BindReferral(ctx context.Context, inviteeID uuid.UUID, code st
 	if inviter == inviteeID {
 		return nil
 	}
-	_, err = s.pool.Exec(ctx, `INSERT INTO referrals (invitee_id, inviter_id, created_at) VALUES ($1, $2, $3)
-		ON CONFLICT DO NOTHING`, inviteeID, inviter, s.now())
-	return err
+	return db.InTx(ctx, s.pool, func(tx db.Tx) error {
+		if err := lockReferralGraph(ctx, tx); err != nil {
+			return err
+		}
+		cycle, err := referralCycle(ctx, tx, inviter, inviteeID)
+		if err != nil || cycle {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO referrals (invitee_id, inviter_id, created_at) VALUES ($1, $2, $3)
+			ON CONFLICT DO NOTHING`, inviteeID, inviter, s.now())
+		return err
+	})
+}
+
+func (cfg ReferralConfig) rebate(amount money.Amount) money.Amount {
+	if !cfg.Enabled || amount < cfg.MinRecharge {
+		return 0
+	}
+	return RebateAmount(amount, cfg.RateBP)
 }
 
 // referralRebate credits the inviter of invitee for a wallet_credit redemption
 // of amount inside Redeem's transaction, after the invitee's wallet is locked.
-// The inviter registered before the invitee, so the referral graph is acyclic
-// and invitee wallet → inviter wallet never deadlocks. It returns the inviter's
+// Both binding paths reject cycles to preserve invitee → inviter lock order.
+// It returns the inviter's
 // wallet (for dispatch) or nil when no rebate applies.
 func (s *Service) referralRebate(ctx context.Context, tx db.Tx, invitee Actor, redemptionID uuid.UUID,
 	amount money.Amount) (*walletRow, error) {
 	cfg := s.referralConfig(ctx)
-	if !cfg.Enabled || amount < cfg.MinRecharge {
-		return nil, nil
-	}
-	rebate := RebateAmount(amount, cfg.RateBP)
+	rebate := cfg.rebate(amount)
 	if rebate <= 0 {
 		return nil, nil
 	}
 	var inviter uuid.UUID
-	err := tx.QueryRow(ctx, `SELECT inviter_id FROM referrals WHERE invitee_id = $1`, invitee.ID).Scan(&inviter)
+	err := tx.QueryRow(ctx, `SELECT r.inviter_id FROM referrals r
+		JOIN workspace_directory a ON a.id=r.inviter_id JOIN workspace_directory b ON b.id=r.invitee_id
+		WHERE r.invitee_id=$1 AND a.person_id<>b.person_id`, invitee.ID).Scan(&inviter)
 	if db.IsNoRows(err) {
 		return nil, nil
 	}
@@ -165,22 +180,30 @@ func (s *Service) referralRebate(ctx context.Context, tx db.Tx, invitee Actor, r
 	if err != nil {
 		return nil, err
 	}
+	return w, s.postReferral(ctx, tx, w, invitee, redemptionID, amount, rebate, cfg.Rate, nil)
+}
+
+// Both live and retrospective payouts use the same ledger and the unique
+// redemption_id constraint. A duplicate rolls the entire transaction back.
+func (s *Service) postReferral(ctx context.Context, tx db.Tx, w *walletRow, invitee Actor, redemptionID uuid.UUID,
+	amount, rebate money.Amount, rate string, admin *uuid.UUID) error {
 	id, err := uuid.NewV7()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	note := "邀请返利 " + MaskName(invitee.Name)
-	entry, err := s.applyLedger(ctx, tx, w, KindGrant, rebate, RefReferral, id.String(), &note, nil)
-	if err != nil {
-		return nil, err
+	if admin != nil {
+		note = "邀请返利补发 " + MaskName(invitee.Name)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO referral_rebates (id, inviter_id, invitee_id, redemption_id, recharge_nano, rate,
+	entry, err := s.applyLedger(ctx, tx, w, KindGrant, rebate, RefReferral, id.String(), &note, admin)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO referral_rebates (id, inviter_id, invitee_id, redemption_id, recharge_nano, rate,
 			rebate_nano, ledger_entry_id, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		id, inviter, invitee.ID, redemptionID, int64(amount), cfg.Rate, int64(rebate), entry.ID, s.now()); err != nil {
-		return nil, err
-	}
-	return w, nil
+		id, w.userID, invitee.ID, redemptionID, int64(amount), rate, int64(rebate), entry.ID, entry.CreatedAt)
+	return err
 }
 
 // MaskName keeps the first and last character of a display name and stars the

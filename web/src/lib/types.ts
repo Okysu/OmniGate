@@ -1212,6 +1212,30 @@ export interface AdminReferralRebate extends ReferralRebate {
   inviteeId: string
 }
 
+export interface BindReferralInput {
+  inviterId: string
+  inviteeId: string
+  backfill: boolean
+  note?: string
+}
+
+export interface ReferralBinding {
+  inviterId: string
+  inviterName: string
+  inviteeId: string
+  inviteeName: string
+  alreadyBound: boolean
+  backfill: boolean
+  enabled: boolean
+  rate: string
+  minRecharge: string
+  alreadyPaid: number
+  ineligible: number
+  items: { redemptionId: string, rechargedAt: string, recharge: string, rebate: string }[]
+  total: string
+  previewKey: string
+}
+
 /** `GET / PUT /api/billing/preferences` (billing.own). */
 export interface BillingPreferences {
   quotaOverflow: QuotaOverflow
@@ -1246,6 +1270,35 @@ export interface AdjustQuotaInput {
   limit?: string
   remaining?: string
   note: string
+}
+
+export type AdjustResetTimeInput = {
+  target: SubscriptionTarget
+  kind: ResetCardKind
+  note: string
+  previewKey?: string
+} & (
+  | { resetAt: string, includeUnstarted: boolean, offsetMinutes?: never }
+  | { offsetMinutes: number, resetAt?: never, includeUnstarted?: never }
+)
+
+export interface AdjustResetTimeResult extends BulkSubscriptionResult {
+  previewKey: string
+  changedRules: number
+  noMatchingRule: number
+  unstarted: number
+  outOfRange: number
+  unchanged: number
+  changes: {
+    subscriptionId: string
+    userName: string
+    planName: string
+    ruleId: string
+    label: string
+    used: string
+    before: string | null
+    after: string
+  }[]
 }
 
 export interface SendNotificationInput {

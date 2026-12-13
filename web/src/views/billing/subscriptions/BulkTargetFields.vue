@@ -18,6 +18,7 @@ const props = defineProps<{
   plans: Plan[]
   /** Row action: the target is this one subscription (no choice). */
   single?: Subscription | null
+  endsAtLabel?: string
   idPrefix: string
 }>()
 const mode = defineModel<TargetMode>('mode', { required: true })
@@ -43,7 +44,7 @@ function setMode(v: unknown) {
     <span class="text-muted-foreground">套餐</span>
     <span class="truncate">{{ single.plan.name }}</span>
     <span class="text-muted-foreground">有效期至</span>
-    <span class="tabular-nums">{{ formatDateTime(single.endsAt) }}</span>
+    <span class="tabular-nums">{{ endsAtLabel ?? formatDateTime(single.endsAt) }}</span>
   </div>
   <div v-else class="space-y-4">
     <FormField label="作用范围" :for="`${idPrefix}-mode`" required>

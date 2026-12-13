@@ -7,8 +7,16 @@ import (
 
 // usageRow is one quota_usage row of a (subscription, rule).
 type usageRow struct {
-	start time.Time
-	used  Dec
+	start   time.Time
+	used    Dec
+	resetAt *time.Time // only this window, nil uses the configured duration
+}
+
+func (r usageRow) expires(d time.Duration) time.Time {
+	if r.resetAt != nil {
+		return r.resetAt.UTC()
+	}
+	return r.start.Add(d).UTC()
 }
 
 // ruleState is the current window of one rule of one subscription.
@@ -58,8 +66,7 @@ func periodWindow(startsAt time.Time, every time.Duration, now time.Time) (start
 // bucketStart is the rolling-window bucket of t.
 func bucketStart(t time.Time) time.Time { return t.UTC().Truncate(rollingBucket) }
 
-// usageSince is the lowest window_start that can matter for the rule's state at
-// now; rows before it are never read.
+// usageSince is the normal lookback. loadUsage also fetches overrides.
 func (c *compiledRule) usageSince(startsAt, now time.Time) time.Time {
 	switch c.Window.Kind {
 	case WindowCalendar:
@@ -75,8 +82,7 @@ func (c *compiledRule) usageSince(startsAt, now time.Time) time.Time {
 	}
 }
 
-// state computes the rule's current window at now from rows, the usage rows of
-// this (subscription, rule) with window_start ≥ usageSince (any order).
+// state computes the rule's current window from its usage rows (any order).
 func (c *compiledRule) state(startsAt, now time.Time, rows []usageRow) ruleState {
 	var st ruleState
 	switch c.Window.Kind {
@@ -127,7 +133,7 @@ func (c *compiledRule) state(startsAt, now time.Time, rows []usageRow) ruleState
 		if r, ok := c.activeSession(now, rows); ok {
 			st.used = r.used
 			st.windowStart = ptr(r.start.UTC())
-			st.resetsAt = ptr(r.start.Add(c.dur).UTC())
+			st.resetsAt = ptr(r.expires(c.dur))
 			st.retryAt = st.resetsAt
 		}
 	}
@@ -138,13 +144,18 @@ func (c *compiledRule) state(startsAt, now time.Time, rows []usageRow) ruleState
 	return st
 }
 
-// activeSession returns the newest session row started after at-duration.
+// activeSession uses the effective end both for admission and settlement.
+// If a request settles after a new window opened, prefer its original
+// window. Concurrent first requests can still join a just-opened session.
 func (c *compiledRule) activeSession(at time.Time, rows []usageRow) (usageRow, bool) {
-	since := at.Add(-c.dur)
 	var best usageRow
 	found := false
 	for _, r := range rows {
-		if r.start.After(since) && (!found || r.start.After(best.start)) {
+		if !r.expires(c.dur).After(at) {
+			continue
+		}
+		if !found || (best.start.After(at) && r.start.Before(best.start)) ||
+			(!r.start.After(at) && r.start.After(best.start)) {
 			best, found = r, true
 		}
 	}
@@ -152,7 +163,7 @@ func (c *compiledRule) activeSession(at time.Time, rows []usageRow) (usageRow, b
 }
 
 // recordWindow is the window_start that usage at `at` is added to. rows are the
-// rule's rows with window_start ≥ usageSince(at) (only consulted for sessions).
+// rule's rows from loadUsage, including extended sessions.
 func (c *compiledRule) recordWindow(startsAt, at time.Time, rows []usageRow) time.Time {
 	switch c.Window.Kind {
 	case WindowCalendar:

@@ -158,10 +158,10 @@ func TestRollingState(t *testing.T) {
 		t.Fatalf("since %s", got)
 	}
 	rows := []usageRow{
-		{mustTime(t, "2026-10-08T11:00:00Z"), DecInt(100)}, // started before now-1h: not counted
-		{mustTime(t, "2026-10-08T11:05:00Z"), DecInt(4)},
-		{mustTime(t, "2026-10-08T11:30:00Z"), DecInt(3)},
-		{mustTime(t, "2026-10-08T12:00:00Z"), DecInt(3)},
+		{start: mustTime(t, "2026-10-08T11:00:00Z"), used: DecInt(100)}, // started before now-1h: not counted
+		{start: mustTime(t, "2026-10-08T11:05:00Z"), used: DecInt(4)},
+		{start: mustTime(t, "2026-10-08T11:30:00Z"), used: DecInt(3)},
+		{start: mustTime(t, "2026-10-08T12:00:00Z"), used: DecInt(3)},
 	}
 	st := r.state(start, now, rows)
 	if st.used.String() != "10" || !st.exceeded {
@@ -211,7 +211,7 @@ func TestSessionState(t *testing.T) {
 	if !ws.Equal(mustTime(t, "2026-10-08T09:17:42Z")) {
 		t.Fatalf("session start %s", ws)
 	}
-	rows := []usageRow{{ws, DecInt(2)}}
+	rows := []usageRow{{start: ws, used: DecInt(2)}}
 	// Later usage inside the session joins it.
 	if got := r.recordWindow(start, ws.Add(4*time.Hour), rows); !got.Equal(ws) {
 		t.Fatalf("join %s", got)
@@ -230,7 +230,7 @@ func TestSessionState(t *testing.T) {
 		t.Fatalf("new session %s", got)
 	}
 	// The newest live session wins.
-	rows = append(rows, usageRow{next, DecInt(1)})
+	rows = append(rows, usageRow{start: next, used: DecInt(1)})
 	st = r.state(start, next.Add(time.Minute), rows)
 	if st.used.String() != "1" || !st.windowStart.Equal(next) {
 		t.Fatalf("newest: %+v", st)
@@ -241,7 +241,7 @@ func TestFixedWindows(t *testing.T) {
 	start := mustTime(t, "2026-10-01T08:00:00Z")
 	now := mustTime(t, "2026-10-08T12:00:00Z")
 	life := rule(t, Rule{ID: "l", Meter: MeterRequests, Limit: "5", Window: Window{Kind: WindowLifetime}})
-	st := life.state(start, now, []usageRow{{start, DecInt(5)}})
+	st := life.state(start, now, []usageRow{{start: start, used: DecInt(5)}})
 	if !st.exceeded || st.resetsAt != nil || st.retryAt != nil || !st.windowStart.Equal(start) {
 		t.Fatalf("lifetime %+v", st)
 	}
@@ -251,13 +251,13 @@ func TestFixedWindows(t *testing.T) {
 	wk := rule(t, Rule{ID: "w", Meter: MeterTokensTotal, Limit: "1000",
 		Window: Window{Kind: WindowCalendar, Unit: "week", Timezone: "Asia/Shanghai"}})
 	ws := mustTime(t, "2026-10-04T16:00:00Z")
-	st = wk.state(start, now, []usageRow{{ws, DecInt(400)}, {ws.Add(-7 * day), DecInt(5000)}})
+	st = wk.state(start, now, []usageRow{{start: ws, used: DecInt(400)}, {start: ws.Add(-7 * day), used: DecInt(5000)}})
 	if st.used.String() != "400" || st.exceeded || !st.resetsAt.Equal(ws.Add(7*day)) {
 		t.Fatalf("week %+v", st)
 	}
 	per := rule(t, Rule{ID: "p", Meter: MeterCharge, Limit: "20", Window: Window{Kind: WindowPeriod, Every: "7d"}})
 	pws := mustTime(t, "2026-10-08T08:00:00Z")
-	st = per.state(start, now, []usageRow{{pws, MustDec("20")}})
+	st = per.state(start, now, []usageRow{{start: pws, used: MustDec("20")}})
 	if !st.exceeded || !st.retryAt.Equal(pws.Add(7*day)) {
 		t.Fatalf("period %+v", st)
 	}
@@ -361,7 +361,7 @@ func TestDecideLogic(t *testing.T) {
 	sess := Rule{ID: "s", Label: "5 小时窗口", Meter: MeterRequests, Limit: "2", Window: Window{Kind: WindowSession, Duration: "5h"}}
 	life := Rule{ID: "l", Label: "试用", Meter: MeterRequests, Limit: "1", Window: Window{Kind: WindowLifetime}}
 	sessStart := now.Add(-time.Hour)
-	full := map[string][]usageRow{"s": {{sessStart, DecInt(2)}}}
+	full := map[string][]usageRow{"s": {{start: sessStart, used: DecInt(2)}}}
 
 	// Blocked: retry when the session ends.
 	d := runDecide(t, now, tsub{ends: now.Add(30 * day), rules: []Rule{sess}, usage: full, name: "Pro"})
@@ -374,13 +374,13 @@ func TestDecideLogic(t *testing.T) {
 	// Two exceeded rules in one subscription: wait for the later reset.
 	dayRule := Rule{ID: "d", Meter: MeterRequests, Limit: "2", Window: Window{Kind: WindowCalendar, Unit: "day"}}
 	d = runDecide(t, now, tsub{ends: now.Add(30 * day), rules: []Rule{sess, dayRule},
-		usage: map[string][]usageRow{"s": full["s"], "d": {{mustTime(t, "2026-10-08T00:00:00Z"), DecInt(2)}}}})
+		usage: map[string][]usageRow{"s": full["s"], "d": {{start: mustTime(t, "2026-10-08T00:00:00Z"), used: DecInt(2)}}}})
 	if d.Blocked == nil || d.Blocked.RetryAfter != 12*time.Hour || !strings.Contains(d.Blocked.Message, "10-09 00:00 UTC") {
 		t.Fatalf("two rules: %+v", d.Blocked)
 	}
 	// Lifetime exhausted.
 	d = runDecide(t, now, tsub{ends: now.Add(30 * day), rules: []Rule{life},
-		usage: map[string][]usageRow{"l": {{now.Add(-10 * day), DecInt(1)}}}})
+		usage: map[string][]usageRow{"l": {{start: now.Add(-10 * day), used: DecInt(1)}}}})
 	if d.Blocked == nil || d.Blocked.Code != CodeQuotaExhausted || d.Blocked.RetryAfter != 0 {
 		t.Fatalf("lifetime: %+v", d.Blocked)
 	}
@@ -400,7 +400,7 @@ func TestDecideLogic(t *testing.T) {
 	// Retry-after is the earliest among subscriptions.
 	d = runDecide(t, now,
 		tsub{ends: now.Add(30 * day), rules: []Rule{sess}, usage: full},
-		tsub{ends: now.Add(30 * day), rules: []Rule{life}, usage: map[string][]usageRow{"l": {{now.Add(-10 * day), DecInt(1)}}}})
+		tsub{ends: now.Add(30 * day), rules: []Rule{life}, usage: map[string][]usageRow{"l": {{start: now.Add(-10 * day), used: DecInt(1)}}}})
 	if d.Blocked == nil || d.Blocked.Code != CodeQuotaExceeded || d.Blocked.RetryAfter != 4*time.Hour {
 		t.Fatalf("mixed: %+v", d.Blocked)
 	}

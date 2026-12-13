@@ -2,7 +2,7 @@
 import type { Plan, Subscription, SubscriptionStatus, User } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Ban, CalendarClock, CalendarPlus, MoreHorizontal, Plus, RefreshCw, RotateCcw, SlidersHorizontal, UserRound, X } from '@lucide/vue'
+import { Ban, CalendarClock, CalendarPlus, Clock3, MoreHorizontal, Plus, RefreshCw, RotateCcw, SlidersHorizontal, UserRound, X } from '@lucide/vue'
 import { useIntervalFn, useNow } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -29,6 +29,8 @@ import { fetchAllPlans, plansApi } from '@/lib/endpoints'
 import { formatDateTime } from '@/lib/format'
 import { isAbortError, queryInt, queryStr } from '@/lib/query'
 import { formatRemaining, PLAN_ERROR_MESSAGES, PLAN_STATUS_LABELS, SUBSCRIPTION_SOURCE_LABELS } from '@/lib/quota'
+import { canAdjustReset, resetTimeLabel } from '@/lib/resetTime'
+import AdjustResetTimeDialog from './AdjustResetTimeDialog.vue'
 import ExtendDialog from './ExtendDialog.vue'
 import GrantDialog from './GrantDialog.vue'
 import ResetQuotaDialog from './ResetQuotaDialog.vue'
@@ -250,6 +252,11 @@ function openReset(s: Subscription | null = null) {
   resetOpen.value = true
 }
 const adjustQuotaOpen = ref(false)
+const adjustTimeOpen = ref(false)
+function openAdjustTime(s: Subscription | null = null) {
+  single.value = s
+  adjustTimeOpen.value = true
+}
 function openAdjustQuota(s: Subscription | null = null) {
   single.value = s
   adjustQuotaOpen.value = true
@@ -273,7 +280,7 @@ function planLabel(id: string): string {
 
 <template>
   <div class="space-y-6">
-    <PageHeader title="订阅管理" description="（管理员）查看订阅与当前用量，调整已有订阅的额度上限、余量，或重置额度、延长有效期。">
+    <PageHeader title="订阅管理" description="管理订阅、额度和重置时间。" class="sm:flex-wrap [&>div:last-child]:max-w-full">
       <template #actions>
         <Button variant="outline" size="sm" :disabled="loading" @click="load">
           <RefreshCw :class="loading ? 'animate-spin' : ''" />
@@ -284,7 +291,12 @@ function planLabel(id: string): string {
           重置额度
         </Button>
         <Button variant="outline" size="sm" data-testid="toolbar-adjust-quota" @click="openAdjustQuota()">
+          <SlidersHorizontal />
           调整额度
+        </Button>
+        <Button variant="outline" size="sm" data-testid="toolbar-adjust-reset-time" @click="openAdjustTime()">
+          <Clock3 />
+          调整重置时间
         </Button>
         <Button variant="outline" size="sm" data-testid="toolbar-extend" @click="openExtend()">
           <CalendarPlus />
@@ -362,7 +374,12 @@ function planLabel(id: string): string {
         >
           <span class="mr-auto text-sm">已选 <strong class="tabular-nums">{{ selected.size }}</strong> 份有效订阅</span>
           <Button variant="outline" size="sm" @click="openAdjustQuota()">
+            <SlidersHorizontal />
             调整额度
+          </Button>
+          <Button variant="outline" size="sm" @click="openAdjustTime()">
+            <Clock3 />
+            调整重置时间
           </Button>
           <Button variant="outline" size="sm" @click="openReset()">
             <RotateCcw />
@@ -453,7 +470,12 @@ function planLabel(id: string): string {
                 </TableCell>
                 <TableCell class="hidden sm:table-cell">
                   <div class="max-w-72 space-y-2">
-                    <RuleUsageItem v-for="r in s.rules" :key="r.id" :rule="r" compact :live="s.status === 'active'" />
+                    <div v-for="r in s.rules" :key="r.id" class="space-y-1">
+                      <RuleUsageItem :rule="r" compact :live="s.status === 'active'" />
+                      <p v-if="s.status === 'active' && canAdjustReset(r.window)" class="text-muted-foreground text-xs tabular-nums">
+                        {{ r.resetsAt ? `重置于 ${resetTimeLabel(r.resetsAt)}（北京）` : '首次使用后开始计时' }}
+                      </p>
+                    </div>
                   </div>
                 </TableCell>
                 <TableCell>
@@ -471,6 +493,10 @@ function planLabel(id: string): string {
                       <DropdownMenuItem @select="openAdjustQuota(s)">
                         <SlidersHorizontal />
                         调整上限 / 余量
+                      </DropdownMenuItem>
+                      <DropdownMenuItem v-if="s.rules.some(r => canAdjustReset(r.window))" @select="openAdjustTime(s)">
+                        <Clock3 />
+                        调整重置时间
                       </DropdownMenuItem>
                       <DropdownMenuItem @select="openExtend(s)">
                         <CalendarPlus />
@@ -509,6 +535,15 @@ function planLabel(id: string): string {
     />
 
     <AdjustQuotaDialog v-model:open="adjustQuotaOpen" :selected="single ? [] : selectedList" :single="single" :plans="plans" :initial-plan-id="planId === ALL ? undefined : planId" @done="onBulkDone" />
+    <AdjustResetTimeDialog
+      v-model:open="adjustTimeOpen"
+      :selected="single ? [] : selectedList"
+      :single="single"
+      :plans="plans"
+      :initial-plan-id="planId === ALL ? undefined : planId"
+      :initial-user-id="userId || undefined"
+      @done="onBulkDone"
+    />
     <ResetQuotaDialog
       v-model:open="resetOpen"
       :selected="single ? [] : selectedList"

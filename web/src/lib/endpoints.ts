@@ -1,6 +1,9 @@
 import type {
   AdjustQuotaInput,
+  AdjustResetTimeInput,
+  AdjustResetTimeResult,
   AdminReferralRebate,
+  BindReferralInput,
   SendNotificationInput,
   SendNotificationResult,
   EmailDelivery,
@@ -36,6 +39,7 @@ import type {
   PurchaseResult,
   ReferralInfo,
   ReferralRebate,
+  ReferralBinding,
   AuthProvidersResponse,
   BatchStatus,
   BillingLimits,
@@ -350,6 +354,10 @@ export const billingApi = {
     api.get<Paginated<ReferralRebate>>('/api/billing/referral/rebates', { query: { ...params }, signal }),
   adminReferralRebates: (params: { page: number, pageSize: number }, signal?: AbortSignal) =>
     api.get<Paginated<AdminReferralRebate>>('/api/admin/billing/referral/rebates', { query: { ...params }, signal }),
+  previewReferralBinding: (body: BindReferralInput, signal?: AbortSignal) =>
+    api.post<ReferralBinding>('/api/admin/billing/referral/bind', body, { query: { dryRun: true }, signal }),
+  bindReferral: (body: BindReferralInput & { previewKey: string }) =>
+    api.post<ReferralBinding>('/api/admin/billing/referral/bind', body),
 }
 
 export interface ListSubscriptionsParams {
@@ -387,6 +395,8 @@ export const plansApi = {
     bulkSubscriptions('/api/admin/billing/subscriptions/reset-quota', input, opts.dryRun),
   adjustQuota: (input: AdjustQuotaInput, opts: { dryRun?: boolean } = {}) =>
     bulkSubscriptions('/api/admin/billing/subscriptions/adjust-quota', input, opts.dryRun),
+  adjustResetTime: (input: AdjustResetTimeInput, opts: { dryRun?: boolean } = {}) =>
+    api.post<AdjustResetTimeResult>('/api/admin/billing/subscriptions/adjust-reset-time', input, { query: opts.dryRun ? { dryRun: true } : undefined }),
   /** phase7 §3.2; `dryRun` only counts (§3.3). */
   extend: (input: ExtendSubscriptionsInput, opts: { dryRun?: boolean } = {}) =>
     bulkSubscriptions('/api/admin/billing/subscriptions/extend', input, opts.dryRun),

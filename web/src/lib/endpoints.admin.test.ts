@@ -46,7 +46,34 @@ describe('adminApi (phase7 §2)', () => {
   })
 })
 
+describe('admin referral binding', () => {
+  it('keeps previews separate from actual backfills', async () => {
+    const fetchMock = vi.fn(async () => json(200, { previewKey: 'approved-recharges' }))
+    vi.stubGlobal('fetch', fetchMock)
+    const input = { inviterId: 'a', inviteeId: 'b', backfill: true }
+    const preview = await billingApi.previewReferralBinding(input)
+    expect(lastCall(fetchMock).url).toBe('/api/admin/billing/referral/bind?dryRun=true')
+    expect(JSON.parse(String(lastCall(fetchMock).init.body))).toEqual(input)
+    await billingApi.bindReferral({ ...input, previewKey: preview.previewKey })
+    expect(lastCall(fetchMock).url).toBe('/api/admin/billing/referral/bind')
+    expect(JSON.parse(String(lastCall(fetchMock).init.body))).toEqual({ ...input, previewKey: 'approved-recharges' })
+  })
+})
+
 describe('plansApi bulk actions (phase7 §3)', () => {
+  it('previews a reset-time adjustment and commits the exact preview', async () => {
+    const result = { affected: 1, changedRules: 2, subscriptions: ['s1'], previewKey: 'window-state', changes: [] }
+    const fetchMock = vi.fn(async () => json(200, result))
+    vi.stubGlobal('fetch', fetchMock)
+    const input = { target: { ids: ['s1'] }, kind: 'both' as const, offsetMinutes: 60, note: '' }
+    const preview = await plansApi.adjustResetTime(input, { dryRun: true })
+    expect(preview).toEqual(result)
+    expect(lastCall(fetchMock).url).toBe('/api/admin/billing/subscriptions/adjust-reset-time?dryRun=true')
+    await plansApi.adjustResetTime({ ...input, previewKey: preview.previewKey })
+    expect(lastCall(fetchMock).url).toBe('/api/admin/billing/subscriptions/adjust-reset-time')
+    expect(JSON.parse(String(lastCall(fetchMock).init.body))).toEqual({ ...input, previewKey: 'window-state' })
+  })
+
   it('adds ?dryRun=true only for previews', async () => {
     const fetchMock = vi.fn(async () => json(200, { affected: 3, subscriptions: ['a', 'b', 'c'] }))
     vi.stubGlobal('fetch', fetchMock)

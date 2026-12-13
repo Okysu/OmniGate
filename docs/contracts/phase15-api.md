@@ -158,7 +158,7 @@ interface PurchaseRecord {
 - 网页在**任意页面**读到 `?invite=` 时存入 `localStorage`（`og_invite`，30 天），登录页发起登录时带上：
   `GET /api/auth/{provider}/login?redirect=…&invite=<code>`。服务端把它封装进 OAuth state（不经过 IdP），回调时如果**本次登录创建了新用户**，
   且邀请码有效、不是自己，就绑定 `被邀请人 → 邀请人`。已有用户登录不会绑定；绑定永久不变。
-- 绑定与开关无关（关闭时也绑定，开启后的充值才返利）。
+- 关闭返利时仍可绑定。自动返利只处理开关开启时的充值。漏用邀请链接可由管理员核实后补绑定（见 §4.5）。
 
 ### 4.3 返利
 
@@ -168,7 +168,7 @@ interface PurchaseRecord {
   `rebate > 0` 时给邀请人钱包记 `kind = grant`、`refType = referral`、`refId = 返利记录 id`、`note = "邀请返利 <被邀请人名称>"`。
 - 套餐兑换码、余额购买、管理员调整、注册赠送都**不**返利。
 - 邀请人收到 `wallet.credited` 通知（原因“邀请返利”）。
-- 锁顺序：兑换码 → 批次 → 被邀请人钱包 → 邀请人钱包。邀请关系只能指向更早注册的用户，不会成环，因此不会死锁。
+- 兑换按兑换码、批次、受邀人钱包、邀请人钱包的顺序加锁。注册绑定和管理员补绑定串行检查邀请关系，按工作区所属身份排除自邀和循环邀请。
 
 ### 4.4 接口（用户，`billing.own`）
 
@@ -205,6 +205,24 @@ interface ReferralRebate {
   createdAt: string
 }
 ```
+
+### 4.5 管理员补绑定与补发
+
+`POST /api/admin/billing/referral/bind` 需要 `billing.manage`。先用 `?dryRun=true` 预览，再向同一路径提交原参数并附上返回的 `previewKey`。没有预览校验值不能写入。
+
+```json
+{
+  "inviterId": "0192f0c5-2000-7abc-8def-0123456789ab",
+  "inviteeId": "0192f0c5-2000-7abc-8def-0123456789ac",
+  "backfill": true,
+  "note": "已核实注册时漏用邀请链接"
+}
+```
+
+- `inviterId` 是获得返利的工作区，`inviteeId` 是充值的工作区。默认 `backfill=false`，仅补绑定。支持为已绑定的同一对用户单独补发。禁止覆盖其他邀请人、同一身份自邀及循环邀请。
+- 勾选补发后，按**当前**比例和单笔最低充值额核算全部历史余额兑换码入账，包括此前返利关闭期间的充值。当前返利关闭或比例为零时只能补绑定。排除已返利、套餐兑换、管理调整、赠金及奖励。返利写入邀请人钱包，受邀人余额不变。
+- `alreadyBound` 表示操作前是否已绑定。返回单笔门槛、比例、可补发明细 `items`、补发总额 `total`、已返利笔数 `alreadyPaid` 和未达条件笔数 `ineligible`。金额均为十进制字符串。
+- 绑定、返利明细、流水及 `referral.bind` 审计在同一事务内完成。若关系、规则或补发明细变化，返回 `409 referral_preview_changed`，需重新预览。每笔充值最多返一次。成功补发后按原流程检查星火计划，按有效直邀人数去重。
 
 ## 5. 其他
 

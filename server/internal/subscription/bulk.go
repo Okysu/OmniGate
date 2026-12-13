@@ -200,7 +200,8 @@ func resettable(sub *Subscription, in ResetInput) ([]*compiledRule, error) {
 func resetRules(ctx context.Context, q db.Querier, sub *Subscription, rules []*compiledRule, now time.Time) error {
 	for _, r := range rules {
 		if _, err := q.Exec(ctx, `UPDATE quota_usage SET used = '0', updated_at = $4
-			WHERE subscription_id = $1 AND rule_id = $2 AND window_start >= $3`,
+			WHERE subscription_id = $1 AND rule_id = $2 AND
+				((reset_at IS NULL AND window_start >= $3) OR reset_at > $4)`,
 			sub.ID, r.ID, r.usageSince(sub.StartsAt, now), now); err != nil {
 			return err
 		}

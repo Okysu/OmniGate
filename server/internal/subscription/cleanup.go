@@ -7,7 +7,8 @@ import (
 
 // Sweep deletes quota counters that can no longer affect any decision:
 // all rows of subscriptions that ended or were cancelled more than 30 days
-// ago, rolling/session rows older than 32 days (windows are at most 31 days),
+// ago, rolling/session rows older than 32 days (retain explicitly adjusted
+// sessions until 32 days past their scheduled reset),
 // calendar/period rows older than 400 days, and idempotency markers older
 // than 90 days (request logs keep subscription_id/quota_charge for auditing).
 // Lifetime counters of live subscriptions are never touched.
@@ -21,7 +22,7 @@ func (s *Service) Sweep(ctx context.Context, now time.Time) (int64, error) {
 	}{
 		{`DELETE FROM quota_usage WHERE subscription_id IN (SELECT id FROM subscriptions
 			WHERE ends_at < $1 OR (status = 'cancelled' AND benefit_group_id IS NULL AND cancelled_at < $1))`, now.AddDate(0, 0, -30)},
-		{`DELETE FROM quota_usage WHERE window_start < $1 AND EXISTS (
+		{`DELETE FROM quota_usage WHERE window_start < $1 AND (reset_at IS NULL OR reset_at < $1) AND EXISTS (
 			SELECT 1 FROM subscriptions s, ` + elems + `
 			WHERE s.id = quota_usage.subscription_id AND r.value->>'id' = quota_usage.rule_id
 			  AND r.value->'window'->>'kind' IN ('rolling', 'session'))`, now.AddDate(0, 0, -32)},

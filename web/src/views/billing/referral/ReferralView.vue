@@ -2,7 +2,8 @@
 import type { AdminReferralRebate, ReferralInfo, ReferralRebate } from '@/lib/types'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Coins, Flame, Gift, Info, Link2, RefreshCw, Users } from '@lucide/vue'
+import { Coins, Flame, Gift, Info, Link2, RefreshCw, UserPlus, Users } from '@lucide/vue'
+import BindReferralDialog from './BindReferralDialog.vue'
 import { benefitsApi, campaignRewardTitle, campaignState, type PublicCampaign } from '@/lib/benefits'
 import CampaignManager from '@/views/benefits/CampaignManager.vue'
 import CopyButton from '@/components/CopyButton.vue'
@@ -32,6 +33,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const { currency, money } = useCurrency()
 const manageSpark = ref(false)
+const bindingOpen = ref(false)
 const tiers = ref<PublicCampaign[]>([])
 const claims = ref<Record<string, number>>({})
 const sparkError = ref<unknown>(null)
@@ -115,17 +117,27 @@ function refresh() {
     void loadInfo()
   void loadRebates()
 }
+function onBound() {
+  if (showAll.value && page.value === 1)
+    void loadRebates()
+  else
+    setScope(true)
+  void loadInfo()
+}
 </script>
 
 <template>
   <div class="space-y-6">
-    <PageHeader title="邀请返利" description="分享你的邀请链接，好友注册后用兑换码充值，你将获得余额返利。">
+    <PageHeader title="邀请返利" description="分享你的邀请链接，好友注册后用兑换码充值，你将获得余额返利。" class="sm:flex-wrap [&>div:last-child]:max-w-full">
       <template #badge>
         <Badge v-if="info && !showAll" :variant="info.enabled ? 'default' : 'secondary'">
           {{ info.enabled ? '返利进行中' : '返利未开启' }}
         </Badge>
       </template>
       <template #actions>
+        <Button v-if="canViewAll" variant="outline" size="sm" data-testid="bind-referral" @click="bindingOpen = true">
+          <UserPlus />补绑定与补发
+        </Button>
         <Button v-if="canViewAll" variant="outline" size="sm" @click="manageSpark = true">
           <Flame />管理星火计划
         </Button>
@@ -135,6 +147,7 @@ function refresh() {
         </Button>
       </template>
     </PageHeader>
+    <BindReferralDialog v-if="canViewAll" v-model:open="bindingOpen" @done="onBound" />
     <CampaignManager v-if="canViewAll" v-model:open="manageSpark" :start-with-create="false" spark @saved="loadSpark" />
 
     <div v-if="canViewAll" class="flex gap-2" role="group" aria-label="返利记录范围">

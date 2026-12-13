@@ -54,12 +54,23 @@ type usageQuery struct {
 }
 
 // loadUsage fetches, in one indexed query, the quota_usage rows of each
-// (subscription, rule) with window_start ≥ since.
+// (subscription, rule). Include extended sessions even if their original
+// start is outside the normal lookback. state checks the exact expiry.
 func loadUsage(ctx context.Context, q db.Querier, keys []usageQuery) (map[usageKey][]usageRow, error) {
 	out := map[usageKey][]usageRow{}
 	if len(keys) == 0 {
 		return out, nil
 	}
+	// Keep the normal primary-key range scan (especially for rolling buckets).
+	// The disjoint second range can use the small partial index on overrides.
+	const ranges = `
+		SELECT u.subscription_id, u.rule_id, u.window_start, CAST(u.used AS TEXT), u.reset_at
+		FROM k JOIN quota_usage u ON u.subscription_id = k.sid AND u.rule_id = k.rid
+			AND u.window_start >= k.since
+		UNION ALL
+		SELECT u.subscription_id, u.rule_id, u.window_start, CAST(u.used AS TEXT), u.reset_at
+		FROM k JOIN quota_usage u ON u.subscription_id = k.sid AND u.rule_id = k.rid
+			AND u.window_start < k.since AND u.reset_at > k.since`
 	var rows db.Rows
 	var err error
 	if q.Dialect() == db.SQLite {
@@ -74,11 +85,9 @@ func loadUsage(ctx context.Context, q db.Querier, keys []usageQuery) (map[usageK
 		for i, k := range keys {
 			ks[i] = lookup{k.sub, k.rule, db.TimeText(k.since)}
 		}
-		rows, err = q.Query(ctx, `
-			SELECT u.subscription_id, u.rule_id, u.window_start, u.used
-			FROM json_each($1) AS k
-			JOIN quota_usage u ON u.subscription_id = k.value->>'s' AND u.rule_id = k.value->>'r'
-				AND u.window_start >= k.value->>'t'`, ks)
+		rows, err = q.Query(ctx, `WITH k(sid, rid, since) AS (
+			SELECT value->>'s', value->>'r', value->>'t' FROM json_each($1)
+		)`+ranges, ks)
 	} else {
 		subs := make([]uuid.UUID, len(keys))
 		rules := make([]string, len(keys))
@@ -86,10 +95,9 @@ func loadUsage(ctx context.Context, q db.Querier, keys []usageQuery) (map[usageK
 		for i, k := range keys {
 			subs[i], rules[i], since[i] = k.sub, k.rule, k.since
 		}
-		rows, err = q.Query(ctx, `
-			SELECT u.subscription_id, u.rule_id, u.window_start, u.used::text
-			FROM unnest($1::uuid[], $2::text[], $3::timestamptz[]) AS k(sid, rid, since)
-			JOIN quota_usage u ON u.subscription_id = k.sid AND u.rule_id = k.rid AND u.window_start >= k.since`,
+		rows, err = q.Query(ctx, `WITH k(sid, rid, since) AS (
+			SELECT * FROM unnest($1::uuid[], $2::text[], $3::timestamptz[])
+		)`+ranges,
 			subs, rules, since)
 	}
 	if err != nil {
@@ -100,7 +108,7 @@ func loadUsage(ctx context.Context, q db.Querier, keys []usageQuery) (map[usageK
 		var k usageKey
 		var r usageRow
 		var used string
-		if err := rows.Scan(&k.sub, &k.rule, &r.start, &used); err != nil {
+		if err := rows.Scan(&k.sub, &k.rule, &r.start, &used, &r.resetAt); err != nil {
 			return nil, err
 		}
 		if r.used, err = ParseDec(used); err != nil {

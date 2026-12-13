@@ -71,7 +71,7 @@
 审计：`user.update`（已有）、`user.logout`、`user.keys_disable`、`user.batch`（另为每个用户写一条对应审计）。
 停用 / 启用 / 强制下线会给用户发送通知事件 `account.status_changed`（站内 + 邮件，默认开启，不可关闭邮件之外的站内通知）。
 
-## 3. 套餐额度重置与批量延期（发福利）
+## 3. 套餐额度重置、批量延期和重置时间调整
 
 ### 3.1 重置额度
 
@@ -106,7 +106,40 @@
 
 ### 3.3 预览
 
-两个接口都支持 `?dryRun=true`：只返回 `affected` 与 id 列表，不做修改（界面在确认前显示“将影响 N 份订阅”）。
+以上两个接口都支持 `?dryRun=true`，只返回 `affected` 与 id 列表，不做修改（界面在确认前显示“将影响 N 份订阅”）。
+
+### 3.4 调整下次重置时间
+
+`POST /api/admin/billing/subscriptions/adjust-reset-time`（`billing.manage`）
+
+仅作用于有效订阅的当前 `session` 会话窗口。按规则时长选择 `kind`，可选 `5h`（5 小时）、`weekly`（7 天）、`both`（两者）。每个窗口独立计算。保留已用额度、上限、原窗口起点和订阅有效期。到达新时间后，本次窗口结束，下次使用按套餐原周期重新计时。自然日历、固定周期、滚动分桶和总量规则不受影响。
+
+单份订阅指定北京时间，精确到秒。时间必须在未来。
+
+```json
+{
+  "target": { "ids": ["0192f0c5-2000-7abc-8def-0123456789ab"] },
+  "kind": "weekly",
+  "resetAt": "2027-01-05T20:00:00+08:00",
+  "includeUnstarted": false
+}
+```
+
+同一套餐的两类窗口各提前 60 分钟。也可用多个订阅 ID 或按用户、用户组、套餐和排除套餐等条件组合筛选（见 OpenAPI `SubscriptionBulkTarget`）。空筛选对象匹配全部有效订阅。
+
+```json
+{
+  "target": { "filter": { "planIds": ["0192f0c5-2000-7abc-8def-0123456789ab"] } },
+  "kind": "both",
+  "offsetMinutes": -60,
+  "note": "本次窗口提前一小时重置"
+}
+```
+
+- `resetAt`（RFC 3339）与 `offsetMinutes`（正数延后，负数提前，绝对值 1 至 527040 分钟）必须且只能填一个。默认跳过尚未开始的窗口。仅指定时间时可传 `includeUnstarted: true`，将未开启的窗口从当前时间以零用量开启。
+- 先加 `?dryRun=true` 预览，不写库。返回 `affected` 份订阅、`changedRules` 个窗口、`subscriptions` 订阅 ID 和 `changes` 明细（两份列表各最多 500 条）。明细含用户、套餐、规则、已用额度和调整前后的时间，未开启时 `before` 为 `null`。
+- `noMatchingRule` 按订阅统计无匹配规则的数量。`unstarted`、`outOfRange`、`unchanged` 分别按窗口统计未开启、目标时间不在当前时间与订阅到期时间之间、时间不变的跳过数量。
+- 正式请求去掉 `dryRun`，建议在请求体中带回预览的 `previewKey`。若受影响窗口或重置时间变化，返回 `409 reset_preview_changed`，整批不写入，需重新预览。预览后的正常用量变化会保留。实际变更写审计 `subscription.reset_time_adjust`，可附最多 200 字的 `note`。
 
 ## 4. 补充约定（前后端对齐）
 

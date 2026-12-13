@@ -47,6 +47,7 @@ func (h *Handler) AdminRoutes(r chi.Router) {
 	m.Post("/benefits/campaigns/{id}/spark", h.sparkBackfill)
 	m.Get("/billing/settings", h.getSettings)
 	m.Get("/billing/referral/rebates", h.adminReferralRebates)
+	m.Post("/billing/referral/bind", h.bindReferral)
 	m.Get("/billing/lottery", h.getLotteryConfig)
 	m.Put("/billing/lottery", h.putLotteryConfig)
 	m.Put("/billing/settings", h.putSettings)

@@ -1,8 +1,8 @@
 import type { Ref } from 'vue'
 import type { BulkSubscriptionResult } from '@/lib/types'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { watchDebounced } from '@vueuse/core'
-import { errorMessage } from '@/lib/api'
+import { errorMessage, fieldErrors } from '@/lib/api'
 
 /**
  * Dry-run preview for a bulk subscription action (phase7-api.md §3.3): re-runs `run` with
@@ -10,14 +10,14 @@ import { errorMessage } from '@/lib/api'
  * whether the preview matches the current request (`ready`) — the confirm button stays
  * disabled until it does.
  */
-export function useDryRun<B>(
+export function useDryRun<B, Result extends BulkSubscriptionResult>(
   body: Ref<B | null>,
   /** Key of the parts of the body that change the affected set (not the note). */
   keyOf: (b: B) => string,
-  run: (b: B) => Promise<BulkSubscriptionResult>,
+  run: (b: B) => Promise<Result>,
   active: Ref<boolean>,
 ) {
-  const preview = ref<{ key: string, affected: number } | null>(null)
+  const preview = shallowRef<{ key: string, affected: number, result: Result } | null>(null)
   const loading = ref(false)
   const error = ref<string | null>(null)
   let seq = 0
@@ -41,12 +41,12 @@ export function useDryRun<B>(
     try {
       const res = await run(b)
       if (mine === seq)
-        preview.value = { key, affected: res.affected }
+        preview.value = { key, affected: res.affected, result: res }
     }
     catch (err) {
       if (mine === seq) {
         preview.value = null
-        error.value = errorMessage(err)
+        error.value = Object.values(fieldErrors(err))[0] ?? errorMessage(err)
       }
     }
     finally {
@@ -56,6 +56,8 @@ export function useDryRun<B>(
   }
 
   watch(active, (v) => {
+    seq++
+    loading.value = false
     preview.value = null
     error.value = null
     lastKey = null

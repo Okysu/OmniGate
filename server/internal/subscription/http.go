@@ -71,6 +71,7 @@ func (h *Handler) AdminRoutes(r chi.Router) {
 	m.Post("/billing/subscriptions/{id}/cancel", h.cancel)
 	m.Post("/billing/subscriptions/reset-quota", h.resetQuota)
 	m.Post("/billing/subscriptions/adjust-quota", h.adjustQuota)
+	m.Post("/billing/subscriptions/adjust-reset-time", h.adjustResetTime)
 	m.Post("/billing/subscriptions/extend", h.extend)
 	h.cardAdminRoutes(r)
 	m.Post("/billing/audience/preview", h.previewAudience)

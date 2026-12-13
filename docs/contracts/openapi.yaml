@@ -3091,6 +3091,79 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/admin/billing/referral/bind:
+    post:
+      tags: [billing]
+      operationId: bindReferral
+      summary: 管理员补绑定邀请关系，可同时补发历史返利
+      description: |
+        先使用 dryRun=true 预览，再带回 previewKey 提交。仅允许新增绑定或补发给原邀请人。
+        补发按当前比例和单笔门槛核算尚未返利的余额兑换码充值。每笔充值最多返利一次。
+        提交成功后按原流程检查星火计划。详见 docs/contracts/phase15-api.md §4.5。
+      x-required-permission: billing.manage
+      parameters:
+        - $ref: "#/components/parameters/DryRun"
+        - $ref: "#/components/parameters/XRequestedWith"
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [inviterId, inviteeId]
+              properties:
+                inviterId: { type: string, format: uuid, description: 收取返利的邀请人 }
+                inviteeId: { type: string, format: uuid, description: 余额充值的受邀人 }
+                backfill: { type: boolean, default: false }
+                note: { type: string, maxLength: 200 }
+                previewKey: { type: string, description: 正式提交时必填 }
+      responses:
+        "200":
+          description: 绑定及补发的预览或实际执行结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [inviterId, inviterName, inviteeId, inviteeName, alreadyBound, backfill, enabled, rate, minRecharge, alreadyPaid, ineligible, items, total, previewKey]
+                properties:
+                  inviterId: { type: string, format: uuid }
+                  inviterName: { type: string }
+                  inviteeId: { type: string, format: uuid }
+                  inviteeName: { type: string }
+                  alreadyBound: { type: boolean, description: 操作前双方是否已绑定 }
+                  backfill: { type: boolean }
+                  enabled: { type: boolean }
+                  rate: { type: string, description: 当前百分比 }
+                  minRecharge: { type: string }
+                  alreadyPaid: { type: integer, minimum: 0 }
+                  ineligible: { type: integer, minimum: 0 }
+                  total: { type: string, description: 补发总额 }
+                  previewKey: { type: string }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [redemptionId, rechargedAt, recharge, rebate]
+                      properties:
+                        redemptionId: { type: string, format: uuid }
+                        rechargedAt: { type: string, format: date-time }
+                        recharge: { type: string }
+                        rebate: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/ForbiddenOrCsrf"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 已有其他邀请人、同一身份自邀、循环邀请或预览已失效
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/admin/billing/referral/rebates:
     get:
       tags: [billing]
@@ -4111,6 +4184,54 @@ paths:
           $ref: "#/components/responses/ForbiddenOrCsrf"
         "404":
           $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/admin/billing/subscriptions/adjust-reset-time:
+    post:
+      tags: [billing]
+      operationId: adjustSubscriptionResetTime
+      summary: 调整单份或多份订阅的下次重置时间
+      description: |
+        仅调整有效订阅当前的 5 小时或 7 天会话窗口，保留已用额度、上限及订阅有效期。
+        指定未来的重置时间，或将各窗口的原定时间提前或延后。跳过调整后不晚于当前时间或不早于订阅到期时间的窗口。
+        使用 `?dryRun=true` 预览，提交时带回 `previewKey` 可防止过期预览和重复调整。
+        实际变更写入审计 `subscription.reset_time_adjust`。详见 `docs/contracts/phase7-api.md` §3.4。
+      x-required-permission: billing.manage
+      parameters:
+        - $ref: "#/components/parameters/DryRun"
+        - $ref: "#/components/parameters/XRequestedWith"
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubscriptionResetTimeRequest"
+            example:
+              target: { ids: [0192f0c5-2000-7abc-8def-0123456789ab] }
+              kind: weekly
+              offsetMinutes: -60
+      responses:
+        "200":
+          description: 实际或预计调整的订阅、窗口明细及跳过统计
+          headers:
+            X-OmniGate-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionResetTimeResult"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/ForbiddenOrCsrf"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 预览已失效（reset_preview_changed），请重新预览。未应用任何调整。
         "422":
           $ref: "#/components/responses/ValidationFailed"
         "500":
@@ -12040,7 +12161,7 @@ components:
 
     SubscriptionBulkTarget:
       description: |
-        批量操作的目标（Round 6 续）：指定订阅 ID，或按套餐选择全部有效订阅。无论哪种方式都只处理 `active` 且 `endsAt` 晚于当前时间的订阅。
+        指定订阅 ID 或按条件筛选，只处理 `active` 且 `endsAt` 晚于当前时间的订阅。
         不合法（缺失、不是对象、ID 不是 UUID、按套餐时 `status` 不是 `active`、`planId` 不是 UUID）→ `422 details.target`。
       oneOf:
         - type: object
@@ -12056,9 +12177,17 @@ components:
                 type: string
                 format: uuid
         - type: object
-          title: 按套餐
+          title: 按套餐或用户组
           required: [status]
           properties:
+            planIds:
+              type: array
+              maxItems: 1000
+              items: { type: string, format: uuid }
+            groupIds:
+              type: array
+              maxItems: 1000
+              items: { type: string, format: uuid }
             planId:
               type: [string, "null"]
               format: uuid
@@ -12066,6 +12195,93 @@ components:
             status:
               type: string
               const: active
+        - type: object
+          title: 组合筛选
+          additionalProperties: false
+          required: [filter]
+          properties:
+            filter:
+              type: object
+              description: 同一条件内取并集，各条件之间取交集。空对象匹配全部有效订阅。
+              additionalProperties: false
+              properties:
+                userIds: { type: array, maxItems: 1000, items: { type: string, format: uuid } }
+                groupIds: { type: array, maxItems: 1000, items: { type: string, format: uuid } }
+                planIds: { type: array, maxItems: 1000, items: { type: string, format: uuid } }
+                excludePlanIds: { type: array, maxItems: 1000, items: { type: string, format: uuid } }
+                sources: { type: array, items: { type: string, enum: [admin, redeem, purchase] } }
+                requireActiveSubscription: { type: boolean }
+                excludeHiddenPlans: { type: boolean }
+                quotaKind: { type: string, enum: ["", "5h", weekly, both] }
+                registeredAfter: { type: [string, "null"], format: date-time }
+                registeredBefore: { type: [string, "null"], format: date-time }
+                minSpend: { type: string }
+                requirePurchase: { type: boolean }
+                verifiedPurchaseUserIds: { type: array, maxItems: 1000, items: { type: string, format: uuid } }
+                minPaidInvitees: { type: integer, minimum: 0, maximum: 1000000 }
+
+    SubscriptionResetTimeRequest:
+      type: object
+      additionalProperties: false
+      required: [target, kind]
+      oneOf:
+        - required: [resetAt]
+        - required: [offsetMinutes]
+      dependentSchemas:
+        offsetMinutes:
+          properties:
+            includeUnstarted: { const: false }
+      properties:
+        target:
+          $ref: "#/components/schemas/SubscriptionBulkTarget"
+        kind:
+          type: string
+          enum: ["5h", weekly, both]
+          description: 按会话窗口时长选择 5 小时、7 天或两者
+        resetAt:
+          type: string
+          format: date-time
+          description: 未来的 RFC 3339 时间，精确到秒
+        offsetMinutes:
+          type: integer
+          minimum: -527040
+          maximum: 527040
+          not: { const: 0 }
+          description: 负数提前，正数延后
+        includeUnstarted:
+          type: boolean
+          default: false
+          description: 仅指定时间时可开启。立即以零用量开启尚未开始的会话。
+        note: { type: string, maxLength: 200 }
+        previewKey: { type: string, description: 预览返回的校验值 }
+
+    SubscriptionResetTimeResult:
+      allOf:
+        - $ref: "#/components/schemas/SubscriptionBulkResult"
+        - type: object
+          required: [changedRules, noMatchingRule, unstarted, outOfRange, unchanged, changes, previewKey]
+          properties:
+            changedRules: { type: integer, minimum: 0, description: 变更窗口数 }
+            noMatchingRule: { type: integer, minimum: 0, description: 无匹配窗口的订阅数 }
+            unstarted: { type: integer, minimum: 0, description: 跳过的未开启窗口数 }
+            outOfRange: { type: integer, minimum: 0, description: 跳过的目标时间越界窗口数 }
+            unchanged: { type: integer, minimum: 0, description: 重置时间不变的窗口数 }
+            previewKey: { type: string }
+            changes:
+              type: array
+              maxItems: 500
+              items:
+                type: object
+                required: [subscriptionId, userName, planName, ruleId, label, used, before, after]
+                properties:
+                  subscriptionId: { type: string, format: uuid }
+                  userName: { type: string }
+                  planName: { type: string }
+                  ruleId: { type: string }
+                  label: { type: string }
+                  used: { type: string }
+                  before: { type: [string, "null"], format: date-time }
+                  after: { type: string, format: date-time }
 
     SubscriptionQuotaResetRequest:
       type: object
