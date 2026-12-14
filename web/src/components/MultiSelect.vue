@@ -23,6 +23,7 @@ const props = withDefaults(defineProps<{
   allowCustom?: boolean
   loading?: boolean
   disabled?: boolean
+  maxVisibleTags?: number
   id?: string
 }>(), {
   placeholder: '搜索…',
@@ -30,6 +31,7 @@ const props = withDefaults(defineProps<{
   allowCustom: false,
   loading: false,
   disabled: false,
+  maxVisibleTags: undefined,
   id: undefined,
 })
 
@@ -39,6 +41,8 @@ const query = ref('')
 
 const labelOf = computed(() => new Map(props.options.map(o => [o.value, o.label])))
 const selected = computed(() => new Set(model.value))
+const expanded = ref(false)
+const visibleTags = computed(() => expanded.value || props.maxVisibleTags == null ? model.value : model.value.slice(0, props.maxVisibleTags))
 
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -90,34 +94,34 @@ function remove(value: string) {
         </div>
         <ScrollArea class="max-h-64">
           <div class="pr-2">
-          <p v-if="loading" class="text-muted-foreground px-2 py-3 text-center text-xs">
-            加载中…
-          </p>
-          <template v-else>
-            <button
-              v-if="canAddCustom"
-              type="button"
-              class="hover:bg-muted flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm"
-              @click="addCustom"
-            >
-              <Plus class="size-4" />
-              添加「{{ query.trim() }}」
-            </button>
-            <label
-              v-for="o in filtered"
-              :key="o.value"
-              class="hover:bg-muted flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5"
-            >
-              <Checkbox :model-value="selected.has(o.value)" @update:model-value="(v) => toggle(o.value, v)" />
-              <span class="min-w-0 flex-1">
-                <span class="block truncate text-sm">{{ o.label }}</span>
-                <span v-if="o.hint" class="text-muted-foreground block truncate text-xs">{{ o.hint }}</span>
-              </span>
-            </label>
-            <p v-if="filtered.length === 0 && !canAddCustom" class="text-muted-foreground px-2 py-3 text-center text-xs">
-              没有可选项
+            <p v-if="loading" class="text-muted-foreground px-2 py-3 text-center text-xs">
+              加载中…
             </p>
-          </template>
+            <template v-else>
+              <button
+                v-if="canAddCustom"
+                type="button"
+                class="hover:bg-muted flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm"
+                @click="addCustom"
+              >
+                <Plus class="size-4" />
+                添加「{{ query.trim() }}」
+              </button>
+              <label
+                v-for="o in filtered"
+                :key="o.value"
+                class="hover:bg-muted flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5"
+              >
+                <Checkbox :model-value="selected.has(o.value)" @update:model-value="(v) => toggle(o.value, v)" />
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate text-sm">{{ o.label }}</span>
+                  <span v-if="o.hint" class="text-muted-foreground block truncate text-xs">{{ o.hint }}</span>
+                </span>
+              </label>
+              <p v-if="filtered.length === 0 && !canAddCustom" class="text-muted-foreground px-2 py-3 text-center text-xs">
+                没有可选项
+              </p>
+            </template>
           </div>
         </ScrollArea>
         <div v-if="model.length" class="flex justify-end border-t pt-2">
@@ -128,12 +132,23 @@ function remove(value: string) {
       </PopoverContent>
     </Popover>
     <div v-if="model.length" class="flex flex-wrap gap-1.5">
-      <Badge v-for="v in model" :key="v" variant="secondary" class="h-6 max-w-full gap-1 pr-1">
+      <Badge v-for="v in visibleTags" :key="v" variant="secondary" class="h-6 max-w-full gap-1 pr-1">
         <span class="truncate">{{ labelOf.get(v) ?? v }}</span>
         <button type="button" class="hover:bg-foreground/10 rounded-sm p-0.5" :aria-label="`移除 ${labelOf.get(v) ?? v}`" :disabled="disabled" @click="remove(v)">
           <X class="size-3" />
         </button>
       </Badge>
+      <Button
+        v-if="maxVisibleTags != null && model.length > maxVisibleTags"
+        type="button"
+        variant="ghost"
+        size="xs"
+        class="h-6"
+        :aria-expanded="expanded"
+        @click="expanded = !expanded"
+      >
+        {{ expanded ? '收起' : `另 ${model.length - maxVisibleTags} 项` }}
+      </Button>
     </div>
   </div>
 </template>
