@@ -673,6 +673,8 @@ export interface FirstByteTiming {
 }
 
 export interface FallbackAttempt {
+  effortRejected?: boolean
+  reasoningReported?: boolean
   requestedEffort?: string
   upstreamEffort?: string
   timing?: FirstByteTiming

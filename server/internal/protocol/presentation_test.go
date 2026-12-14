@@ -12,7 +12,7 @@ func TestPresentationAcrossProtocols(t *testing.T) {
 		{OpenAIResponses, Anthropic, "claude-opus-5-5", `"reasoning":{"summary":"auto"}`, "thinking.display", "summarized", ""},
 		{OpenAIResponses, Anthropic, "claude-sonnet-5-5", `"reasoning":{"summary":"detailed","effort":"max"}`, "thinking.display", "summarized", "reasoning.summary(detailed->summarized)"},
 		{OpenAIResponses, Anthropic, "claude-sonnet-5-5", `"reasoning":{"summary":"auto","effort":"none"}`, "thinking.display", "", "reasoning.summary,reasoning_effort(none->between_tools)"},
-		{OpenAIResponses, Anthropic, "glm-5.3-flash", `"reasoning":{"summary":"auto","effort":"high"}`, "thinking.display", "", "max_tokens(raised_for_thinking),reasoning.summary"},
+		{OpenAIResponses, Anthropic, "glm-5.3-flash", `"reasoning":{"summary":"auto","effort":"high"}`, "thinking.display", "", "reasoning.summary"},
 		{OpenAIResponses, OpenAIChat, "m", `"reasoning":{"summary":"auto"}`, "reasoning", "", "reasoning.summary"},
 		{Anthropic, OpenAIResponses, "gpt-6.3-astra", `"thinking":{"type":"adaptive","display":"omitted"}`, "reasoning.summary", "", ""},
 		{Anthropic, OpenAIResponses, "gpt-6.3-astra", `"thinking":{"type":"adaptive","display":"summarized"}`, "reasoning.summary", "auto", ""},

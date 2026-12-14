@@ -106,7 +106,7 @@ func TestResponsesResponseConversions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u != (Usage{Input: 15, CacheRead: 5, Output: 7, Reasoning: 3}) {
+	if u != (Usage{Input: 15, CacheRead: 5, Output: 7, Reasoning: 3, ReasoningReported:true}) {
 		t.Errorf("usage = %+v", u)
 	}
 	var c ChatResponse
@@ -331,10 +331,10 @@ func TestResponsesIncludeAndMaxToAnthropic(t *testing.T) {
 			if err = json.Unmarshal(out, &req); err != nil {
 				t.Fatal(err)
 			}
-			if req.Thinking == nil || req.Thinking.Type != "enabled" || req.Thinking.BudgetTokens != 24576 || req.MaxTokens <= req.Thinking.BudgetTokens {
+			if req.Thinking == nil || req.Thinking.Type != "enabled" || req.Thinking.BudgetTokens != 1216 || req.MaxTokens <= req.Thinking.BudgetTokens {
 				t.Fatalf("invalid thinking: %s", out)
 			}
-			if !strings.Contains(strings.Join(warnings, ","), "reasoning_effort("+effort+"->high)") {
+			if !strings.Contains(strings.Join(warnings, ","), "max_tokens(raised_for_thinking)") {
 				t.Fatalf("missing approximation warning: %v", warnings)
 			}
 			if strings.Contains(string(out), `"include"`) {

@@ -714,22 +714,6 @@ func anthropicToChatPivot(body []byte, upstreamModel, maxTokensField string, com
 	if effort != "" && out.ReasoningEffort == "" {
 		is.drop("output_config.effort")
 	}
-	if level := out.ReasoningEffort; level == "max" || level == "xhigh" {
-		model := modelBase(upstreamModel)
-		switch caps := claudeThinkingFor(model); {
-		case strings.HasPrefix(model, "gpt-6-"):
-			// Keep the requested level, as for Responses -> Chat.
-		case caps.adaptive:
-			if !caps.xhigh {
-				out.ReasoningEffort = "max"
-			}
-		default:
-			out.ReasoningEffort = "high"
-		}
-		if level != out.ReasoningEffort {
-			is.drop("output_config.effort(" + level + "->" + out.ReasoningEffort + ")")
-		}
-	}
 
 	if !isNull(req.System) {
 		var s string
@@ -1001,14 +985,8 @@ func toolResultContent(bl AnthropicBlock, is *issues) (json.RawMessage, error) {
 	return json.Marshal(b.String())
 }
 
-// Reasoning ("thinking") mapping between OpenAI reasoning_effort and Anthropic
-// extended thinking budgets. The mapping is approximate by nature, so the
-// chosen budget/effort is deterministic and documented here:
-//
-//	effort  minimal/none -> thinking disabled
-//	        low -> 2048, medium -> 8192, high -> 24576 budget tokens
-//	budget  <4096 -> low, <16384 -> medium, otherwise high
-var effortBudgets = map[string]int64{"low": 2048, "medium": 8192, "high": 24576}
+// Manual Messages targets follow New API's effortPercentage schedule.
+var effortPercent = map[string]int64{"minimal": 5, "low": 20, "medium": 50, "high": 80, "xhigh": 95, "max": 95}
 
 func effortForBudget(budget int64) string {
 	switch {
@@ -1153,27 +1131,30 @@ func applyReasoningEffort(out *AnthropicRequest, effort string, is *issues) erro
 	if caps := claudeThinkingFor(out.Model); caps.adaptive {
 		return applyAdaptiveEffort(out, effort, caps, is)
 	}
-	// The generic Messages converter uses fixed thinking budgets rather than
-	// model-specific adaptive effort. Clamp higher levels to its highest known
-	// budget and report the approximation instead of rejecting the request or
-	// sending unsupported output_config values to compatible providers.
-	if effort == "max" || effort == "xhigh" {
-		is.drop("reasoning_effort(" + effort + "->high)")
-		effort = "high"
-	}
-	switch effort {
-	case "", "none", "minimal":
+	if effort == "" || effort == "none" {
 		return nil
 	}
-	budget, ok := effortBudgets[effort]
+	pct, ok := effortPercent[effort]
 	if !ok {
 		return invalid("不支持的 reasoning_effort %q", effort)
 	}
-	out.Thinking = &AnthropicThinking{Type: "enabled", BudgetTokens: budget}
-	if out.MaxTokens <= budget {
-		out.MaxTokens = budget + out.MaxTokens
+	// DeepSeek's Messages dialect uses output_config without Claude adaptive thinking.
+	if strings.HasPrefix(modelBase(out.Model), "deepseek-") {
+		if effort == "minimal" {
+			effort = "low"
+			is.drop("reasoning_effort(minimal->low)")
+		}
+		level, _ := json.Marshal(effort)
+		out.OutputConfig = map[string]json.RawMessage{"effort": level}
+		return nil
+	}
+	if out.MaxTokens <= 1024 {
+		out.MaxTokens = 1280
 		is.drop("max_tokens(raised_for_thinking)")
 	}
+	// Keep max_tokens intact and avoid overflow for large user-supplied limits.
+	budget := max(int64(1024), out.MaxTokens/100*pct+out.MaxTokens%100*pct/100)
+	out.Thinking = &AnthropicThinking{Type: "enabled", BudgetTokens: budget}
 	if out.Temperature != nil && *out.Temperature != 1 {
 		out.Temperature = nil
 		is.drop("temperature(thinking)")

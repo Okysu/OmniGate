@@ -423,12 +423,8 @@ func chatToResponses(body []byte, upstreamModel string, compat Compat, display s
 	}
 	if req.ReasoningEffort != "" {
 		effort := req.ReasoningEffort
-		if strings.HasPrefix(upstreamModel, "deepseek-") && effort == "medium" {
-			effort = "high"
-			is.drop("reasoning_effort(medium->high)")
-		}
 		reasoning := map[string]string{"effort": effort}
-		if display != "omitted" {
+		if display != "omitted" && effort != "none" {
 			reasoning["summary"] = "auto"
 		}
 		out["reasoning"] = reasoning

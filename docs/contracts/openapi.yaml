@@ -260,8 +260,9 @@ info:
     推理摘要。Responses 的 auto / concise / detailed 转自适应思考的 summarized，后两种告警。无 effort 时仅对默认开启思考的 Claude 请求摘要。反向 omitted 不请求摘要，summarized 转 auto。转 Chat 时告警。
     OpenAI → 支持自适应思考的 Claude。按映射后的上游模型识别。Chat 的 `reasoning_effort` 和 Responses 的 `reasoning.effort` 转为 `thinking.type=adaptive` 和 `output_config.effort`，保留输出上限。Opus / Sonnet 5.5 支持 low、medium、high、xhigh、max。minimal 转 low，4.6 和 Mythos Preview 的 xhigh 转 max。未指定档位时沿用模型默认值。
     OpenAI → Claude 的 none。Sonnet 5.5 使用 `between_tools`，Opus 5.5、Fable 和 Mythos 使用 adaptive + low，其他已识别的自适应模型使用 disabled。近似映射和移除不兼容采样参数均会告警。
-    OpenAI → 旧版或未识别的 Messages 上游。low、medium、high 分别使用 2048、8192、24576 的思考预算。xhigh 和 max 按 high 处理并告警。minimal 和 none 不开启思考。输出上限不大于预算时增加相应预算并告警。
-    Anthropic → OpenAI。优先采用 `output_config.effort`。GPT-6 系列保留 xhigh 和 max，未识别的目标将这两档转 high 并告警。未指定档位时，enabled 的预算按 4096 和 16384 分界映射为 low、medium、high。adaptive 对 Opus / Haiku 5.5 和未知来源取 medium，其他已识别的自适应模型取 high。disabled 和 between_tools 不发送档位。
+    OpenAI → 旧版或未识别的 Messages 上游。DeepSeek Messages 使用 output_config.effort（minimal 转 low）。其余采用手动预算，minimal、low、medium、high、xhigh、max 分别占输出上限的 5%、20%、50%、80%、95%、95%，最低 1024。上限不超过 1024 时调到 1280 并告警。none 不开启思考。
+    上游明确拒绝当前档位、尚未向客户端输出且未触及全局尝试上限时，同一渠道和模型最多降档重试一次。优先选上游列出的最高可用低档，未列出可选值时仅对 max、xhigh 尝试 high。切换渠道恢复原档位。
+    Anthropic → OpenAI。优先采用 `output_config.effort`。显式档位原样发送，包括 max 和 xhigh。未指定档位时，enabled 的预算按 4096 和 16384 分界映射为 low、medium、high。adaptive 对 Opus / Haiku 5.5 和未知来源取 medium，其他已识别的自适应模型取 high。disabled 和 between_tools 不发送档位。
 
     ## 数据面：插件请求 Hook（`gateway/gateway.go`、`plugin/runtime.go`）
     渠道固定到声明了 `hooks` 的插件版本时（内置插件 `builtin.openai` / `builtin.anthropic` 没有 Hook，请求热路径上零 JS 调用），网关在完成协议转换、
@@ -10870,6 +10871,12 @@ components:
       type: object
       required: [channelId, channelName, statusCode, errorClass, durationMs]
       properties:
+        effortRejected:
+          type: boolean
+          description: 本次尝试遇到明确的推理档位拒绝，符合降档重试条件。
+        reasoningReported:
+          type: boolean
+          description: 上游是否明确上报推理 Token 明细（包括明确的 0）。缺省表示上报情况未知。
         requestedEffort:
           type: string
           description: 客户端推理设置。default 为未指定，budget:N 为显式思考预算。历史记录或不适用时省略。

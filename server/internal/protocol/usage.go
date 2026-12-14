@@ -16,18 +16,19 @@ import "encoding/json"
 // characters of a speech request billed by characters. Estimated on an audio
 // request means the upstream reported no usage: only perRequest is charged.
 type Usage struct {
-	Input        int64 `json:"input"`
-	Output       int64 `json:"output"`
-	CacheRead    int64 `json:"cacheRead"`
-	CacheWrite   int64 `json:"cacheWrite"`
-	Reasoning    int64 `json:"reasoning"`
-	Estimated    bool  `json:"estimated"`
-	ImageInput   int64 `json:"imageInputTokens,omitempty"`
-	Images       int64 `json:"images,omitempty"`
-	AudioInput   int64 `json:"audioInputTokens,omitempty"`
-	AudioOutput  int64 `json:"audioOutputTokens,omitempty"`
-	AudioSeconds int64 `json:"audioSeconds,omitempty"`
-	Characters   int64 `json:"characters,omitempty"`
+	ReasoningReported bool  `json:"-"`
+	Input             int64 `json:"input"`
+	Output            int64 `json:"output"`
+	CacheRead         int64 `json:"cacheRead"`
+	CacheWrite        int64 `json:"cacheWrite"`
+	Reasoning         int64 `json:"reasoning"`
+	Estimated         bool  `json:"estimated"`
+	ImageInput        int64 `json:"imageInputTokens,omitempty"`
+	Images            int64 `json:"images,omitempty"`
+	AudioInput        int64 `json:"audioInputTokens,omitempty"`
+	AudioOutput       int64 `json:"audioOutputTokens,omitempty"`
+	AudioSeconds      int64 `json:"audioSeconds,omitempty"`
+	Characters        int64 `json:"characters,omitempty"`
 }
 
 func (u Usage) IsZero() bool {
@@ -37,14 +38,15 @@ func (u Usage) IsZero() bool {
 
 // chatUsage is the OpenAI Chat Completions usage object.
 type chatUsage struct {
-	PromptTokens        int64 `json:"prompt_tokens"`
-	CompletionTokens    int64 `json:"completion_tokens"`
-	TotalTokens         int64 `json:"total_tokens"`
+	ReasoningTokens     *int64 `json:"reasoning_tokens,omitempty"`
+	PromptTokens        int64  `json:"prompt_tokens"`
+	CompletionTokens    int64  `json:"completion_tokens"`
+	TotalTokens         int64  `json:"total_tokens"`
 	PromptTokensDetails *struct {
 		CachedTokens int64 `json:"cached_tokens"`
 	} `json:"prompt_tokens_details,omitempty"`
 	CompletionTokensDetails *struct {
-		ReasoningTokens int64 `json:"reasoning_tokens"`
+		ReasoningTokens *int64 `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details,omitempty"`
 }
 
@@ -54,8 +56,10 @@ func (c chatUsage) normalize() Usage {
 		u.CacheRead = c.PromptTokensDetails.CachedTokens
 		u.Input -= u.CacheRead
 	}
-	if c.CompletionTokensDetails != nil {
-		u.Reasoning = c.CompletionTokensDetails.ReasoningTokens
+	if d := c.CompletionTokensDetails; d != nil && d.ReasoningTokens != nil {
+		u.Reasoning, u.ReasoningReported = *d.ReasoningTokens, true
+	} else if c.ReasoningTokens != nil {
+		u.Reasoning, u.ReasoningReported = *c.ReasoningTokens, true
 	}
 	if u.Input < 0 {
 		u.Input = 0
@@ -74,16 +78,20 @@ func chatUsageFrom(u Usage) *chatUsage {
 			CachedTokens int64 `json:"cached_tokens"`
 		}{u.CacheRead}
 	}
-	if u.Reasoning > 0 {
+	if u.Reasoning > 0 || u.ReasoningReported {
 		c.CompletionTokensDetails = &struct {
-			ReasoningTokens int64 `json:"reasoning_tokens"`
-		}{u.Reasoning}
+			ReasoningTokens *int64 `json:"reasoning_tokens"`
+		}{&u.Reasoning}
 	}
 	return c
 }
 
 // anthropicUsage is the Anthropic Messages usage object.
 type anthropicUsage struct {
+	ReasoningTokens     *int64 `json:"reasoning_tokens,omitempty"`
+	OutputTokensDetails *struct {
+		ReasoningTokens *int64 `json:"reasoning_tokens,omitempty"`
+	} `json:"output_tokens_details,omitempty"`
 	InputTokens              int64 `json:"input_tokens"`
 	OutputTokens             int64 `json:"output_tokens"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens,omitempty"`
@@ -91,7 +99,13 @@ type anthropicUsage struct {
 }
 
 func (a anthropicUsage) normalize() Usage {
-	return Usage{Input: a.InputTokens, Output: a.OutputTokens, CacheRead: a.CacheReadInputTokens, CacheWrite: a.CacheCreationInputTokens}
+	u := Usage{Input: a.InputTokens, Output: a.OutputTokens, CacheRead: a.CacheReadInputTokens, CacheWrite: a.CacheCreationInputTokens}
+	if d := a.OutputTokensDetails; d != nil && d.ReasoningTokens != nil {
+		u.Reasoning, u.ReasoningReported = *d.ReasoningTokens, true
+	} else if a.ReasoningTokens != nil {
+		u.Reasoning, u.ReasoningReported = *a.ReasoningTokens, true
+	}
+	return u
 }
 
 func anthropicUsageFrom(u Usage) anthropicUsage {
@@ -100,13 +114,17 @@ func anthropicUsageFrom(u Usage) anthropicUsage {
 
 // responsesUsage is the OpenAI Responses usage object.
 type responsesUsage struct {
+	ReasoningTokens         *int64 `json:"reasoning_tokens,omitempty"`
+	CompletionTokensDetails *struct {
+		ReasoningTokens *int64 `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details,omitempty"`
 	InputTokens        int64 `json:"input_tokens"`
 	OutputTokens       int64 `json:"output_tokens"`
 	InputTokensDetails *struct {
 		CachedTokens int64 `json:"cached_tokens"`
 	} `json:"input_tokens_details,omitempty"`
 	OutputTokensDetails *struct {
-		ReasoningTokens int64 `json:"reasoning_tokens"`
+		ReasoningTokens *int64 `json:"reasoning_tokens"`
 	} `json:"output_tokens_details,omitempty"`
 }
 
@@ -116,8 +134,12 @@ func (r responsesUsage) normalize() Usage {
 		u.CacheRead = r.InputTokensDetails.CachedTokens
 		u.Input -= u.CacheRead
 	}
-	if r.OutputTokensDetails != nil {
-		u.Reasoning = r.OutputTokensDetails.ReasoningTokens
+	if d := r.OutputTokensDetails; d != nil && d.ReasoningTokens != nil {
+		u.Reasoning, u.ReasoningReported = *d.ReasoningTokens, true
+	} else if d := r.CompletionTokensDetails; d != nil && d.ReasoningTokens != nil {
+		u.Reasoning, u.ReasoningReported = *d.ReasoningTokens, true
+	} else if r.ReasoningTokens != nil {
+		u.Reasoning, u.ReasoningReported = *r.ReasoningTokens, true
 	}
 	if u.Input < 0 {
 		u.Input = 0

@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -584,17 +585,18 @@ type reqState struct {
 	retryAfter time.Duration
 	// stripReasoning removes the reasoning handed back in the history from
 	// the upstream body (set after the upstream could not verify it).
-	stripReasoning  bool
-	dialect         string
-	start           time.Time
-	auth            *keys.Auth
-	info            protocol.RequestInfo
-	body            []byte
-	requestedEffort string
-	compat          protocol.Compat
-	entry           *requestlog.Entry
-	written         bool
-	warnings        []string
+	stripReasoning                      bool
+	dialect                             string
+	start                               time.Time
+	auth                                *keys.Auth
+	info                                protocol.RequestInfo
+	body                                []byte
+	requestedEffort                     string
+	sentEffort, retryEffort, nextEffort string
+	compat                              protocol.Compat
+	entry                               *requestlog.Entry
+	written                             bool
+	warnings                            []string
 	// subscription covering this request (wallet is skipped when set)
 	subscription *uuid.UUID
 	// reserved is set once balance was reserved for the request.
@@ -909,6 +911,8 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 			// restart then only delays the request. Retries count against the
 			// tier's maxAttempts like any other attempt.
 			alone := i == len(models)-1 && !g.hasAlternative(queue[qi+1:])
+			// An effort rejection is local to this channel and model.
+			st.retryEffort = ""
 			var waited time.Duration
 			for retries := 0; ; retries++ {
 				if c.tier == channel.TierPlatform {
@@ -948,6 +952,13 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 					st.pending = nil // this attempt's failure was recorded directly
 				}
 				lastErr = gerr
+				if class == retryEffort && st.retryEffort == "" && st.nextEffort != "" && !st.written && r.Context().Err() == nil &&
+					attempts < routing.HardAttemptCap && (g.reg.Breaker.Allow(target) || g.reg.Breaker.ForceAllow(target)) {
+					st.retryEffort = st.nextEffort
+					retries--
+					attemptStart = st.timing.now()
+					continue
+				}
 				if class == retryReasoning && !st.stripReasoning && !st.written && r.Context().Err() == nil &&
 					attempts < routing.HardAttemptCap && (g.reg.Breaker.Allow(target) || g.reg.Breaker.ForceAllow(target)) {
 					st.stripReasoning = true
@@ -1009,6 +1020,16 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 // retryReasoning is the retry class of an upstream rejecting the reasoning
 // in the history: the same channel is retried once without it.
 const retryReasoning = "reasoning_rejected"
+
+const retryEffort = "effort_rejected"
+
+func (st *reqState) effortRejection(raw []byte) bool {
+	if st.written || st.retryEffort != "" || st.sentEffort == "" {
+		return false
+	}
+	st.nextEffort = protocol.RejectedEffort(raw, st.sentEffort)
+	return st.nextEffort != ""
+}
 
 // Same-channel retry of a transient failure (see route): backoff per retry
 // and the total time a request may wait.
@@ -1265,6 +1286,7 @@ func (st *reqState) buildBody(rt *channel.Runtime, upDialect, upstreamModel stri
 // attempt tries one channel. It returns (nil, _) on success, or the error and
 // its retry class (routing.Retry*; "" = another channel must not be tried).
 func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, rt *channel.Runtime, tier channel.Tier) (*protocol.GatewayError, string) {
+	st.sentEffort, st.nextEffort = "", ""
 	st.hosting = rt.HostingFor(st.info.Model)
 	if rt.Plugin != nil && rt.Plugin.CustomProtocol() {
 		return g.attemptCustom(w, r, st, rt, tier) // custom.go
@@ -1282,6 +1304,7 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		st.entry.Attempts = append(st.entry.Attempts, att)
 	}()
 	fail := func(e *protocol.GatewayError, class string, health bool) (*protocol.GatewayError, string) {
+		att.EffortRejected = class == retryEffort
 		c := e.Class
 		att.ErrorClass = &c
 		if att.StatusCode == 0 {
@@ -1306,6 +1329,15 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		}
 		if st.stripReasoning {
 			body = protocol.StripReasoning(upDialect, body)
+		}
+		if st.retryEffort != "" {
+			original := protocol.LogEffort(upDialect, body)
+			body, err = protocol.WithEffort(upDialect, body, st.retryEffort)
+			if err != nil {
+				g.reg.Breaker.Release(target)
+				return convertError(err), ""
+			}
+			warnings = append(warnings, "upstream_rejected_effort("+original+"->"+st.retryEffort+")")
 		}
 		st.warnings = warnings
 		st.entry.CompatWarnings = nil
@@ -1392,6 +1424,11 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	}
 	// Record the final JSON after conversion and plugin hooks, per attempt.
 	att.UpstreamEffort = protocol.LogEffort(upDialect, body)
+	st.sentEffort = att.UpstreamEffort
+	if st.retryEffort != "" && st.sentEffort != st.retryEffort {
+		att.UpstreamEffort = ""
+		return fail(protocol.NewError(protocol.ErrUpstreamBadRequest, "plugin changed retry effort"), "", false)
+	}
 	errHeaderTimeout := errors.New("upstream header timeout")
 	stopTimer := rt.HeaderTimer(func() { cancel(errHeaderTimeout) })
 	headerStart := time.Now()
@@ -1422,6 +1459,9 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		st.retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		e, class, health := classifyUpstream(resp.StatusCode, raw)
+		if (resp.StatusCode == 400 || resp.StatusCode == 422) && class == routing.RetryClientError && st.effortRejection(raw) {
+			class = retryEffort
+		}
 		return fail(e, class, health)
 	}
 
@@ -1442,6 +1482,10 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		gerr, class = g.unary(w, st, rt, resp, upDialect, upstreamModel, ttft, fail)
 	}
 	if gerr == nil {
+		if openAIText(upDialect) || upDialect == protocol.Anthropic {
+			reported := st.entry.Usage.ReasoningReported
+			att.ReasoningReported = &reported
+		}
 		st.upstreamTTFB = firstByte
 		g.latency.Observe(rt.ID, st.info.Model, firstByte)
 	}
@@ -1537,6 +1581,9 @@ func (g *Gateway) unary(w http.ResponseWriter, st *reqState, rt *channel.Runtime
 	// A 2xx body that is only an error object (some proxies send upstream
 	// errors with status 200) is that error, not a response.
 	if _, isErr := protocol.UpstreamError(raw); isErr && !protocol.HasResponsePayload(raw) {
+		if st.effortRejection(raw) {
+			return fail(protocol.NewError(protocol.ErrUpstreamBadRequest, protocol.UpstreamErrorMessage(raw)), retryEffort, false)
+		}
 		e, class, health := classifyUpstream(http.StatusBadGateway, raw)
 		return fail(e, class, health)
 	}
@@ -1589,6 +1636,9 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 		// WebSocket transports): classify it like the error it carries.
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		if _, ok := protocol.UpstreamError(raw); ok {
+			if st.effortRejection(raw) {
+				return fail(protocol.NewError(protocol.ErrUpstreamBadRequest, protocol.UpstreamErrorMessage(raw)), retryEffort, false)
+			}
 			e, class, health := classifyUpstream(http.StatusBadGateway, raw)
 			return fail(e, class, health)
 		}
@@ -1658,6 +1708,9 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 		idle.Reset(g.opts.StreamIdle)
 		if ev.IsComment() && upDialect != st.dialect {
 			continue
+		}
+		if !st.written && (ev.Name == "error" || ev.Name == "response.failed" || (ev.Name == "" && bytes.Contains(ev.Data, []byte(`"error"`)))) && st.effortRejection(ev.Data) {
+			return fail(protocol.NewError(protocol.ErrUpstreamBadRequest, "upstream rejected reasoning effort"), retryEffort, false)
 		}
 		out, perr := proc.Process(ev)
 		if perr != nil {

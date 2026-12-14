@@ -139,6 +139,9 @@ func (m *anthropicMeter) observe(e *anthropicStreamEvent) {
 		if e.Usage != nil {
 			// message_delta usage is cumulative; input fields may be present too.
 			m.usage.Output = e.Usage.OutputTokens
+			if u := e.Usage.normalize(); u.ReasoningReported {
+				m.usage.Reasoning, m.usage.ReasoningReported = u.Reasoning, true
+			}
 			if e.Usage.InputTokens > 0 {
 				m.usage.Input = e.Usage.InputTokens
 			}

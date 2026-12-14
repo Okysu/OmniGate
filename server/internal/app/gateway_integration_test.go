@@ -640,7 +640,7 @@ func TestGatewayResponsesConversions(t *testing.T) {
 			t.Errorf("log without usage = %v", m)
 		}
 	}
-	if seen["gpt-r"] != "max" || seen["claude-x"] != "budget:24576" {
+	if seen["gpt-r"] != "max" || seen["claude-x"] != "budget:3891" {
 		t.Fatalf("unexpected reasoning settings in logs: %v", seen)
 	}
 }
@@ -789,5 +789,97 @@ func TestGatewayClientErrorRetry(t *testing.T) {
 		if path := l["fallbackPath"].([]any); path[0].(map[string]any)["channelId"] != badID || path[0].(map[string]any)["statusCode"].(float64) != 400 {
 			t.Fatalf("fallback path = %v", path)
 		}
+	}
+}
+
+func TestGatewayEffortRetry(t *testing.T) {
+	e := setupGateway(t)
+	var hits atomic.Int64
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := hits.Add(1)
+		var req struct{ Reasoning struct{ Effort string } }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		if n == 1 {
+			if req.Reasoning.Effort != "max" {
+				t.Errorf("first effort %q", req.Reasoning.Effort)
+			}
+			http.Error(w, `{"error":{"code":"unsupported_value","param":"reasoning.effort","message":"Unsupported value: 'max'. Supported values are: low, medium, high."}}`, 400)
+			return
+		}
+		if req.Reasoning.Effort != "high" {
+			t.Errorf("retry effort %q", req.Reasoning.Effort)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		sse(w, `{"type":"response.output_text.delta","item_id":"m","delta":"hello"}`)
+		sse(w, `{"type":"response.completed","response":{"id":"r","status":"completed","usage":{"input_tokens":7,"output_tokens":54,"output_tokens_details":{"reasoning_tokens":0}}}}`)
+	}))
+	defer up.Close()
+	e.channel(e.admin, map[string]any{"name": "glm", "type": "openai", "baseUrl": up.URL + "/v1", "models": []map[string]string{{"model": "glm-5.3-flash", "upstreamProtocol": "responses"}}})
+	_, key := e.key(e.admin, map[string]any{"name": "k"})
+	res := gwPost(t, context.Background(), e.h.srv.URL, "/v1/messages", key, `{"model":"glm-5.3-flash","stream":true,"max_tokens":2000,"messages":[{"role":"user","content":"hi"}],"output_config":{"effort":"max"}}`)
+	status, _, out := readBody(res)
+	if status != 200 || hits.Load() != 2 || !strings.Contains(out, "hello") {
+		t.Fatalf("%d hits %d %s", status, hits.Load(), out)
+	}
+	if err := e.app.FlushLogs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, logs := e.admin.do(http.MethodGet, "/api/logs?pageSize=10", nil)
+	item := logs["items"].([]any)[0].(map[string]any)
+	path := item["fallbackPath"].([]any)
+	first, last := path[0].(map[string]any), path[1].(map[string]any)
+	if first["effortRejected"] != true || first["upstreamEffort"] != "max" || last["upstreamEffort"] != "high" || last["requestedEffort"] != "max" || last["reasoningReported"] != true || item["usage"].(map[string]any)["output"] != float64(54) || !strings.Contains(fmt.Sprint(item["compatWarnings"]), "upstream_rejected_effort(max->high)") {
+		t.Fatalf("bad attempt log: %v", item)
+	}
+}
+
+func TestGatewayEffortRetryLimits(t *testing.T) {
+	e := setupGateway(t)
+	var hits atomic.Int64
+	var mode atomic.Value
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		const rejection = `{"error":{"message":"reasoning.effort must be one of low, medium, high"}}`
+		switch mode.Load().(string) {
+		case "ordinary":
+			http.Error(w, `{"error":{"message":"invalid temperature for model","param":"temperature"}}`, 400)
+		case "twice":
+			if hits.Load() == 1 {
+				http.Error(w, rejection, 422)
+			} else {
+				http.Error(w, `{"error":{"message":"reasoning.effort must be one of low, medium"}}`, 400)
+			}
+		case "after-output":
+			w.Header().Set("Content-Type", "text/event-stream")
+			sse(w, `{"type":"response.output_text.delta","item_id":"m","delta":"hello"}`)
+			sse(w, `{"type":"error","message":"reasoning.effort must be one of low, medium, high"}`)
+		case "first-event":
+			w.Header().Set("Content-Type", "text/event-stream")
+			if hits.Load() == 1 {
+				sse(w, `{"type":"error","message":"reasoning.effort must be one of low, medium, high"}`)
+				return
+			}
+			sse(w, `{"type":"response.completed","response":{"id":"r","status":"completed","usage":{"input_tokens":2,"output_tokens":1}}}`)
+		}
+	}))
+	defer up.Close()
+	e.channel(e.admin, map[string]any{"name": "ret", "type": "openai", "baseUrl": up.URL + "/v1", "models": []map[string]string{{"model": "glm-5.3-flash", "upstreamProtocol": "responses"}}})
+	_, key := e.key(e.admin, map[string]any{"name": "k"})
+	for _, tc := range []struct {
+		mode   string
+		count  int64
+		status int
+	}{{"ordinary", 1, 400}, {"twice", 2, 400}, {"first-event", 2, 200}, {"after-output", 1, 200}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			hits.Store(0)
+			mode.Store(tc.mode)
+			res := gwPost(t, context.Background(), e.h.srv.URL, "/v1/responses", key, `{"model":"glm-5.3-flash","stream":true,"input":"hi","reasoning":{"effort":"max"}}`)
+			status, _, out := readBody(res)
+			if status != tc.status || hits.Load() != tc.count {
+				t.Fatalf("%d hits %d %s", status, hits.Load(), out)
+			}
+		})
 	}
 }

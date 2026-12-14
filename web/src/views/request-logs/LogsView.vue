@@ -633,7 +633,9 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                           Token 明细
                         </dt>
                         <dd class="tabular-nums">
-                          输入（不含缓存） {{ formatNumber(l.usage.input) }} · 输出 {{ formatNumber(l.usage.output) }} · 缓存读 {{ formatNumber(l.usage.cacheRead) }} · 缓存写 {{ formatNumber(l.usage.cacheWrite) }} · 推理 {{ formatNumber(l.usage.reasoning) }}
+                          输入（不含缓存） {{ formatNumber(l.usage.input) }} · 输出 {{ formatNumber(l.usage.output) }} · 缓存读 {{ formatNumber(l.usage.cacheRead) }} · 缓存写 {{ formatNumber(l.usage.cacheWrite) }}
+                          · 推理 {{ l.fallbackPath?.at(-1)?.reasoningReported === false ? '上游未提供明细' : formatNumber(l.usage.reasoning) }}
+                          <span v-if="!l.usage.reasoning && l.fallbackPath?.at(-1)?.reasoningReported == null" class="text-muted-foreground">（上报状态未知）</span>
                           <span v-if="l.usage.estimated && !audioUsageEstimated(l)" class="text-amber-700 dark:text-amber-400">（估算）</span>
                         </dd>
                         <template v-if="isImageRequest(l)">
@@ -722,7 +724,7 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                           </dt>
                           <dd data-testid="compat-warnings-detail">
                             <span class="font-mono break-all">{{ l.compatWarnings.split(",").join("、") }}</span>
-                            <span class="text-muted-foreground block">跨协议转换时丢弃或无法转换的字段（兼容模式 lenient 时会丢弃并继续）</span>
+                            <span class="text-muted-foreground block">协议转换时调整或丢弃的字段，以及上游拒绝档位后重试的记录。</span>
                           </dd>
                         </template>
                         <dt class="text-muted-foreground">
@@ -748,6 +750,9 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                             <span class="text-muted-foreground tabular-nums">#{{ i + 1 }}</span>
                             <span class="font-medium">{{ a.channelName }}</span>
                             <span v-if="a.upstreamEffort" class="text-muted-foreground">推理 {{ effortLabel(a.upstreamEffort) }}</span>
+                            <Badge v-if="a.effortRejected" variant="outline" class="text-amber-700 dark:text-amber-400">
+                              上游不支持该推理档位
+                            </Badge>
                             <Badge variant="outline" class="tabular-nums" :class="statusClass(a.statusCode)">
                               {{ a.statusCode || '—' }}
                             </Badge>

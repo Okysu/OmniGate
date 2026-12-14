@@ -40,7 +40,7 @@ func TestDeepSeekClaudeCodeReasoningReplay(t *testing.T) {
 	blocks, _ := json.Marshal(a.Content)
 	body := []byte(`{"model":"d","max_tokens":200,"thinking":{"type":"adaptive"},"system":"sys","messages":[{"role":"user","content":"go"},{"role":"assistant","content":` + string(blocks) + `},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"ok"}]}]}`)
 	req, w, err := ConvertRequest(Anthropic, OpenAIResponses, body, "deepseek-v4.1-flash", "", Strict)
-	if err != nil || strings.Join(w, ",") != "reasoning_effort(medium->high)" {
+	if err != nil || len(w) != 0 {
 		t.Fatalf("%s %v %v", req, w, err)
 	}
 	var r struct {
@@ -48,7 +48,7 @@ func TestDeepSeekClaudeCodeReasoningReplay(t *testing.T) {
 		Input     []map[string]any
 	}
 	_ = json.Unmarshal(req, &r)
-	if r.Reasoning["effort"] != "high" || r.Input[0]["role"] != "system" || r.Input[2]["content"] != "plan" {
+	if r.Reasoning["effort"] != "medium" || r.Input[0]["role"] != "system" || r.Input[2]["content"] != "plan" {
 		t.Fatalf("bad replay %s", req)
 	}
 	if strings.Contains(string(req), "encrypted_content") {

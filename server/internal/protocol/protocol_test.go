@@ -216,15 +216,15 @@ func TestThinkingMapping(t *testing.T) {
 	out, warns, err := ChatToAnthropicRequest([]byte(`{"model":"g","max_tokens":1000,"temperature":0.3,"reasoning_effort":"medium","messages":[{"role":"user","content":"x"}]}`), "c", Strict)
 	var a AnthropicRequest
 	_ = json.Unmarshal(out, &a)
-	if err != nil || a.Thinking == nil || a.Thinking.BudgetTokens != 8192 || a.MaxTokens != 9192 || a.Temperature != nil {
+	if err != nil || a.Thinking == nil || a.Thinking.BudgetTokens != 1024 || a.MaxTokens != 1280 || a.Temperature != nil {
 		t.Fatalf("anthropic = %s err=%v", out, err)
 	}
 	if strings.Join(warns, ",") != "max_tokens(raised_for_thinking),temperature(thinking)" {
 		t.Errorf("warnings = %v", warns)
 	}
 	out, _, _ = ChatToAnthropicRequest([]byte(`{"model":"g","reasoning_effort":"minimal","messages":[{"role":"user","content":"x"}]}`), "c", Strict)
-	if strings.Contains(string(out), "thinking") {
-		t.Errorf("minimal effort must not enable thinking: %s", out)
+	if !strings.Contains(string(out), `"budget_tokens":1024`) {
+		t.Errorf("minimal effort should use minimum budget: %s", out)
 	}
 }
 
@@ -494,10 +494,10 @@ func TestClaudeCodeStyleRequest(t *testing.T) {
 	}
 	var r ChatRequest
 	_ = json.Unmarshal(out, &r)
-	if r.ReasoningEffort != "high" || !strings.HasPrefix(r.User, "og-") || len(r.User) != 35 {
+	if r.ReasoningEffort != "max" || !strings.HasPrefix(r.User, "og-") || len(r.User) != 35 {
 		t.Fatalf("request = %s", out)
 	}
-	if strings.Join(warns, ",") != "context_management,output_config.effort(max->high),safeguards,thinking.display" {
+	if strings.Join(warns, ",") != "context_management,safeguards,thinking.display" {
 		t.Fatalf("warnings = %v", warns)
 	}
 	if _, _, err := AnthropicToChatRequest([]byte(`{"model":"c","max_tokens":5,"messages":[{"role":"user","content":"x"}],"output_config":{"format":{}}}`), "g", "max_tokens", Strict); err == nil {
