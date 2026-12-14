@@ -51,18 +51,21 @@ func ConvertRequest(client, upstream string, body []byte, upstreamModel, maxToke
 	case client == OpenAIResponses && upstream == OpenAIChat:
 		return ResponsesToChatRequest(body, upstreamModel, maxTokensField, compat)
 	case client == Anthropic && upstream == OpenAIResponses:
-		mid, w1, err := anthropicToChatPivot(body, upstreamModel, "max_tokens", compat)
+		// Carry presentation outside the Chat JSON, which has no summary field.
+		var display string
+		mid, w1, err := anthropicToChatPivot(body, upstreamModel, "max_tokens", compat, &display)
 		if err != nil {
 			return nil, nil, err
 		}
-		out, w2, err := ChatToResponsesRequest(mid, upstreamModel, compat)
+		out, w2, err := chatToResponses(mid, upstreamModel, compat, display)
 		return out, mergeWarnings(w1, w2), err
 	case client == OpenAIResponses && upstream == Anthropic:
-		mid, w1, err := responsesToChatPivot(body, upstreamModel, "max_tokens", compat)
+		var summary string
+		mid, w1, err := responsesToChatPivot(body, upstreamModel, "max_tokens", compat, &summary)
 		if err != nil {
 			return nil, nil, err
 		}
-		out, w2, err := ChatToAnthropicRequest(mid, upstreamModel, compat)
+		out, w2, err := chatToAnthropic(mid, upstreamModel, compat, summary)
 		return out, mergeWarnings(w1, w2), err
 	}
 	return nil, nil, &ConvertError{Class: ErrUnsupportedParameter, Message: fmt.Sprintf("不支持从 %s 转换到 %s", client, upstream)}

@@ -584,16 +584,17 @@ type reqState struct {
 	retryAfter time.Duration
 	// stripReasoning removes the reasoning handed back in the history from
 	// the upstream body (set after the upstream could not verify it).
-	stripReasoning bool
-	dialect        string
-	start          time.Time
-	auth           *keys.Auth
-	info           protocol.RequestInfo
-	body           []byte
-	compat         protocol.Compat
-	entry          *requestlog.Entry
-	written        bool
-	warnings       []string
+	stripReasoning  bool
+	dialect         string
+	start           time.Time
+	auth            *keys.Auth
+	info            protocol.RequestInfo
+	body            []byte
+	requestedEffort string
+	compat          protocol.Compat
+	entry           *requestlog.Entry
+	written         bool
+	warnings        []string
 	// subscription covering this request (wallet is skipped when set)
 	subscription *uuid.UUID
 	// reserved is set once balance was reserved for the request.
@@ -734,6 +735,7 @@ func (g *Gateway) readRequest(w http.ResponseWriter, r *http.Request, st *reqSta
 		return protocol.NewError(protocol.ErrClientClosed, "failed to read request body")
 	}
 	st.body = body
+	st.requestedEffort = protocol.LogEffort(st.dialect, body)
 	info, err := protocol.ParseInfo(st.dialect, body)
 	if err != nil {
 		return convertError(err)
@@ -1269,7 +1271,7 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	}
 	upDialect := rt.Dialect(st.dialect, st.info.Model)
 	upstreamModel, _ := rt.UpstreamModel(st.info.Model)
-	att := requestlog.Attempt{ChannelID: rt.ID, ChannelName: rt.Name}
+	att := requestlog.Attempt{ChannelID: rt.ID, ChannelName: rt.Name, RequestedEffort: st.requestedEffort}
 	target := channel.Target{Channel: rt.ID, Model: st.info.Model}
 	attStart := time.Now()
 	st.entry.ChannelID, st.entry.ChannelName, st.entry.UpstreamModel = &rt.ID, &rt.Name, &upstreamModel
@@ -1388,6 +1390,8 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	if err != nil {
 		return fail(protocol.NewError(protocol.ErrInternal, "failed to build upstream request"), "", false)
 	}
+	// Record the final JSON after conversion and plugin hooks, per attempt.
+	att.UpstreamEffort = protocol.LogEffort(upDialect, body)
 	errHeaderTimeout := errors.New("upstream header timeout")
 	stopTimer := rt.HeaderTimer(func() { cancel(errHeaderTimeout) })
 	headerStart := time.Now()

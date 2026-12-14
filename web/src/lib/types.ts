@@ -673,6 +673,8 @@ export interface FirstByteTiming {
 }
 
 export interface FallbackAttempt {
+  requestedEffort?: string
+  upstreamEffort?: string
   timing?: FirstByteTiming
   channelId: string
   channelName: string

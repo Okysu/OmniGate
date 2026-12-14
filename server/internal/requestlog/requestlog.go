@@ -36,12 +36,14 @@ type FirstByteTiming struct {
 
 // Attempt is one upstream try within a request.
 type Attempt struct {
-	Timing      *FirstByteTiming `json:"timing,omitempty"`
-	ChannelID   uuid.UUID        `json:"channelId"`
-	ChannelName string           `json:"channelName"`
-	StatusCode  int              `json:"statusCode"`
-	ErrorClass  *string          `json:"errorClass"`
-	DurationMs  int64            `json:"durationMs"`
+	RequestedEffort string           `json:"requestedEffort,omitempty"`
+	UpstreamEffort  string           `json:"upstreamEffort,omitempty"`
+	Timing          *FirstByteTiming `json:"timing,omitempty"`
+	ChannelID       uuid.UUID        `json:"channelId"`
+	ChannelName     string           `json:"channelName"`
+	StatusCode      int              `json:"statusCode"`
+	ErrorClass      *string          `json:"errorClass"`
+	DurationMs      int64            `json:"durationMs"`
 }
 
 // Entry is one gateway request.

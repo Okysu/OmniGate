@@ -53,6 +53,7 @@ type ChatRequest struct {
 	ParallelToolCalls   *bool           `json:"parallel_tool_calls,omitempty"`
 	User                string          `json:"user,omitempty"`
 	ReasoningEffort     string          `json:"reasoning_effort,omitempty"`
+	Verbosity           string          `json:"verbosity,omitempty"`
 	// PromptCacheKey and SafetyIdentifier exist in Chat and Responses alike
 	// and are carried across that conversion (phase12-api.md §6): upstream
 	// prompt caches and account pools recognise sessions by them.
@@ -206,6 +207,7 @@ type AnthropicRequest struct {
 }
 
 type AnthropicThinking struct {
+	Display      string `json:"display,omitempty"`
 	Type         string `json:"type"` // enabled | disabled | adaptive
 	BudgetTokens int64  `json:"budget_tokens,omitempty"`
 }
@@ -221,6 +223,7 @@ type AnthropicChoice struct {
 }
 
 type AnthropicTool struct {
+	Strict       *bool           `json:"strict,omitempty"`
 	Name         string          `json:"name"`
 	Description  string          `json:"description,omitempty"`
 	InputSchema  json.RawMessage `json:"input_schema,omitempty"`

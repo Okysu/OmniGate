@@ -40,7 +40,7 @@ func TestDeepSeekClaudeCodeReasoningReplay(t *testing.T) {
 	blocks, _ := json.Marshal(a.Content)
 	body := []byte(`{"model":"d","max_tokens":200,"thinking":{"type":"adaptive"},"system":"sys","messages":[{"role":"user","content":"go"},{"role":"assistant","content":` + string(blocks) + `},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"ok"}]}]}`)
 	req, w, err := ConvertRequest(Anthropic, OpenAIResponses, body, "deepseek-v4.1-flash", "", Strict)
-	if err != nil || len(w) != 0 {
+	if err != nil || strings.Join(w, ",") != "reasoning_effort(medium->high)" {
 		t.Fatalf("%s %v %v", req, w, err)
 	}
 	var r struct {

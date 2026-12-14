@@ -27,7 +27,8 @@ type responsesRequest struct {
 		Summary string `json:"summary,omitempty"`
 	} `json:"reasoning,omitempty"`
 	Text *struct {
-		Format json.RawMessage `json:"format,omitempty"`
+		Verbosity string          `json:"verbosity,omitempty"`
+		Format    json.RawMessage `json:"format,omitempty"`
 	} `json:"text,omitempty"`
 	User             string `json:"user,omitempty"`
 	Store            *bool  `json:"store,omitempty"`
@@ -125,7 +126,7 @@ func reasoningIncludeOnly(raw json.RawMessage) bool {
 var chatToResponsesPolicy = fieldPolicy{
 	handled: set("model", "messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stream", "stream_options",
 		"tools", "tool_choice", "parallel_tool_calls", "user", "reasoning_effort", "response_format", "prompt_cache_key", "safety_identifier",
-		"x_og_keep_reasoning"),
+		"x_og_keep_reasoning", "verbosity"),
 	neutral: map[string]func(json.RawMessage) bool{
 		"n": equalsJSON("1"), "presence_penalty": equalsJSON("0"), "frequency_penalty": equalsJSON("0"),
 		"logprobs": equalsJSON("false"), "store": equalsJSON("false"), "metadata": emptyJSON,
@@ -137,12 +138,12 @@ var chatToResponsesPolicy = fieldPolicy{
 
 // ResponsesToChatRequest converts a Responses request into a Chat request.
 func ResponsesToChatRequest(body []byte, upstreamModel, maxTokensField string, compat Compat) ([]byte, []string, error) {
-	return toChatUpstream(responsesToChatPivot(body, upstreamModel, maxTokensField, compat))
+	return toChatUpstream(responsesToChatPivot(body, upstreamModel, maxTokensField, compat, nil))
 }
 
 // responsesToChatPivot is ResponsesToChatRequest leaving function_call_output
 // media on the tool messages, for composing with another converter.
-func responsesToChatPivot(body []byte, upstreamModel, maxTokensField string, compat Compat) ([]byte, []string, error) {
+func responsesToChatPivot(body []byte, upstreamModel, maxTokensField string, compat Compat, summary *string) ([]byte, []string, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, nil, invalid("请求体不是合法的 JSON：%v", err)
@@ -169,9 +170,14 @@ func responsesToChatPivot(body []byte, upstreamModel, maxTokensField string, com
 			out.MaxTokens = &mt
 		}
 	}
-	if req.Reasoning != nil && req.Reasoning.Effort != "" {
+	if req.Text != nil {
+		out.Verbosity = req.Text.Verbosity
+	}
+	if req.Reasoning != nil {
 		out.ReasoningEffort = req.Reasoning.Effort
-		if req.Reasoning.Summary != "" {
+		if summary != nil {
+			*summary = req.Reasoning.Summary
+		} else if req.Reasoning.Summary != "" {
 			is.drop("reasoning.summary")
 		}
 	}
@@ -388,6 +394,10 @@ func responsesMessageToChat(it responsesItem, is *issues) (ChatMessage, error) {
 
 // ChatToResponsesRequest converts a Chat request into a Responses request.
 func ChatToResponsesRequest(body []byte, upstreamModel string, compat Compat) ([]byte, []string, error) {
+	return chatToResponses(body, upstreamModel, compat, "")
+}
+
+func chatToResponses(body []byte, upstreamModel string, compat Compat, display string) ([]byte, []string, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, nil, invalid("请求体不是合法的 JSON：%v", err)
@@ -415,8 +425,13 @@ func ChatToResponsesRequest(body []byte, upstreamModel string, compat Compat) ([
 		effort := req.ReasoningEffort
 		if strings.HasPrefix(upstreamModel, "deepseek-") && effort == "medium" {
 			effort = "high"
+			is.drop("reasoning_effort(medium->high)")
 		}
-		out["reasoning"] = map[string]string{"effort": effort, "summary": "auto"}
+		reasoning := map[string]string{"effort": effort}
+		if display != "omitted" {
+			reasoning["summary"] = "auto"
+		}
+		out["reasoning"] = reasoning
 	}
 	if req.OGKeepReasoning && !strings.HasPrefix(upstreamModel, "deepseek-") {
 		// The client keeps reasoning blobs (reasoning.go): with store=false the
@@ -578,6 +593,10 @@ func ChatToResponsesRequest(body []byte, upstreamModel string, compat Compat) ([
 			}
 		}
 	}
+	text := map[string]any{}
+	if req.Verbosity != "" {
+		text["verbosity"] = req.Verbosity
+	}
 	if rf, ok := raw["response_format"]; ok && !isNull(rf) {
 		var f struct {
 			Type       string                     `json:"type"`
@@ -587,16 +606,19 @@ func ChatToResponsesRequest(body []byte, upstreamModel string, compat Compat) ([
 		switch f.Type {
 		case "text":
 		case "json_object":
-			out["text"] = map[string]any{"format": map[string]string{"type": "json_object"}}
+			text["format"] = map[string]string{"type": "json_object"}
 		case "json_schema":
 			format := map[string]json.RawMessage{"type": json.RawMessage(`"json_schema"`)}
 			for k, v := range f.JSONSchema {
 				format[k] = v
 			}
-			out["text"] = map[string]any{"format": format}
+			text["format"] = format
 		default:
 			is.unsupportedField("response_format")
 		}
+	}
+	if len(text) > 0 {
+		out["text"] = text
 	}
 	warnings, err := is.resolve(compat, OpenAIResponses)
 	if err != nil {

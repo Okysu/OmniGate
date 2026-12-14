@@ -66,7 +66,7 @@ func truncateMsg(s string) string {
 // attemptCustom is attempt for a channel whose plugin implements the protocol.
 func (g *Gateway) attemptCustom(w http.ResponseWriter, r *http.Request, st *reqState, rt *channel.Runtime, tier channel.Tier) (*protocol.GatewayError, string) {
 	upstreamModel, _ := rt.UpstreamModel(st.info.Model)
-	att := requestlog.Attempt{ChannelID: rt.ID, ChannelName: rt.Name}
+	att := requestlog.Attempt{ChannelID: rt.ID, ChannelName: rt.Name, RequestedEffort: st.requestedEffort}
 	target := channel.Target{Channel: rt.ID, Model: st.info.Model}
 	attStart := time.Now()
 	st.entry.ChannelID, st.entry.ChannelName, st.entry.UpstreamModel = &rt.ID, &rt.Name, &upstreamModel

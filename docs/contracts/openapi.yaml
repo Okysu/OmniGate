@@ -247,7 +247,7 @@ info:
        `n=1`、`presence_penalty=0`、`frequency_penalty=0`、`logprobs=false`、`store=false`、`metadata` 为空、`response_format.type=text`。
     3. **提示类字段**：只影响成本 / 延迟而不改变语义，**无论兼容模式如何都丢弃**，并列入 `X-OmniGate-Compat-Warnings`。
        Chat → Anthropic：`service_tier`、`prompt_cache_key`、`safety_identifier`、`messages[].name`、历史中的 `messages[].reasoning_content`、
-       `tools[].function.strict`、非 `auto` 的 `image_url.detail`；Anthropic → Chat：`service_tier`、`context_management`、`safeguards`、
+       未识别为支持严格工具的 Messages 上游的 `tools[].function.strict`、非 `auto` 的 `image_url.detail`；Anthropic → Chat：`service_tier`、`context_management`、`safeguards`、
        所有 `cache_control`、历史 assistant 消息中的 `thinking` / `redacted_thinking` 块、`tool_result.is_error`（内容前加 `[tool error] ` 前缀）。
     4. **无法转换的字段**：其他非 null 顶层字段（如 `seed`、`logit_bias`、`top_k`），以及不支持的内容块类型
        （记为 `content[].type=<type>`）、工具类型（`tools[].type=<type>`，如 Anthropic 服务端工具）、`tool_choice` 形式、`thinking.type`、
@@ -255,13 +255,13 @@ info:
        Key 的 `policy.compatMode`：`strict`（默认）→ `400 unsupported_parameter`，消息列出全部字段名与目标协议；
        `lenient` → 丢弃这些字段，与提示类字段一起列入 `X-OmniGate-Compat-Warnings`。
 
-    推理强度映射（近似且确定）：`reasoning_effort` 为 `none` / `minimal` → 不开启 thinking；`low` / `medium` / `high` →
-    `thinking.budget_tokens` 2048 / 8192 / 24576；其他取值 → `400 invalid_request`。开启 thinking 时若 `max_tokens ≤ budget`，
-    `max_tokens` 改为 `budget + max_tokens`（告警 `max_tokens(raised_for_thinking)`），并移除不等于 1 的 `temperature`
-    （告警 `temperature(thinking)`）与 `top_p`（告警 `top_p(thinking)`）。反向：`thinking.type=enabled` 时 `budget_tokens` < 4096 → `low`，
-    < 16384 → `medium`，否则 `high`；`adaptive` → `medium`；`disabled` → 不设置。`output_config.effort`（`low` / `medium` / `high`，`max` 按 `high`；
-    其他取值 → `400 invalid_request`）优先于上述由 thinking 推出的强度：`thinking` 为 `enabled` / `adaptive` 或未提供时，
-    `reasoning_effort` 取该值；`thinking.type=disabled` 时忽略 `effort`。
+    工具参数。Claude 4.5 和已识别的自适应 Claude 保留函数 `strict`，反向也保留。选择 none 时不设置并行工具参数。
+    输出详细程度。Chat `verbosity` ↔ Responses `text.verbosity`，与结构化输出共存。转 Messages 时丢弃并告警。
+    推理摘要。Responses 的 auto / concise / detailed 转自适应思考的 summarized，后两种告警。无 effort 时仅对默认开启思考的 Claude 请求摘要。反向 omitted 不请求摘要，summarized 转 auto。转 Chat 时告警。
+    OpenAI → 支持自适应思考的 Claude。按映射后的上游模型识别。Chat 的 `reasoning_effort` 和 Responses 的 `reasoning.effort` 转为 `thinking.type=adaptive` 和 `output_config.effort`，保留输出上限。Opus / Sonnet 5.5 支持 low、medium、high、xhigh、max。minimal 转 low，4.6 和 Mythos Preview 的 xhigh 转 max。未指定档位时沿用模型默认值。
+    OpenAI → Claude 的 none。Sonnet 5.5 使用 `between_tools`，Opus 5.5、Fable 和 Mythos 使用 adaptive + low，其他已识别的自适应模型使用 disabled。近似映射和移除不兼容采样参数均会告警。
+    OpenAI → 旧版或未识别的 Messages 上游。low、medium、high 分别使用 2048、8192、24576 的思考预算。xhigh 和 max 按 high 处理并告警。minimal 和 none 不开启思考。输出上限不大于预算时增加相应预算并告警。
+    Anthropic → OpenAI。优先采用 `output_config.effort`。GPT-6 系列保留 xhigh 和 max，未识别的目标将这两档转 high 并告警。未指定档位时，enabled 的预算按 4096 和 16384 分界映射为 low、medium、high。adaptive 对 Opus / Haiku 5.5 和未知来源取 medium，其他已识别的自适应模型取 high。disabled 和 between_tools 不发送档位。
 
     ## 数据面：插件请求 Hook（`gateway/gateway.go`、`plugin/runtime.go`）
     渠道固定到声明了 `hooks` 的插件版本时（内置插件 `builtin.openai` / `builtin.anthropic` 没有 Hook，请求热路径上零 JS 调用），网关在完成协议转换、
@@ -10870,6 +10870,12 @@ components:
       type: object
       required: [channelId, channelName, statusCode, errorClass, durationMs]
       properties:
+        requestedEffort:
+          type: string
+          description: 客户端推理设置。default 为未指定，budget:N 为显式思考预算。历史记录或不适用时省略。
+        upstreamEffort:
+          type: string
+          description: 本次尝试完成转换和插件处理后发出的推理设置。未发出请求或无法识别协议时省略。
         timing:
           $ref: "#/components/schemas/FirstByteTiming"
         channelId:

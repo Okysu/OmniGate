@@ -170,15 +170,20 @@ Responses 转换的取舍：`previous_response_id`（依赖上游会话状态）
 | --- | --- | --- | --- |
 | 可转换 | messages、tools、tool_choice、stop、temperature、图片、tool_result、reasoning/thinking | 转换 | 转换 |
 | 中性值（等同默认值，不影响语义） | `n:1`、`presence_penalty:0`、`logprobs:false`、`thinking:{type:disabled}` | 忽略 | 忽略 |
-| 提示类（只影响缓存/延迟，或历史中无法还原） | `cache_control`、无法交给目标上游的历史推理（见下）、`service_tier`、`tools[].function.strict` | 丢弃 + 告警头 | 丢弃 + 告警头 |
+| 提示类（只影响缓存/延迟，或历史中无法还原） | `cache_control`、无法交给目标上游的历史推理（见下）、`service_tier`、未识别为支持严格工具的 Messages 上游的 `tools[].function.strict` | 丢弃 + 告警头 | 丢弃 + 告警头 |
 | 无法转换 | `top_k`、`seed`、`logprobs:true`、`n>1`、服务端工具、文档块 | **400 unsupported_parameter** | 丢弃 + 告警头 |
 
 **思考（reasoning）映射**：
 
 | 方向 | 规则 |
 | --- | --- |
-| Anthropic `thinking` → OpenAI `reasoning_effort` | `enabled`：budget < 4096 → `low`，< 16384 → `medium`，否则 `high`；`adaptive` → `medium`；`disabled` → 不设置 |
-| OpenAI `reasoning_effort` → Anthropic `thinking` | `low/medium/high` → budget 2048/8192/24576；`minimal/none` → 不开启；`max_tokens` 不大于 budget 时自动提高并告警；开启后去掉 `temperature`/`top_p` 并告警（Anthropic 的要求） |
+| 工具参数 | Claude 4.5 和已识别的自适应 Claude 保留函数 `strict`，反向也保留。选择 none 时不设置并行工具参数。 |
+| 输出详细程度 | Chat `verbosity` ↔ Responses `text.verbosity`，与结构化输出共存。转 Messages 时丢弃并告警。 |
+| 推理摘要 | Responses 的 auto / concise / detailed 转自适应思考的 summarized，后两种告警。无 effort 时仅对默认开启思考的 Claude 请求摘要。反向 omitted 不请求摘要，summarized 转 auto。转 Chat 时告警。 |
+| OpenAI → 支持自适应思考的 Claude | 按映射后的上游模型识别。Chat 的 `reasoning_effort` 和 Responses 的 `reasoning.effort` 转为 `thinking.type=adaptive` 和 `output_config.effort`，保留输出上限。Opus / Sonnet 5.5 支持 low、medium、high、xhigh、max。minimal 转 low，4.6 和 Mythos Preview 的 xhigh 转 max。未指定档位时沿用模型默认值。 |
+| OpenAI → Claude 的 none | Sonnet 5.5 使用 `between_tools`，Opus 5.5、Fable 和 Mythos 使用 adaptive + low，其他已识别的自适应模型使用 disabled。近似映射和移除不兼容采样参数均会告警。 |
+| OpenAI → 旧版或未识别的 Messages 上游 | low、medium、high 分别使用 2048、8192、24576 的思考预算。xhigh 和 max 按 high 处理并告警。minimal 和 none 不开启思考。输出上限不大于预算时增加相应预算并告警。 |
+| Anthropic → OpenAI | 优先采用 `output_config.effort`。GPT-6 系列保留 xhigh 和 max，未识别的目标将这两档转 high 并告警。未指定档位时，enabled 的预算按 4096 和 16384 分界映射为 low、medium、high。adaptive 对 Opus / Haiku 5.5 和未知来源取 medium，其他已识别的自适应模型取 high。disabled 和 between_tools 不发送档位。 |
 | 响应中的推理内容 | OpenAI `reasoning_content`（或 `reasoning`，两者同时出现时只取一份）↔ Anthropic `thinking` 块 / `thinking_delta` |
 | 历史推理（`server/internal/protocol/reasoning.go`） | 上游的加密推理（Responses `encrypted_content`、Anthropic `signature` / `redacted_thinking.data`）包装为 `og1.<base64url(JSON)>` 信封（记录来源：openai / anthropic / text），放进客户端协议的对应字段（thinking `signature`、reasoning `encrypted_content`）。回传时只交给同一来源的上游：Anthropic 客户端 → Responses 渠道还原为 `reasoning` 输入项（并请求 `include: ["reasoning.encrypted_content"]`），Responses 客户端 → Anthropic 渠道还原为 `thinking` / `redacted_thinking`；发往 Chat 渠道时推理文本只在带 `tool_calls` 的 assistant 消息上作为 `reasoning_content` 回传；其余丢弃并告警。透传到同协议渠道时，信封里属于该上游的内容还原为原始值，其余移除。Chat 中间格式用私有字段 `x_og_reasoning` / `x_og_keep_reasoning` 传递，不会发给 Chat 客户端或 Chat 上游 |
 

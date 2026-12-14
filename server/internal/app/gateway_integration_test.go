@@ -589,7 +589,7 @@ func TestGatewayResponsesConversions(t *testing.T) {
 		"models": []map[string]string{{"model": "m", "upstreamProtocol": "responses"}}}, 422)
 
 	// Chat client -> Responses-only model.
-	code, body, raw := readBody(gwPost(t, context.Background(), base, "/v1/chat/completions", key, `{"model":"gpt-r","messages":[{"role":"user","content":"hi"}]}`))
+	code, body, raw := readBody(gwPost(t, context.Background(), base, "/v1/chat/completions", key, `{"model":"gpt-r","reasoning_effort":"max","messages":[{"role":"user","content":"hi"}]}`))
 	if code != 200 || body["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)["content"] != "from responses" {
 		t.Fatalf("chat->responses = %d %s", code, raw)
 	}
@@ -618,7 +618,7 @@ func TestGatewayResponsesConversions(t *testing.T) {
 		t.Fatalf("responses->chat = %d %s", code, raw)
 	}
 	// Responses client (streaming) -> Anthropic channel.
-	_, _, raw = readBody(gwPost(t, context.Background(), base, "/v1/responses", key, `{"model":"claude-x","input":"hi","stream":true}`))
+	_, _, raw = readBody(gwPost(t, context.Background(), base, "/v1/responses", key, `{"model":"claude-x","input":"hi","stream":true,"reasoning":{"effort":"max"}}`))
 	if !strings.Contains(raw, "event: response.created") || !strings.Contains(raw, "response.output_text.delta") || !strings.Contains(raw, "event: response.completed") {
 		t.Fatalf("responses->anthropic stream = %s", raw)
 	}
@@ -629,10 +629,19 @@ func TestGatewayResponsesConversions(t *testing.T) {
 	if n := len(logs["items"].([]any)); n != 5 {
 		t.Fatalf("successful logs = %d", n)
 	}
+	seen := map[string]string{}
 	for _, it := range logs["items"].([]any) {
+		log := it.(map[string]any)
+		attempt := log["fallbackPath"].([]any)[0].(map[string]any)
+		if attempt["requestedEffort"] == "max" {
+			seen[log["model"].(string)], _ = attempt["upstreamEffort"].(string)
+		}
 		if m := it.(map[string]any); m["usage"].(map[string]any)["input"].(float64) == 0 {
 			t.Errorf("log without usage = %v", m)
 		}
+	}
+	if seen["gpt-r"] != "max" || seen["claude-x"] != "budget:24576" {
+		t.Fatalf("unexpected reasoning settings in logs: %v", seen)
 	}
 }
 

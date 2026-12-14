@@ -497,7 +497,7 @@ func TestClaudeCodeStyleRequest(t *testing.T) {
 	if r.ReasoningEffort != "high" || !strings.HasPrefix(r.User, "og-") || len(r.User) != 35 {
 		t.Fatalf("request = %s", out)
 	}
-	if strings.Join(warns, ",") != "context_management,safeguards" {
+	if strings.Join(warns, ",") != "context_management,output_config.effort(max->high),safeguards,thinking.display" {
 		t.Fatalf("warnings = %v", warns)
 	}
 	if _, _, err := AnthropicToChatRequest([]byte(`{"model":"c","max_tokens":5,"messages":[{"role":"user","content":"x"}],"output_config":{"format":{}}}`), "g", "max_tokens", Strict); err == nil {

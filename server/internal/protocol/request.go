@@ -259,7 +259,7 @@ var chatToAnthropicPolicy = fieldPolicy{
 		"n": equalsJSON("1"), "presence_penalty": equalsJSON("0"), "frequency_penalty": equalsJSON("0"),
 		"logprobs": equalsJSON("false"), "store": equalsJSON("false"), "metadata": emptyJSON,
 	},
-	hints: set("service_tier", "prompt_cache_key", "safety_identifier"),
+	hints: set("service_tier", "prompt_cache_key", "safety_identifier", "verbosity"),
 }
 
 var anthropicToChatPolicy = fieldPolicy{
@@ -281,6 +281,10 @@ func set(keys ...string) map[string]bool {
 // ChatToAnthropicRequest converts an OpenAI Chat request into an Anthropic
 // Messages request for upstreamModel. Returns the body and compat warnings.
 func ChatToAnthropicRequest(body []byte, upstreamModel string, compat Compat) ([]byte, []string, error) {
+	return chatToAnthropic(body, upstreamModel, compat, "")
+}
+
+func chatToAnthropic(body []byte, upstreamModel string, compat Compat, summary string) ([]byte, []string, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, nil, invalid("请求体不是合法的 JSON：%v", err)
@@ -425,20 +429,37 @@ func ChatToAnthropicRequest(body []byte, upstreamModel string, compat Compat) ([
 	if err := applyReasoningEffort(&out, req.ReasoningEffort, &is); err != nil {
 		return nil, nil, err
 	}
+	caps := claudeThinkingFor(upstreamModel)
+	if summary != "" {
+		supported := summary == "auto" || summary == "concise" || summary == "detailed"
+		if req.ReasoningEffort == "" && caps.defaultOn && supported {
+			out.Thinking = &AnthropicThinking{Type: "adaptive"}
+		}
+		if out.Thinking != nil && out.Thinking.Type == "adaptive" && supported && req.ReasoningEffort != "none" {
+			out.Thinking.Display = "summarized"
+			if summary != "auto" {
+				is.drop("reasoning.summary(" + summary + "->summarized)")
+			}
+		} else {
+			is.drop("reasoning.summary")
+		}
+	}
 
 	for _, t := range req.Tools {
 		if t.Type != "function" {
 			is.unsupportedField("tools[].type=" + t.Type)
 			continue
 		}
-		if t.Function.Strict != nil {
+		strict := t.Function.Strict
+		if strict != nil && !caps.strictTools {
 			is.drop("tools[].function.strict")
+			strict = nil
 		}
 		schema := t.Function.Parameters
 		if isNull(schema) {
 			schema = json.RawMessage(`{"type":"object","properties":{}}`)
 		}
-		out.Tools = append(out.Tools, AnthropicTool{Name: t.Function.Name, Description: t.Function.Description, InputSchema: schema})
+		out.Tools = append(out.Tools, AnthropicTool{Name: t.Function.Name, Description: t.Function.Description, InputSchema: schema, Strict: strict})
 	}
 	if len(req.ToolChoice) > 0 && !isNull(req.ToolChoice) {
 		var s string
@@ -476,12 +497,14 @@ func ChatToAnthropicRequest(body []byte, upstreamModel string, compat Compat) ([
 			out.ToolChoice = nil
 		}
 	}
-	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(out.Tools) > 0 {
-		if out.ToolChoice == nil {
+	if parallel := req.ParallelToolCalls; parallel != nil && len(out.Tools) > 0 {
+		if out.ToolChoice == nil && !*parallel {
 			out.ToolChoice = &AnthropicChoice{Type: "auto"}
 		}
-		t := true
-		out.ToolChoice.DisableParallelToolUse = &t
+		if out.ToolChoice != nil && out.ToolChoice.Type != "none" {
+			disable := !*parallel
+			out.ToolChoice.DisableParallelToolUse = &disable
+		}
 	}
 
 	if rf, ok := raw["response_format"]; ok && !isNull(rf) {
@@ -593,12 +616,12 @@ func imageSourceFromURL(u string) (*AnthropicSource, error) {
 // AnthropicToChatRequest converts an Anthropic Messages request into an OpenAI
 // Chat request. maxTokensField selects "max_tokens" or "max_completion_tokens".
 func AnthropicToChatRequest(body []byte, upstreamModel, maxTokensField string, compat Compat) ([]byte, []string, error) {
-	return toChatUpstream(anthropicToChatPivot(body, upstreamModel, maxTokensField, compat))
+	return toChatUpstream(anthropicToChatPivot(body, upstreamModel, maxTokensField, compat, nil))
 }
 
 // anthropicToChatPivot is AnthropicToChatRequest leaving tool-result media on
 // the tool messages, for composing with another converter.
-func anthropicToChatPivot(body []byte, upstreamModel, maxTokensField string, compat Compat) ([]byte, []string, error) {
+func anthropicToChatPivot(body []byte, upstreamModel, maxTokensField string, compat Compat, display *string) ([]byte, []string, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, nil, invalid("请求体不是合法的 JSON：%v", err)
@@ -648,9 +671,7 @@ func anthropicToChatPivot(body []byte, upstreamModel, maxTokensField string, com
 			}
 			_ = json.Unmarshal(v, &effort)
 			switch effort {
-			case "low", "medium", "high":
-			case "max":
-				effort = "high"
+			case "low", "medium", "high", "xhigh", "max":
 			default:
 				return nil, nil, invalid("不支持的 output_config.effort %q", effort)
 			}
@@ -659,6 +680,13 @@ func anthropicToChatPivot(body []byte, upstreamModel, maxTokensField string, com
 	thinkingType := ""
 	if req.Thinking != nil {
 		thinkingType = req.Thinking.Type
+		if req.Thinking.Display != "" {
+			if display != nil && (thinkingType == "adaptive" || thinkingType == "enabled") && (req.Thinking.Display == "omitted" || req.Thinking.Display == "summarized") {
+				*display = req.Thinking.Display
+			} else {
+				is.drop("thinking.display")
+			}
+		}
 	}
 	switch thinkingType {
 	case "enabled":
@@ -668,15 +696,39 @@ func anthropicToChatPivot(body []byte, upstreamModel, maxTokensField string, com
 		}
 	case "adaptive":
 		out.ReasoningEffort = "medium"
+		if caps := claudeThinkingFor(req.Model); caps.adaptive && !caps.mediumDefault {
+			out.ReasoningEffort = "high"
+		}
 		if effort != "" {
 			out.ReasoningEffort = effort
 		}
+	case "between_tools":
+		is.drop("thinking.type=between_tools")
 	case "", "disabled":
 		if thinkingType == "" && effort != "" {
 			out.ReasoningEffort = effort
 		}
 	default:
 		is.unsupportedField("thinking.type=" + thinkingType)
+	}
+	if effort != "" && out.ReasoningEffort == "" {
+		is.drop("output_config.effort")
+	}
+	if level := out.ReasoningEffort; level == "max" || level == "xhigh" {
+		model := modelBase(upstreamModel)
+		switch caps := claudeThinkingFor(model); {
+		case strings.HasPrefix(model, "gpt-6-"):
+			// Keep the requested level, as for Responses -> Chat.
+		case caps.adaptive:
+			if !caps.xhigh {
+				out.ReasoningEffort = "max"
+			}
+		default:
+			out.ReasoningEffort = "high"
+		}
+		if level != out.ReasoningEffort {
+			is.drop("output_config.effort(" + level + "->" + out.ReasoningEffort + ")")
+		}
 	}
 
 	if !isNull(req.System) {
@@ -822,7 +874,7 @@ func anthropicToChatPivot(body []byte, upstreamModel, maxTokensField string, com
 		if isNull(schema) {
 			schema = json.RawMessage(`{"type":"object","properties":{}}`)
 		}
-		out.Tools = append(out.Tools, ChatTool{Type: "function", Function: ChatFunction{Name: t.Name, Description: t.Description, Parameters: schema}})
+		out.Tools = append(out.Tools, ChatTool{Type: "function", Function: ChatFunction{Name: t.Name, Description: t.Description, Parameters: schema, Strict: t.Strict}})
 	}
 	if req.ToolChoice != nil {
 		switch req.ToolChoice.Type {
@@ -838,8 +890,8 @@ func anthropicToChatPivot(body []byte, upstreamModel, maxTokensField string, com
 			is.unsupportedField("tool_choice")
 		}
 		dropDanglingChatToolChoice(&out, &is)
-		if d := req.ToolChoice.DisableParallelToolUse; d != nil && *d && len(out.Tools) > 0 {
-			f := false
+		if d := req.ToolChoice.DisableParallelToolUse; d != nil && req.ToolChoice.Type != "none" && len(out.Tools) > 0 {
+			f := !*d
 			out.ParallelToolCalls = &f
 		}
 	}
@@ -969,10 +1021,138 @@ func effortForBudget(budget int64) string {
 	}
 }
 
+// LogEffort records explicit settings only. Never log arbitrary user strings
+// or infer a model's internal reasoning level from its token usage.
+func LogEffort(dialect string, body []byte) string {
+	var level gjson.Result
+	switch dialect {
+	case OpenAIChat:
+		level = gjson.GetBytes(body, "reasoning_effort")
+	case OpenAIResponses:
+		level = gjson.GetBytes(body, "reasoning.effort")
+	case Anthropic:
+		level = gjson.GetBytes(body, "output_config.effort")
+		thinking := gjson.GetBytes(body, "thinking")
+		switch thinking.Get("type").Str {
+		case "disabled":
+			return "disabled"
+		case "between_tools":
+			return "between_tools"
+		case "adaptive":
+			if level.Type == gjson.Null {
+				return "adaptive"
+			}
+		case "enabled":
+			if level.Type == gjson.Null {
+				if budget := thinking.Get("budget_tokens"); budget.Type == gjson.Number && budget.Int() > 0 {
+					return fmt.Sprintf("budget:%d", budget.Int())
+				}
+				return "enabled"
+			}
+		}
+	default:
+		return ""
+	}
+	if level.Type == gjson.Null {
+		return "default"
+	}
+	switch level.Str {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		return level.Str
+	}
+	return "unknown"
+}
+
+// Use the mapped upstream ID, including account-prefixed and dotted IDs.
+func modelBase(model string) string {
+	return strings.ReplaceAll(strings.ToLower(model[strings.LastIndexByte(model, '/')+1:]), ".", "-")
+}
+
+type claudeThinkingCaps struct {
+	defaultOn, strictTools                         bool
+	adaptive, xhigh, strictSampling, mediumDefault bool
+	off                                            string
+}
+
+func claudeThinkingFor(model string) claudeThinkingCaps {
+	m := modelBase(model)
+	matches := func(id string) bool { return m == id || strings.HasPrefix(m, id+"-") }
+	c := claudeThinkingCaps{adaptive: true, xhigh: true, strictSampling: true, off: "disabled", defaultOn: true, strictTools: true}
+	switch {
+	case matches("claude-opus-5-5"):
+		c.mediumDefault, c.off = true, ""
+	case matches("claude-sonnet-5-5"):
+		c.off = "between_tools"
+	case matches("claude-haiku-5-5"):
+		c.mediumDefault = true
+	case matches("claude-fable-5"), matches("claude-mythos-5"):
+		c.off = ""
+	case matches("claude-mythos-preview"):
+		c.xhigh, c.off = false, ""
+	case matches("claude-opus-4-6"), matches("claude-sonnet-4-6"):
+		c.xhigh, c.strictSampling = false, false
+		c.defaultOn = false
+	case matches("claude-opus-4-7"), matches("claude-opus-4-8"):
+		c.defaultOn = false
+	case matches("claude-opus-4-5"), matches("claude-sonnet-4-5"), matches("claude-haiku-4-5"):
+		return claudeThinkingCaps{strictTools: true}
+	case matches("claude-opus-5"), matches("claude-sonnet-5"):
+	default:
+		return claudeThinkingCaps{}
+	}
+	return c
+}
+
+func applyAdaptiveEffort(out *AnthropicRequest, effort string, caps claudeThinkingCaps, is *issues) error {
+	active := effort != "" && effort != "none"
+	if out.Temperature != nil && (caps.strictSampling || (active && *out.Temperature != 1)) {
+		out.Temperature = nil
+		is.drop("temperature(thinking)")
+	}
+	if out.TopP != nil && (caps.strictSampling || active) {
+		out.TopP = nil
+		is.drop("top_p(thinking)")
+	}
+	switch effort {
+	case "":
+		return nil
+	case "none":
+		if caps.off != "" {
+			if caps.off == "between_tools" {
+				is.drop("reasoning_effort(none->between_tools)")
+			}
+			out.Thinking = &AnthropicThinking{Type: caps.off}
+			return nil
+		}
+		is.drop("reasoning_effort(none->adaptive.low)")
+		effort = "low"
+	case "minimal":
+		is.drop("reasoning_effort(minimal->low)")
+		effort = "low"
+	case "xhigh":
+		if !caps.xhigh {
+			is.drop("reasoning_effort(xhigh->max)")
+			effort = "max"
+		}
+	case "low", "medium", "high", "max":
+	default:
+		return invalid("不支持的 reasoning_effort %q", effort)
+	}
+	out.Thinking = &AnthropicThinking{Type: "adaptive"}
+	if out.OutputConfig == nil {
+		out.OutputConfig = map[string]json.RawMessage{}
+	}
+	out.OutputConfig["effort"], _ = json.Marshal(effort)
+	return nil
+}
+
 // applyReasoningEffort enables Anthropic extended thinking for an OpenAI
 // reasoning_effort. Anthropic requires max_tokens > budget and does not accept
 // a custom temperature/top_p with thinking, so those are adjusted and reported.
 func applyReasoningEffort(out *AnthropicRequest, effort string, is *issues) error {
+	if caps := claudeThinkingFor(out.Model); caps.adaptive {
+		return applyAdaptiveEffort(out, effort, caps, is)
+	}
 	// The generic Messages converter uses fixed thinking budgets rather than
 	// model-specific adaptive effort. Clamp higher levels to its highest known
 	// budget and report the approximation instead of rejecting the request or

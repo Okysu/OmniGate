@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import FirstByteBreakdown from './FirstByteBreakdown.vue'
-import type { GatewayKey, RequestLog, User } from '@/lib/types'
+import type { FallbackAttempt, GatewayKey, RequestLog, User } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChevronDown, ChevronRight, RefreshCw, Radio, ScrollText, UserRound, X } from '@lucide/vue'
@@ -49,6 +49,31 @@ const { money } = useCurrency()
 
 const seeAll = computed(() => auth.can('stats.all'))
 const canSeeSubscriptions = computed(() => auth.can('billing.manage'))
+
+const effortLabels: Record<string, string> = {
+  default: '未指定',
+  disabled: '已关闭',
+  enabled: '已开启',
+  adaptive: '自适应',
+  between_tools: '仅工具间思考',
+  unknown: '未知档位',
+}
+
+function effortLabel(value?: string) {
+  if (!value)
+    return '未记录'
+  if (value.startsWith('budget:'))
+    return `预算 ${value.slice(7)} tokens`
+  return effortLabels[value] ?? value
+}
+
+function effortSummary(a?: FallbackAttempt) {
+  if (!a || (!a.requestedEffort && !a.upstreamEffort))
+    return ''
+  if (a.requestedEffort === a.upstreamEffort)
+    return a.requestedEffort === 'default' ? '' : effortLabel(a.requestedEffort)
+  return `${effortLabel(a.requestedEffort)} → ${effortLabel(a.upstreamEffort)}`
+}
 
 /** Served by a fallback model of a route rule (Round 5 `servedModel`). */
 function isFallback(l: RequestLog): l is RequestLog & { servedModel: string } {
@@ -438,6 +463,9 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                         <span class="text-muted-foreground"> → {{ l.upstreamModel }}</span>
                       </template>
                     </span>
+                    <span v-if="effortSummary(l.fallbackPath?.at(-1))" class="text-muted-foreground block text-xs" title="请求档位 → 最后一次尝试的上游档位">
+                      推理 {{ effortSummary(l.fallbackPath?.at(-1)) }}
+                    </span>
                     <Badge
                       v-if="isFallback(l)"
                       variant="outline"
@@ -579,6 +607,14 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                           API Key
                         </dt>
                         <dd>{{ l.keyName ?? '—' }}</dd>
+                        <template v-if="l.fallbackPath?.some(a => a.requestedEffort || a.upstreamEffort)">
+                          <dt class="text-muted-foreground">
+                            推理设置
+                          </dt>
+                          <dd>
+                            客户端 {{ effortLabel(l.fallbackPath[0]?.requestedEffort) }} · 最后一次尝试的上游 {{ effortLabel(l.fallbackPath.at(-1)?.upstreamEffort) }}
+                          </dd>
+                        </template>
                         <dt class="text-muted-foreground">
                           客户端
                         </dt>
@@ -711,6 +747,7 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                           <li v-for="(a, i) in l.fallbackPath" :key="i" class="bg-background flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
                             <span class="text-muted-foreground tabular-nums">#{{ i + 1 }}</span>
                             <span class="font-medium">{{ a.channelName }}</span>
+                            <span v-if="a.upstreamEffort" class="text-muted-foreground">推理 {{ effortLabel(a.upstreamEffort) }}</span>
                             <Badge variant="outline" class="tabular-nums" :class="statusClass(a.statusCode)">
                               {{ a.statusCode || '—' }}
                             </Badge>
