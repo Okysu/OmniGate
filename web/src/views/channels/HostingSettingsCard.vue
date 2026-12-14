@@ -2,9 +2,11 @@
 import type { Channel, ChannelHosting } from '@/lib/types'
 import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
+import FormField from '@/components/FormField.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { errorMessage } from '@/lib/api'
 import { channelsApi } from '@/lib/endpoints'
 
@@ -17,6 +19,29 @@ const busy = ref(false)
 const loaded = ref(false)
 const problem = ref('')
 const recipients = computed(() => (props.channel.shares ?? []).filter(share => share.status !== 'declined' && share.userId !== props.channel.owner.id))
+const prefixOptions = computed(() => {
+  const mappings = props.channel.models ?? []
+  const logicalModels = new Set(mappings.map(mapping => mapping.model))
+  const prefixes = new Set<string>()
+  const encoder = new TextEncoder()
+  for (const { model, upstreamModel } of mappings) {
+    const slash = model.indexOf('/')
+    if (slash <= 0)
+      continue
+    const candidate = model.slice(0, slash)
+    const alias = model.slice(slash + 1)
+    if (/\s/.test(candidate) || encoder.encode(candidate).length > 200 || !alias || alias.includes('/') || logicalModels.has(alias))
+      continue
+    if (upstreamModel.startsWith(`${candidate}/`) && upstreamModel.length > slash + 1)
+      prefixes.add(candidate)
+  }
+  return [...prefixes].sort()
+})
+const selectedPrefix = computed(() =>
+  prefixOptions.value.includes(prefix.value)
+    ? prefix.value
+    : prefixOptions.value.length === 1 ? prefixOptions.value[0] : undefined,
+)
 
 async function load() {
   problem.value = ''
@@ -38,14 +63,14 @@ onMounted(load)
 
 async function save(enabled: boolean) {
   const shareBps = Math.round(Number(rate.value) * 100)
-  if (enabled && (!userId.value || !prefix.value.trim() || rate.value === '' || !Number.isFinite(shareBps) || shareBps < 0 || shareBps > 10000)) {
-    toast.error('请选择托管人、填写账号前缀及 0–100% 的分成比例')
+  if (enabled && (!userId.value || !selectedPrefix.value || rate.value === '' || !Number.isFinite(shareBps) || shareBps < 0 || shareBps > 10000)) {
+    toast.error('请选择托管人和账号前缀，并填写 0–100% 的分成比例')
     return
   }
   busy.value = true
   try {
     await channelsApi.configureHosting(props.channel.id, enabled
-      ? { userId: userId.value, prefix: prefix.value.trim(), shareBps }
+      ? { userId: userId.value, prefix: selectedPrefix.value, shareBps }
       : { userId: null })
     toast.success(enabled ? '托管配置已保存' : '托管已关闭')
     await load()
@@ -76,24 +101,36 @@ async function save(enabled: boolean) {
           {{ current ? `当前公开 ${current.publicModels?.length ?? 0} 个模型` : '未开启托管' }}
         </p>
         <div class="grid gap-3 sm:grid-cols-3">
-          <label class="space-y-1 text-sm">
-            <span>托管人</span>
-            <select v-model="userId" class="border-input bg-background h-9 w-full rounded-md border px-2" required>
-              <option value="">选择共享用户</option>
-              <option v-for="share in recipients" :key="share.userId" :value="share.userId">{{ share.displayName }}</option>
-            </select>
-          </label>
-          <label class="space-y-1 text-sm">
-            <span>账号前缀（不含斜杠）</span>
-            <Input v-model="prefix" required />
-          </label>
-          <label class="space-y-1 text-sm">
-            <span>分成比例（%）</span>
-            <Input v-model="rate" type="number" min="0" max="100" step="0.01" required />
-          </label>
+          <FormField label="托管人" for="hosting-recipient" class="min-w-0">
+            <Select v-model="userId" :disabled="busy || !recipients.length">
+              <SelectTrigger id="hosting-recipient" class="w-full">
+                <SelectValue placeholder="选择共享用户" />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem v-for="share in recipients" :key="share.userId" :value="share.userId">
+                  {{ share.displayName }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </FormField>
+          <FormField label="账号前缀" for="hosting-prefix" class="min-w-0">
+            <Select :model-value="selectedPrefix" :disabled="busy || prefixOptions.length < 2" @update:model-value="value => prefix = String(value ?? '')">
+              <SelectTrigger id="hosting-prefix" class="w-full">
+                <SelectValue :placeholder="prefixOptions.length ? '选择账号前缀' : '模型映射中没有可用前缀'" />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem v-for="option in prefixOptions" :key="option" :value="option">
+                  {{ option }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </FormField>
+          <FormField label="分成比例（%）" for="hosting-rate" class="min-w-0">
+            <Input id="hosting-rate" v-model="rate" type="number" min="0" max="100" step="0.01" required />
+          </FormField>
         </div>
         <div class="flex flex-wrap gap-2">
-          <Button size="sm" type="submit" :disabled="busy || !recipients.length">
+          <Button size="sm" type="submit" :disabled="busy || !userId || !selectedPrefix">
             保存托管配置
           </Button>
           <Button v-if="current" size="sm" type="button" variant="outline" :disabled="busy" @click="save(false)">
