@@ -106,7 +106,7 @@ func TestResponsesResponseConversions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u != (Usage{Input: 15, CacheRead: 5, Output: 7, Reasoning: 3, ReasoningReported:true}) {
+	if u != (Usage{Input: 15, CacheRead: 5, Output: 7, Reasoning: 3, ReasoningReported: true}) {
 		t.Errorf("usage = %+v", u)
 	}
 	var c ChatResponse
