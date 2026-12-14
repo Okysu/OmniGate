@@ -805,7 +805,7 @@ func TestGatewayEffortRetry(t *testing.T) {
 			if req.Reasoning.Effort != "max" {
 				t.Errorf("first effort %q", req.Reasoning.Effort)
 			}
-			http.Error(w, `{"error":{"code":"unsupported_value","param":"reasoning.effort","message":"Unsupported value: 'max'. Supported values are: low, medium, high."}}`, 400)
+			http.Error(w, `{"error":{"code":"unsupported_value","param":"reasoning.effort","message":"Unsupported value: 'max'. Supported values are: low, medium, high."}}`, http.StatusBadRequest)
 			return
 		}
 		if req.Reasoning.Effort != "high" {
@@ -844,12 +844,12 @@ func TestGatewayEffortRetryLimits(t *testing.T) {
 		const rejection = `{"error":{"message":"reasoning.effort must be one of low, medium, high"}}`
 		switch mode.Load().(string) {
 		case "ordinary":
-			http.Error(w, `{"error":{"message":"invalid temperature for model","param":"temperature"}}`, 400)
+			http.Error(w, `{"error":{"message":"invalid temperature for model","param":"temperature"}}`, http.StatusBadRequest)
 		case "twice":
 			if hits.Load() == 1 {
-				http.Error(w, rejection, 422)
+				http.Error(w, rejection, http.StatusUnprocessableEntity)
 			} else {
-				http.Error(w, `{"error":{"message":"reasoning.effort must be one of low, medium"}}`, 400)
+				http.Error(w, `{"error":{"message":"reasoning.effort must be one of low, medium"}}`, http.StatusBadRequest)
 			}
 		case "after-output":
 			w.Header().Set("Content-Type", "text/event-stream")
