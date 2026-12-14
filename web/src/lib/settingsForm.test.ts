@@ -80,6 +80,15 @@ describe('settings form', () => {
     })
   })
 
+  it('defaults the reservation cap to zero and validates its patch', () => {
+    const f = formFromSettings(saved)
+    expect(f.billing.reservationCap).toBe('0')
+    f.billing.reservationCap = '0.2500'
+    expect(buildSectionPatch('billing', f.billing, saved, 1).settings).toEqual({ billing: { reservationCap: '0.25' } })
+    expect(validateSection('billing', { ...f.billing, reservationCap: '-1' })['billing.reservationCap']).toBeDefined()
+    expect(buildResetPatch('billing.reservationCap', 2)).toEqual({ version: 2, settings: { billing: { reservationCap: null } } })
+  })
+
   it('normalises domains and amounts in the patch', () => {
     const f = formFromSettings(saved)
     f.auth.registrationMode = 'restricted'

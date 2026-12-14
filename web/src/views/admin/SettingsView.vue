@@ -501,6 +501,12 @@ const restrictedWithoutDomains = computed(() => form.value.auth.registrationMode
               </template>
             </template>
           </SettingField>
+          <SettingField :label="`对话单次预留上限（${currency?.code ?? '结算币种'}）`" for="set-bill-cap" :source="src('billing.reservationCap')" :error="errors['billing.reservationCap']" :resetting="resetting === 'billing.reservationCap'" :busy="busy" @reset="resetField('billing.reservationCap')">
+            <Input id="set-bill-cap" v-model="form.billing.reservationCap" inputmode="decimal" placeholder="0" class="max-w-60 font-mono tabular-nums" :aria-invalid="!!errors['billing.reservationCap']" />
+            <template #hint>
+              仅限制钱包按量对话的临时预留，0 表示不设上限。固定请求费仍会预留。实际费用按用量结算，上限过低时并发请求可能导致余额为负。
+            </template>
+          </SettingField>
           <SettingField :label="`新用户赠送余额（${currency?.code ?? '结算币种'}）`" for="set-bill-credit" :source="src('billing.signupCredit')" :error="errors['billing.signupCredit']" :resetting="resetting === 'billing.signupCredit'" :busy="busy" @reset="resetField('billing.signupCredit')">
             <div class="relative max-w-60">
               <span class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-sm">{{ currency?.symbol ?? '' }}</span>

@@ -579,6 +579,8 @@ type IncomingShare struct {
 	Status        string     `json:"status"`
 	CreatedAt     time.Time  `json:"createdAt"`
 	RespondedAt   *time.Time `json:"respondedAt"`
+	Hosting       *Hosting   `json:"hosting,omitempty"`
+	modelMaps     []ModelMap
 }
 
 // Incoming returns the pending and accepted shares of userID (pending first,
@@ -620,18 +622,19 @@ func (s *Store) Incoming(ctx context.Context, userID uuid.UUID, channelID *uuid.
 	for i, in := range out {
 		ids[i] = in.ChannelID
 	}
-	mrows, err := s.pool.Query(ctx, `SELECT channel_id, model FROM channel_models WHERE channel_id = ANY($1) ORDER BY channel_id, position, model`, ids)
+	mrows, err := s.pool.Query(ctx, `SELECT channel_id, model, upstream_model FROM channel_models WHERE channel_id = ANY($1) ORDER BY channel_id, position, model`, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer mrows.Close()
 	for mrows.Next() {
 		var id uuid.UUID
-		var m string
-		if err := mrows.Scan(&id, &m); err != nil {
+		var m ModelMap
+		if err := mrows.Scan(&id, &m.Model, &m.UpstreamModel); err != nil {
 			return nil, err
 		}
-		byID[id].Models = append(byID[id].Models, m)
+		byID[id].Models = append(byID[id].Models, m.Model)
+		byID[id].modelMaps = append(byID[id].modelMaps, m)
 	}
 	return out, mrows.Err()
 }
@@ -669,6 +672,11 @@ func (s *Store) Respond(ctx context.Context, channelID, userID uuid.UUID, from, 
 		if _, err := tx.Exec(ctx, `UPDATE channel_shares SET status = $3, responded_at = $4 WHERE channel_id = $1 AND user_id = $2`,
 			channelID, userID, to, time.Now().UTC()); err != nil {
 			return err
+		}
+		if to == ShareDeclined {
+			if _, err := tx.Exec(ctx, `UPDATE channel_hosting SET public_models='[]', version=$3 WHERE channel_id=$1 AND user_id=$2`, channelID, userID, uuid.New()); err != nil {
+				return err
+			}
 		}
 		changed = true
 		return after(tx, ref)

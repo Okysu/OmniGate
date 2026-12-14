@@ -220,7 +220,13 @@ export interface AdminUserKey {
 export interface AdminUserDetail {
   user: User & { disabledReason: string | null, disabledUntil: string | null, lastLoginAt: string | null }
   identities: AdminUserIdentity[]
-  wallet: { balance: string, reserved: string } | null
+  wallet: {
+    balance: string
+    reserved: string
+    available?: string
+    reservations?: { requestId: string, model: string, amount: string, createdAt: string, expiresAt: string }[]
+    hasMoreReservations?: boolean
+  } | null
   /** Newest 20. */
   subscriptions: Subscription[]
   keys: AdminUserKey[]
@@ -419,6 +425,16 @@ export interface IncomingShare {
   status: Exclude<ShareStatus, 'declined'>
   createdAt: string
   respondedAt: string | null
+  hosting?: ChannelHosting
+}
+
+export interface ChannelHosting {
+  userId: string
+  prefix: string
+  shareBps: number
+  version: string
+  publicModels: string[] | null
+  availableModels?: string[]
 }
 
 /** Per-channel alert settings (phase6-api.md §5). */
@@ -1936,6 +1952,7 @@ export interface SystemSettings {
   }
   billing: {
     enforce: boolean
+    reservationCap?: string
     signupCredit: string
     /** phase15 §4.1: referral rebates (absent on older backends → off / "10" / "0"). */
     referralEnabled?: boolean

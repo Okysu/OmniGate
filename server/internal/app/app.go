@@ -200,7 +200,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 	}
 	// Build the gateway with control enabled for every data-plane transport.
 	gw := gateway.New(keySvc, reg, prices, gatewayBilling(bill, opts), subs, logs, log, gateway.Options{UserAgent: ua, Limits: r5.settings, Routes: r5.routes,
-		Usage: r7.limits, Journal: jrn, Affinity: r5.affinity, Account: accountSource{bill: bill, subs: subs}, Control: ctl})
+		Usage: r7.limits, Journal: jrn, Affinity: r5.affinity, Account: accountSource{bill: bill, subs: subs}, Control: ctl, CreditHosting: bill.CreditHosting})
 	ctl.ReviewModels = gw.ControlReviewModels
 	ctl.OnReview = gw.ControlReview
 	handleJournal(jrn, gw, logs)

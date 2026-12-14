@@ -395,10 +395,13 @@ func (h *Handler) platformModels(w http.ResponseWriter, r *http.Request) {
 	}
 	byModel := map[string]*served{}
 	for _, rt := range h.channels.Active() {
-		if !rt.PlatformOwned() || rt.Scope != authz.ScopeGlobal {
+		if !rt.PlatformOwned() {
 			continue
 		}
 		for _, m := range rt.ModelNames() {
+			if rt.Scope != authz.ScopeGlobal && rt.HostingFor(m) == nil {
+				continue
+			}
 			s := byModel[m]
 			if s == nil {
 				s = &served{}
@@ -436,11 +439,11 @@ func (h *Handler) myModels(w http.ResponseWriter, r *http.Request) {
 	user := auth.PrincipalFrom(ctx).UserID
 	byModel := map[string]*served{}
 	for _, rt := range h.channels.Active() {
-		if !rt.UsableBy(user) {
-			continue
-		}
 		tier := rt.TierFor(user)
 		for _, m := range rt.ModelNames() {
+			if !rt.UsableBy(user) && rt.HostingFor(m) == nil {
+				continue
+			}
 			s := byModel[m]
 			if s == nil {
 				s = &served{}

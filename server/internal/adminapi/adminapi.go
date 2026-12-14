@@ -491,8 +491,55 @@ type Detail struct {
 
 // WalletSummary is the wallet part of the detail (null when none exists).
 type WalletSummary struct {
-	Balance  string `json:"balance"`
-	Reserved string `json:"reserved"`
+	Balance             string               `json:"balance"`
+	Reserved            string               `json:"reserved"`
+	Available           string               `json:"available"`
+	Reservations        []ReservationSummary `json:"reservations,omitempty"`
+	HasMoreReservations bool                 `json:"hasMoreReservations,omitempty"`
+}
+
+type ReservationSummary struct {
+	RequestID string    `json:"requestId"`
+	Model     string    `json:"model"`
+	Amount    string    `json:"amount"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// Read the balance and active holds in one snapshot, including during settlement.
+func (h *Handler) walletSummary(ctx context.Context, id uuid.UUID) (*WalletSummary, error) {
+	actor := auth.PrincipalFrom(ctx)
+	canView := actor != nil && actor.Can(authz.BillingManage)
+	const limit = 20
+	rows, err := h.Pool.Query(ctx, `SELECT w.balance_nano,w.reserved_nano,
+		COALESCE(r.request_id,''),COALESCE(r.model,''),COALESCE(r.amount_nano,0),
+		COALESCE(r.created_at,w.updated_at),COALESCE(r.expires_at,w.updated_at)
+		FROM wallets w LEFT JOIN reservations r ON r.wallet_id=w.id AND $2
+		WHERE w.user_id=$1 ORDER BY r.created_at DESC,r.request_id LIMIT $3`, id, canView, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var wallet *WalletSummary
+	for rows.Next() {
+		var bal, res, amount int64
+		var item ReservationSummary
+		if err := rows.Scan(&bal, &res, &item.RequestID, &item.Model, &amount, &item.CreatedAt, &item.ExpiresAt); err != nil {
+			return nil, err
+		}
+		if wallet == nil {
+			wallet = &WalletSummary{Balance: money.Amount(bal).String(), Reserved: money.Amount(res).String(), Available: money.Amount(bal - res).String()}
+		}
+		if item.RequestID != "" {
+			if len(wallet.Reservations) == limit {
+				wallet.HasMoreReservations = true
+				break
+			}
+			item.Amount = money.Amount(amount).String()
+			wallet.Reservations = append(wallet.Reservations, item)
+		}
+	}
+	return wallet, rows.Err()
 }
 
 func (h *Handler) getUser(w http.ResponseWriter, r *http.Request) {
@@ -518,11 +565,7 @@ func (h *Handler) detail(ctx context.Context, id uuid.UUID) (*Detail, error) {
 	if d.Identities, err = h.users.IdentityDetails(ctx, id); err != nil {
 		return nil, err
 	}
-	var bal, res int64
-	switch err := h.Pool.QueryRow(ctx, `SELECT balance_nano, reserved_nano FROM wallets WHERE user_id = $1`, id).Scan(&bal, &res); {
-	case err == nil:
-		d.Wallet = &WalletSummary{Balance: money.Amount(bal).String(), Reserved: money.Amount(res).String()}
-	case !db.IsNoRows(err):
+	if d.Wallet, err = h.walletSummary(ctx, id); err != nil {
 		return nil, err
 	}
 	if d.Subscriptions, err = h.Subscriptions.Recent(ctx, id, detailSubs); err != nil {

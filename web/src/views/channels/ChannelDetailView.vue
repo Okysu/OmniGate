@@ -12,6 +12,7 @@ import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import ChannelBadges from '@/components/plugin-ui/ChannelBadges.vue'
 import UiContributionCard from '@/components/plugin-ui/UiContributionCard.vue'
+import HostingSettingsCard from './HostingSettingsCard.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -309,6 +310,7 @@ const HEALTH_CLASSES: Record<string, string> = {
 
         <!-- 概览 -->
         <TabsContent value="overview" class="space-y-4 pt-2">
+          <HostingSettingsCard v-if="full?.scope === 'shared' && auth.user?.role === 'system_admin'" :key="full.id" :channel="full" />
           <div class="grid gap-4 lg:grid-cols-2">
             <Card>
               <CardHeader>

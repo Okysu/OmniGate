@@ -55,7 +55,7 @@ type Quota interface {
 // Billing is implemented by internal/billing.Service. SettleUsage runs
 // record (the usage counters) in the settlement transaction.
 type Billing interface {
-	Reserve(ctx context.Context, userID uuid.UUID, requestID string, estimate money.Amount) error
+	ReserveModel(ctx context.Context, userID uuid.UUID, requestID, model string, estimate money.Amount) error
 	SettleUsage(ctx context.Context, userID uuid.UUID, requestID string, charge money.Amount, record func(context.Context, db.Querier) error) error
 }
 
@@ -64,15 +64,17 @@ type Billing interface {
 type Limits interface {
 	GatewayMaxAttempts(ctx context.Context) int
 	GatewayRetryOn(ctx context.Context) []string
+	ReservationCap(ctx context.Context) money.Amount
 }
 
 type Options struct {
-	Control      *control.Service
-	UserAgent    string
-	MaxBodyBytes int64         // request body limit (default 32 MiB)
-	MaxAttempts  int           // upstream attempts per request (default 3; Limits wins when set)
-	StreamIdle   time.Duration // abort a stream after this long without data (default 5m)
-	MaxRespBytes int64         // non-streaming upstream body limit (default 64 MiB)
+	CreditHosting func(context.Context, string, uuid.UUID, uuid.UUID, int, bool) error
+	Control       *control.Service
+	UserAgent     string
+	MaxBodyBytes  int64         // request body limit (default 32 MiB)
+	MaxAttempts   int           // upstream attempts per request (default 3; Limits wins when set)
+	StreamIdle    time.Duration // abort a stream after this long without data (default 5m)
+	MaxRespBytes  int64         // non-streaming upstream body limit (default 64 MiB)
 	// MaxImageBodyBytes is the image endpoint request body limit (default 64 MiB).
 	MaxImageBodyBytes int64
 	// Limits reads maxAttempts from system settings (optional).
@@ -98,6 +100,7 @@ type Gateway struct {
 	reg         *channel.Registry
 	prices      *pricing.Service
 	billing     Billing
+	holds       holdHistory
 	quota       Quota
 	logs        *requestlog.Writer
 	log         *slog.Logger
@@ -566,6 +569,7 @@ func (g *Gateway) rank(ctx context.Context, cands []routeCand, rule *routing.Rul
 
 // reqState carries everything about one gateway request.
 type reqState struct {
+	hosting        *channel.Hosting
 	timing         timingPoint
 	firstByte      timingPoint
 	upstreamTTFB   time.Duration
@@ -1204,6 +1208,15 @@ func (g *Gateway) admit(r *http.Request, st *reqState, model string) *protocol.G
 				g.log.WarnContext(ctx, "balance estimate failed", "model", model, "err", err)
 				return protocol.NewError(protocol.ErrInvalidRequest, "the requested usage is too large to be priced; lower max_tokens or the request size")
 			}
+			if chatHold(st.dialect) {
+				text, media := protocol.ReservationInput(st.body, st.dialect)
+				usage := g.holds.estimate(st.holdKey(model), st.start, text, media, est.Output)
+				var capAmount money.Amount
+				if g.opts.Limits != nil {
+					capAmount = g.opts.Limits.ReservationCap(ctx)
+				}
+				estimate = adjustedHold(sell, st.start, st.groupMultiplier(), usage, estimate, capAmount)
+			}
 			if remaining != nil {
 				// Like the wallet, the hold never exceeds what the limit has left.
 				estimate = min(estimate, *remaining)
@@ -1213,7 +1226,7 @@ func (g *Gateway) admit(r *http.Request, st *reqState, model string) *protocol.G
 			// the estimate (an estimate of 0, e.g. a per-minute audio price or
 			// an output-only price without max_tokens, still needs a balance).
 			// Reserve holds min(estimate, available); not enforced, it is a no-op.
-			if err := g.billing.Reserve(ctx, a.UserID, st.entry.RequestID, max(estimate, 0)); err != nil {
+			if err := g.billing.ReserveModel(ctx, a.UserID, st.entry.RequestID, model, max(estimate, 0)); err != nil {
 				if apperr.As(err).Code == "insufficient_balance" {
 					return protocol.NewError(protocol.ErrInsufficientBalance, "insufficient balance; please top up or redeem a code")
 				}
@@ -1250,6 +1263,7 @@ func (st *reqState) buildBody(rt *channel.Runtime, upDialect, upstreamModel stri
 // attempt tries one channel. It returns (nil, _) on success, or the error and
 // its retry class (routing.Retry*; "" = another channel must not be tried).
 func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, rt *channel.Runtime, tier channel.Tier) (*protocol.GatewayError, string) {
+	st.hosting = rt.HostingFor(st.info.Model)
 	if rt.Plugin != nil && rt.Plugin.CustomProtocol() {
 		return g.attemptCustom(w, r, st, rt, tier) // custom.go
 	}
@@ -1794,6 +1808,9 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 		g.logs.Add(e)
 		return
 	}
+	if succeeded && e.StatusCode >= 200 && e.StatusCode < 300 && e.Charge > 0 && st.auth != nil && chatHold(st.dialect) {
+		g.holds.observe(st.holdKey(served), time.Now(), e.Usage)
+	}
 	g.settle(st, e.Charge, e.SellPriceID != nil || st.reserved, nil)
 	g.logs.Add(e)
 }
@@ -1818,6 +1835,10 @@ func (g *Gateway) settle(st *reqState, charge money.Amount, wallet bool, quota *
 		return
 	}
 	s := &Settlement{RequestID: st.entry.RequestID, UserID: st.auth.UserID, Wallet: wallet, Charge: charge, Quota: quota}
+	if h := st.hosting; h != nil && h.ShareBPS > 0 && st.entry.ChannelID != nil &&
+		(charge > 0 || quota != nil && quota.Charge > 0) {
+		s.Hosting = &hostingCredit{ChannelID: *st.entry.ChannelID, UserID: h.UserID, ShareBPS: h.ShareBPS, Quota: quota != nil}
+	}
 	if rec != nil {
 		s.Increments = rec.Increments()
 	}

@@ -24,6 +24,7 @@ import type {
   CapabilityResult,
   CatalogPlan,
   ChannelCapabilities,
+  ChannelHosting,
   ImportResult,
   IncomingShare,
   MeterOption,
@@ -208,6 +209,12 @@ export const channelsApi = {
   list: (params: ListChannelsParams, signal?: AbortSignal) =>
     api.get<Paginated<ChannelView>>('/api/channels', { query: { ...params }, signal }),
   get: (id: string) => api.get<ChannelView>(`/api/channels/${enc(id)}`),
+  hosting: (id: string) =>
+    api.get<{ hosting: ChannelHosting | null }>(`/api/channels/${enc(id)}/hosting`),
+  configureHosting: (id: string, body: { userId: string | null, prefix?: string, shareBps?: number }) =>
+    api.put<void>(`/api/channels/${enc(id)}/hosting`, body),
+  publishHosting: (id: string, body: { version: string, publicModels: string[] }) =>
+    api.put<void>(`/api/channels/${enc(id)}/hosting/publication`, body),
   create: (input: ChannelInput) => api.post<Channel>('/api/channels', input),
   update: (id: string, input: ChannelInput) => api.patch<Channel>(`/api/channels/${enc(id)}`, input),
   remove: (id: string) => api.delete(`/api/channels/${enc(id)}`),

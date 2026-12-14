@@ -116,6 +116,7 @@ interface SystemSettings {
   billing: {
     enforce: boolean                 // 原 billing.enforce
     signupCredit: string             // 新用户首次登录时赠送的余额，默认 "0"
+    reservationCap: string           // 对话单次钱包预留上限，默认 "0" 不额外设限
   }
   gateway: {
     maxAttempts: number              // 1–5，默认 3
@@ -139,6 +140,9 @@ interface SystemSettings {
   1,000,000 token 计，无法计价（金额溢出）的请求返回 `400 invalid_request`；预留额 = 按售价估算的
   （输入 token 估算 + 请求中的 `max_tokens`，未提供时不计输出；embeddings 同样不计输出）费用，**不超过可用余额**，估算超过余额不会拒绝。
   结算按实际用量（余额最多因进行中的请求变为负数）。原计划的 `gateway.defaultOutputTokens` 设置已取消。
+- Chat、Responses、Anthropic Messages 的钱包预留在原始估价通过溢出检查后调整。大幅内嵌图片每张暂估 4096 token，内嵌音频每 64 个 Base64 字符暂估 1 token，最低 4096，均以原字节估算为上限。普通文本保持原估算。
+- 同一进程按用户、Key 和模型保留最近 8 笔成功的钱包调用用量，最多 4096 组，不保存请求内容。30 分钟内至少有 4 笔真实用量时，读缓存估算取最少命中量且不超过文本估算的一半。输出预留按最近最大输出的 2 倍与 4096 中较大值封顶，不超过请求的输出上限。未指定输出上限时仍不预留输出费用。
+- `billing.reservationCap` 适用于上述三种对话接口，设为正数可限制单次预留，固定请求费仍需预留。可用余额、Key 和用户组剩余消费限额仍生效。该设置不限制实际结算或模型输出，设置过低会增加并发透支风险。
 
 ## 4. 实现差异
 

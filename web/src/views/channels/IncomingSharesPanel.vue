@@ -15,6 +15,7 @@ import { formatDateTime, formatRelative } from '@/lib/format'
 import { CHANNEL_TYPE_LABELS } from '@/lib/labels'
 import { SHARE_STATUS_CLASSES, SHARE_STATUS_LABELS, splitIncoming } from '@/lib/shares'
 import { useChannelSharesStore } from '@/stores/channelShares'
+import HostingPublication from './HostingPublication.vue'
 
 /**
  * "共享给我的" (phase5-api.md §5.3 / §5.6): invitations to accept or decline and accepted
@@ -153,6 +154,7 @@ async function confirm() {
                     等 {{ item.models.length }} 个模型
                   </span>
                 </div>
+                <HostingPublication v-if="item.status === 'accepted' && item.hosting" :key="item.hosting.version" :item="item" :hosting="item.hosting" @changed="store.load" />
               </div>
               <div class="flex shrink-0 gap-2">
                 <template v-if="item.status === 'pending'">

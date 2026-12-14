@@ -985,7 +985,7 @@ paths:
                     - { provider: github, login: bob, email: bob@example.com }
                 identities:
                   - { provider: github, subject: "1002", email: bob@example.com, createdAt: "2026-10-01T08:00:00Z" }
-                wallet: { balance: "12.5", reserved: "0" }
+                wallet: { balance: "12.5", reserved: "0", available: "12.5" }
                 subscriptions: []
                 keys:
                   - { id: 0192f0c6-0000-7000-8000-000000000001, name: laptop, prefix: og-AbCdEfGhI…, status: disabled, lastUsedAt: "2026-10-07T11:59:00Z", createdAt: "2026-10-02T08:00:00Z" }
@@ -8613,12 +8613,29 @@ components:
         wallet:
           type: [object, "null"]
           description: 钱包余额与预留额；用户还没有钱包记录时为 null
-          required: [balance, reserved]
+          required: [balance, reserved, available]
           properties:
             balance:
               $ref: "#/components/schemas/Money"
             reserved:
               $ref: "#/components/schemas/Money"
+            available:
+              $ref: "#/components/schemas/Money"
+            hasMoreReservations:
+              type: boolean
+            reservations:
+              type: array
+              maxItems: 20
+              description: 仅 billing.manage 可查看，按预留时间倒序
+              items:
+                type: object
+                required: [requestId, model, amount, createdAt, expiresAt]
+                properties:
+                  requestId: { type: string }
+                  model: { type: string, description: 预留时的模型，旧记录可能为空 }
+                  amount: { $ref: "#/components/schemas/Money" }
+                  createdAt: { type: string, format: date-time }
+                  expiresAt: { type: string, format: date-time }
         subscriptions:
           type: array
           maxItems: 20
@@ -12993,12 +13010,15 @@ components:
               description: restricted 模式下允许的（已验证）邮箱域名；默认取 `OMNIGATE_AUTH_ALLOWED_EMAIL_DOMAINS`
         billing:
           type: object
-          required: [enforce, signupCredit]
+          required: [enforce, signupCredit, reservationCap]
           properties:
             enforce:
               type: boolean
               default: false
               description: 原 `billing.enforce`（`/api/admin/billing/settings` 为其别名）
+            reservationCap:
+              $ref: "#/components/schemas/Money"
+              description: 对话钱包单次预留上限，默认 0 不设上限。固定请求费仍预留，实际费用按用量结算。
             signupCredit:
               $ref: "#/components/schemas/Money"
               description: 新用户首次登录时赠送的余额（ledger `grant` / `signup`），默认 `"0"`
@@ -13153,6 +13173,7 @@ components:
           additionalProperties: false
           properties:
             enforce: { type: [boolean, "null"] }
+            reservationCap: { type: [string, "null"] }
             signupCredit: { type: [string, "null"] }
             referralEnabled: { type: [boolean, "null"] }
             referralRate: { type: [string, "null"] }

@@ -19,7 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useCurrency } from '@/composables/useCurrency'
 import { errorMessage } from '@/lib/api'
 import { adminApi, fetchAllPlans } from '@/lib/endpoints'
-import { formatCompact, formatDateTime, formatNumber, formatRelative, ROLE_LABELS, ROLES, STATUS_LABELS } from '@/lib/format'
+import { formatCompact, formatDateTime, formatMs, formatNumber, formatRelative, ROLE_LABELS, ROLES, STATUS_LABELS } from '@/lib/format'
 import { limitParts, multiplierLabel, normalizeLimits } from '@/lib/groups'
 import { isAbortError } from '@/lib/query'
 import { sortSubscriptions } from '@/lib/quota'
@@ -47,6 +47,7 @@ const notificationOpen = ref(false)
 const canBilling = computed(() => auth.can('billing.manage'))
 
 const detail = ref<AdminUserDetail | null>(null)
+const snapshotTime = ref(0)
 const loading = ref(false)
 const loadError = ref<unknown>(null)
 let controller: AbortController | null = null
@@ -62,8 +63,10 @@ async function load() {
   loadError.value = null
   try {
     const res = await adminApi.getUser(id, ctrl.signal)
-    if (props.userId === id)
+    if (props.userId === id && controller === ctrl) {
+      snapshotTime.value = Date.now()
       detail.value = res
+    }
   }
   catch (err) {
     if (!isAbortError(err))
@@ -362,7 +365,7 @@ function onGranted(s: Subscription, renewed: boolean) {
                   调整余额
                 </Button>
               </div>
-              <dl v-if="detail.wallet" class="grid grid-cols-2 gap-3">
+              <dl v-if="detail.wallet" class="grid grid-cols-2 gap-3" :class="{ 'sm:grid-cols-3': detail.wallet.available != null }">
                 <div class="bg-muted/40 rounded-lg border p-3">
                   <dt class="text-muted-foreground text-xs">
                     余额
@@ -379,10 +382,38 @@ function onGranted(s: Subscription, renewed: boolean) {
                     {{ money(detail.wallet.reserved) }}
                   </dd>
                 </div>
+                <div v-if="detail.wallet.available != null" class="bg-muted/40 rounded-lg border p-3">
+                  <dt class="text-muted-foreground text-xs">
+                    可用余额
+                  </dt>
+                  <dd class="mt-1 text-lg font-semibold tabular-nums">
+                    {{ money(detail.wallet.available) }}
+                  </dd>
+                </div>
               </dl>
               <p v-else class="text-muted-foreground rounded-lg border border-dashed p-3 text-sm">
                 尚未创建钱包（首次计费或调整余额时自动创建）。
               </p>
+              <details v-if="canBilling && detail.wallet?.reservations?.length" class="rounded-lg border text-xs" open>
+                <summary class="cursor-pointer px-3 py-2 font-medium">
+                  预留明细（{{ detail.wallet.hasMoreReservations ? '最近 20 笔' : `${detail.wallet.reservations.length} 笔` }}）
+                </summary>
+                <ul class="divide-y border-t">
+                  <li v-for="item in detail.wallet.reservations" :key="item.requestId" class="space-y-1 px-3 py-2">
+                    <div class="flex items-center justify-between gap-2 font-medium">
+                      <span class="break-all">{{ item.model || '未记录模型' }}</span>
+                      <span class="tabular-nums" :title="item.amount">{{ money(item.amount) }}</span>
+                    </div>
+                    <div class="text-muted-foreground flex items-center gap-1">
+                      <span class="break-all font-mono">{{ item.requestId }}</span>
+                      <CopyButton :value="item.requestId" label="复制请求 ID" class="shrink-0" />
+                    </div>
+                    <p class="text-muted-foreground" :title="formatDateTime(item.createdAt)">
+                      查询时已预留 {{ formatMs(Math.max(0, snapshotTime - Date.parse(item.createdAt))) }} · {{ formatDateTime(item.expiresAt) }} 到期
+                    </p>
+                  </li>
+                </ul>
+              </details>
             </section>
 
             <!-- 会话 -->

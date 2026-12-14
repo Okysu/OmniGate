@@ -14,7 +14,7 @@ export const SECTIONS: SettingsSection[] = ['site', 'auth', 'billing', 'gateway'
 export const SECTION_FIELDS: Record<SettingsSection, string[]> = {
   site: ['name', 'announcement', 'landingEnabled', 'docsUrl', 'publicModelPlaza'],
   auth: ['registrationMode', 'allowedEmailDomains'],
-  billing: ['enforce', 'signupCredit', 'referralEnabled', 'referralRate', 'referralMinRecharge'],
+  billing: ['enforce', 'reservationCap', 'signupCredit', 'referralEnabled', 'referralRate', 'referralMinRecharge'],
   gateway: ['maxAttempts', 'retryOn', 'logRetentionDays'],
   notifications: ['smtp.host', 'smtp.port', 'smtp.security', 'smtp.username', 'smtp.password', 'smtp.from', 'enabled', 'emailRateLimitPerHour'],
 }
@@ -36,6 +36,7 @@ export const FIELD_LABELS: Record<string, string> = {
   'auth.registrationMode': '注册模式',
   'auth.allowedEmailDomains': '允许的邮箱域名',
   'billing.enforce': '余额强制',
+  'billing.reservationCap': '对话单次预留上限',
   'billing.signupCredit': '新用户赠送余额',
   'billing.referralEnabled': '邀请返利',
   'billing.referralRate': '返利比例',
@@ -119,7 +120,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
 export const DEFAULT_SETTINGS: SystemSettings = {
   site: { name: 'OmniGate', announcement: '', landingEnabled: true, docsUrl: '', publicModelPlaza: true },
   auth: { registrationMode: 'restricted', allowedEmailDomains: [] },
-  billing: { enforce: false, signupCredit: '0', referralEnabled: false, referralRate: '10', referralMinRecharge: '0' },
+  billing: { enforce: false, reservationCap: '0', signupCredit: '0', referralEnabled: false, referralRate: '10', referralMinRecharge: '0' },
   gateway: { maxAttempts: 3, logRetentionDays: 90, retryOn: [...DEFAULT_RETRY_ON] },
   notifications: DEFAULT_NOTIFICATION_SETTINGS,
 }
@@ -144,7 +145,7 @@ export interface NotificationsForm {
 export interface SettingsForm {
   site: { name: string, announcement: string, landingEnabled: boolean, docsUrl: string, publicModelPlaza: boolean }
   auth: { registrationMode: RegistrationMode, allowedEmailDomains: string[] }
-  billing: { enforce: boolean, signupCredit: string, referralEnabled: boolean, referralRate: string, referralMinRecharge: string }
+  billing: { enforce: boolean, reservationCap: string, signupCredit: string, referralEnabled: boolean, referralRate: string, referralMinRecharge: string }
   gateway: { maxAttempts: number | string, logRetentionDays: number | string, retryOn: RetryOn[] }
   notifications: NotificationsForm
 }
@@ -177,6 +178,7 @@ export function formFromSettings(s: SystemSettings): SettingsForm {
     // referral*: absent on older backends → contract defaults (phase15 §4.1).
     billing: {
       enforce: !!s.billing.enforce,
+      reservationCap: s.billing.reservationCap ?? '0',
       signupCredit: s.billing.signupCredit ?? '0',
       referralEnabled: !!s.billing.referralEnabled,
       referralRate: s.billing.referralRate ?? '10',
@@ -240,6 +242,7 @@ export function normalizeSection<S extends SettingsSection>(section: S, f: Setti
       const v = f as SettingsForm['billing']
       return {
         enforce: v.enforce,
+        reservationCap: canonicalAmount(v.reservationCap),
         signupCredit: canonicalAmount(v.signupCredit),
         referralEnabled: v.referralEnabled,
         referralRate: canonicalAmount(v.referralRate),
@@ -378,6 +381,8 @@ export function validateSection<S extends SettingsSection>(section: S, f: Settin
   }
   else if (section === 'billing') {
     const v = f as SettingsForm['billing']
+    if (!isValidAmount(v.reservationCap.trim()))
+      e['billing.reservationCap'] = '请输入不小于 0 的金额（最多 9 位小数）'
     if (!isValidAmount(v.signupCredit.trim()))
       e['billing.signupCredit'] = '请输入不小于 0 的金额（最多 9 位小数）'
     const rate = v.referralRate.trim()

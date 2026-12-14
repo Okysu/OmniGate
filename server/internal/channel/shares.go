@@ -3,6 +3,7 @@ package channel
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -45,7 +46,25 @@ func (s *Service) invited(ctx context.Context, c *Channel) {
 
 // IncomingShares lists the pending and accepted shares of the caller.
 func (s *Service) IncomingShares(ctx context.Context, p *authz.Principal) ([]*IncomingShare, error) {
-	return s.store.Incoming(ctx, p.UserID, nil)
+	items, err := s.store.Incoming(ctx, p.UserID, nil)
+	if err != nil || len(items) == 0 {
+		return items, err
+	}
+	entries, err := s.store.hosting(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		if cfg := entries[item.ChannelID]; cfg != nil && cfg.UserID == p.UserID {
+			item.Hosting = cfg
+			for _, model := range item.modelMaps {
+				if alias := hostedAlias(cfg.Prefix, model); alias != "" && !slices.Contains(item.Models, alias) {
+					cfg.AvailableModels = append(cfg.AvailableModels, model.Model)
+				}
+			}
+		}
+	}
+	return items, nil
 }
 
 // AcceptShare accepts a pending invitation (idempotent for accepted shares).
@@ -53,14 +72,16 @@ func (s *Service) AcceptShare(ctx context.Context, p *authz.Principal, channelID
 	if err := s.respond(ctx, p, channelID, SharePending, ShareAccepted, "channel.share_accept", meta); err != nil {
 		return nil, err
 	}
-	list, err := s.store.Incoming(ctx, p.UserID, &channelID)
+	list, err := s.IncomingShares(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	if len(list) == 0 {
-		return nil, apperr.NotFound("共享")
+	for _, item := range list {
+		if item.ChannelID == channelID {
+			return item, nil
+		}
 	}
-	return list[0], nil
+	return nil, apperr.NotFound("共享")
 }
 
 // DeclineShare declines a pending invitation.

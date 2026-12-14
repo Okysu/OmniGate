@@ -32,6 +32,7 @@ type Runtime struct {
 	Plugin   *plugin.Loaded
 	shared   map[uuid.UUID]bool
 	upstream map[string]string
+	hosted   map[string]*Hosting
 	// platform is set when the owner is a platform administrator
 	// (system_admin or channel_admin) at the time of the snapshot.
 	platform bool
@@ -454,6 +455,10 @@ func (g *Registry) Reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	hosting, err := g.store.hosting(ctx)
+	if err != nil {
+		return err
+	}
 	all := make([]*Runtime, 0, len(rows))
 	byID := make(map[uuid.UUID]*Runtime, len(rows))
 	for _, row := range rows {
@@ -481,6 +486,7 @@ func (g *Registry) Reload(ctx context.Context) error {
 		for _, m := range row.Models {
 			rt.upstream[m.Model] = m.UpstreamModel
 		}
+		rt.addHostedModels(hosting[row.ID])
 		rt.platform = IsPlatformRole(identity.Role(row.OwnerRole))
 		ownerCanManage := (&authz.Principal{Role: identity.Role(row.OwnerRole)}).Can(authz.ChannelsManage)
 		rt.AllowPrivate = g.opts.AllowPrivateNetwork && ownerCanManage
@@ -535,7 +541,7 @@ func (g *Registry) Candidates(userID uuid.UUID, model string, allowed []uuid.UUI
 	defer g.mu.RUnlock()
 	var out []*Runtime
 	for _, rt := range g.all {
-		if _, ok := rt.upstream[model]; !ok || !rt.UsableBy(userID) || !g.pluginEnabled(rt) {
+		if _, ok := rt.upstream[model]; !ok || (rt.HostingFor(model) == nil && !rt.UsableBy(userID)) || !g.pluginEnabled(rt) {
 			continue
 		}
 		if len(allowed) > 0 && !slices.Contains(allowed, rt.ID) {
@@ -553,11 +559,13 @@ func (g *Registry) Models(userID uuid.UUID, allowed []uuid.UUID) map[string]int 
 	defer g.mu.RUnlock()
 	out := map[string]int{}
 	for _, rt := range g.all {
-		if !rt.UsableBy(userID) || !g.pluginEnabled(rt) || (len(allowed) > 0 && !slices.Contains(allowed, rt.ID)) {
+		if !g.pluginEnabled(rt) || (len(allowed) > 0 && !slices.Contains(allowed, rt.ID)) {
 			continue
 		}
 		for m := range rt.upstream {
-			out[m]++
+			if rt.UsableBy(userID) || rt.HostingFor(m) != nil {
+				out[m]++
+			}
 		}
 	}
 	return out

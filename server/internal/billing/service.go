@@ -483,6 +483,11 @@ func (s *Service) GrantSignupCredit(ctx context.Context, actor Actor, amount mon
 // reason to reject (settlement charges the actual cost and may drive the
 // balance negative). Reserving the same requestID twice is a no-op.
 func (s *Service) Reserve(ctx context.Context, userID uuid.UUID, requestID string, estimate money.Amount) error {
+	return s.ReserveModel(ctx, userID, requestID, "", estimate)
+}
+
+// ReserveModel records the model at admission. A later fallback may serve another model.
+func (s *Service) ReserveModel(ctx context.Context, userID uuid.UUID, requestID, model string, estimate money.Amount) error {
 	enforce, err := s.Enforced(ctx)
 	if err != nil || !enforce {
 		return err
@@ -514,8 +519,8 @@ func (s *Service) Reserve(ctx context.Context, userID uuid.UUID, requestID strin
 			return nil
 		}
 		now := s.now()
-		if _, err := tx.Exec(ctx, `INSERT INTO reservations (request_id, wallet_id, amount_nano, created_at, expires_at)
-			VALUES ($1, $2, $3, $4, $5)`, requestID, w.id, int64(estimate), now, now.Add(s.ReservationTTL)); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO reservations (request_id, wallet_id, amount_nano, created_at, expires_at, model)
+			VALUES ($1, $2, $3, $4, $5, $6)`, requestID, w.id, int64(estimate), now, now.Add(s.ReservationTTL), model); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE wallets SET reserved_nano = reserved_nano + $2, updated_at = $3 WHERE id = $1`,

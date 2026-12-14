@@ -260,7 +260,13 @@ func TestSpendLimits(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		close(up.release)
+		detail := func() map[string]any {
+			return l.mustDo(l.admin, http.MethodGet, "/api/admin/users/"+l.carolID, nil, 200)["wallet"].(map[string]any)
+		}
+		held := func() map[string]any {
+			defer close(up.release)
+			return detail()
+		}()
 		if code := <-done; code != 200 {
 			t.Fatalf("stream = %d", code)
 		}
@@ -268,7 +274,18 @@ func TestSpendLimits(t *testing.T) {
 		if reserved != "0.05" {
 			t.Fatalf("reserved = %v", reserved)
 		}
+		items, _ := held["reservations"].([]any)
+		if held["reserved"] != reserved || held["available"] == nil || len(items) != 1 {
+			t.Fatalf("wallet during request = %v", held)
+		}
+		item := items[0].(map[string]any)
+		if item["model"] != "m7" || item["amount"] != reserved || item["requestId"] == "" || item["createdAt"] == nil || item["expiresAt"] == nil {
+			t.Fatalf("reservation = %v", item)
+		}
 		l.app.FlushLogs(ctx)
+		if w := detail(); w["reservations"] != nil || w["balance"] != w["available"] {
+			t.Fatalf("wallet after settlement = %v", w)
+		}
 		if w := l.mustDo(l.carol, http.MethodGet, "/api/billing/wallet", nil, 200); w["reserved"] != "0" {
 			t.Fatalf("reservation not released: %v", w)
 		}

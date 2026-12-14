@@ -51,7 +51,12 @@
 {
   user: User & { disabledReason: string | null; disabledUntil: string | null; lastLoginAt: string | null }
   identities: Array<{ provider: string; subject: string; email: string | null; createdAt: string }>
-  wallet: { balance: string; reserved: string } | null
+  wallet: {
+    balance: string; reserved: string; available: string
+    // 仅 billing.manage 可见，最近创建的 20 笔未释放预留，model 为预留时的模型，旧记录可能为空
+    reservations?: { requestId: string; model: string; amount: string; createdAt: string; expiresAt: string }[]
+    hasMoreReservations?: boolean
+  } | null
   subscriptions: Subscription[]          // 最近 20 条
   keys: Array<{ id; name; prefix; status; lastUsedAt; createdAt }>
   sessions: { active: number }

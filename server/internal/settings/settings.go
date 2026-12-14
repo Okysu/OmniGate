@@ -75,8 +75,9 @@ type Auth struct {
 }
 
 type Billing struct {
-	Enforce      bool   `json:"enforce"`
-	SignupCredit string `json:"signupCredit"`
+	Enforce        bool   `json:"enforce"`
+	SignupCredit   string `json:"signupCredit"`
+	ReservationCap string `json:"reservationCap"`
 	// Referral rebates (phase15-api.md §4.1): on/off, the percentage of an
 	// invitee's wallet_credit recharge and the minimum recharge that earns one.
 	ReferralEnabled     bool   `json:"referralEnabled"`
@@ -151,6 +152,7 @@ var fields = []field{
 	{"auth.allowedEmailDomains", []string{}, decodeDomains},
 	{"billing.enforce", false, decodeBool},
 	{"billing.signupCredit", "0", decodeMoney},
+	{"billing.reservationCap", "0", decodeMoney},
 	{"billing.referralEnabled", false, decodeBool},
 	{"billing.referralRate", "10", decodeRate},
 	{"billing.referralMinRecharge", "0", decodeMoney},
@@ -340,6 +342,7 @@ func (v values) settings() Settings {
 			PublicModelPlaza: boolean("site.publicModelPlaza")},
 		Auth: Auth{RegistrationMode: str("auth.registrationMode"), AllowedEmailDomains: slices.Clone(domains)},
 		Billing: Billing{Enforce: boolean("billing.enforce"), SignupCredit: str("billing.signupCredit"),
+			ReservationCap:  str("billing.reservationCap"),
 			ReferralEnabled: boolean("billing.referralEnabled"), ReferralRate: str("billing.referralRate"),
 			ReferralMinRecharge: str("billing.referralMinRecharge")},
 		Gateway: Gateway{MaxAttempts: int(num("gateway.maxAttempts")), RetryOn: slices.Clone(retryOn), LogRetentionDays: int(num("gateway.logRetentionDays")),
@@ -667,6 +670,12 @@ func (s *Service) Affinity(ctx context.Context) affinity.Config {
 func (s *Service) Registration(ctx context.Context) (string, []string) {
 	a := s.Current(ctx).Auth
 	return a.RegistrationMode, a.AllowedEmailDomains
+}
+
+// ReservationCap is the optional chat wallet hold ceiling. Zero disables it.
+func (s *Service) ReservationCap(ctx context.Context) money.Amount {
+	a, _ := money.Parse(s.Current(ctx).Billing.ReservationCap)
+	return a
 }
 
 // SignupCredit returns billing.signupCredit.

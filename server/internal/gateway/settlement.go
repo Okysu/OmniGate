@@ -37,7 +37,15 @@ type Settlement struct {
 	// Increments are the usage counter increments of the request limits.
 	Increments []limits.Increment `json:"increments,omitempty"`
 	// Quota is the usage of a plan-covered request.
-	Quota *subscription.RecordInput `json:"quota,omitempty"`
+	Quota   *subscription.RecordInput `json:"quota,omitempty"`
+	Hosting *hostingCredit            `json:"hosting,omitempty"`
+}
+
+type hostingCredit struct {
+	ChannelID uuid.UUID `json:"channelId"`
+	UserID    uuid.UUID `json:"userId"`
+	ShareBPS  int       `json:"shareBps"`
+	Quota     bool      `json:"quota"`
 }
 
 // settleAttempts and settleRetryDelay bound the in-process retries of a
@@ -114,6 +122,15 @@ func (g *Gateway) applySettlement(ctx context.Context, s *Settlement, rec *limit
 			}
 		}
 		s.Quota = nil
+	}
+	if h := s.Hosting; h != nil {
+		if g.opts.CreditHosting == nil {
+			return errors.New("hosting settlement is unavailable")
+		}
+		if err := g.opts.CreditHosting(ctx, s.RequestID, h.ChannelID, h.UserID, h.ShareBPS, h.Quota); err != nil {
+			return fmt.Errorf("hosting credit: %w", err)
+		}
+		s.Hosting = nil
 	}
 	return nil
 }
