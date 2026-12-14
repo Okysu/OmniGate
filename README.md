@@ -192,8 +192,9 @@ docs/       架构、接口契约、ADR、运维文档
 scripts/    初始化脚本
 ```
 
-每次 push 与 Pull Request 都会运行完整 CI：Go 静态检查与漏洞扫描、在 PostgreSQL 与 SQLite 上的 `-race` 集成测试、前端 lint / 类型检查 / 测试 / 构建，
-全部通过后才构建并发布多架构镜像。
+每次推送和面向 main 的 Pull Request 都会执行 Go 静态检查、漏洞扫描、PostgreSQL 与 SQLite 全量测试，以及前端 lint、测试和构建（含类型检查）。
+日常 CI 在 PostgreSQL 上开启 `-race`。手动运行 CI 或 Build and Publish、推送 `v*` 标签时，还会在 SQLite 上开启 `-race` 并生成 PostgreSQL 覆盖率报告。
+Build and Publish 在检查通过后构建多架构镜像，Pull Request 只构建，不发布。
 
 ## 参与贡献
 
