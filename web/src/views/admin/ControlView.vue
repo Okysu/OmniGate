@@ -176,7 +176,7 @@ onMounted(() => { void load(); void loadEvents() })
             <FormField label="启用管控" for="control-enabled" hint="默认关闭。保存并启用后，仅检查命中规则的请求。">
               <Switch id="control-enabled" v-model="settings.enabled" />
             </FormField>
-            <FormField label="检查失败时拦截" for="control-fail-closed" hint="关闭时检查异常会放行并记录；异常不会触发自动封禁。">
+            <FormField label="检查失败时拦截" for="control-fail-closed" hint="开启后所有匹配规则同步等待 Jev，检查异常时返回 403。关闭时异常放行并记录。检查异常不会触发封禁。">
               <Switch id="control-fail-closed" v-model="settings.failClosed" />
             </FormField>
             <FormField label="Jev Base URL" for="control-base" hint="默认为官方 API，亦可填写兼容服务的 API 根地址，例如 https://example.com/v1。">
@@ -225,7 +225,7 @@ onMounted(() => { void load(); void loadEvents() })
           </Button>
         </div>
         <p class="text-muted-foreground text-sm">
-          按顺序采用第一条匹配的启用规则；渠道和模型条件需同时满足。同一次请求不会因重试重复处理。仅命中和检查异常落库，正常放行不保存内容。
+          按顺序采用第一条匹配的启用规则；渠道和模型条件需同时满足。同一次请求不会因重试重复处理。默认仅「拦截请求」同步等待 Jev，其他动作后台执行。仅命中和检查异常落库，正常放行不保存内容。
         </p>
         <Card v-for="(rule, index) in settings.rules" :key="rule.id">
           <CardHeader class="flex-row items-center justify-between">
@@ -270,7 +270,7 @@ onMounted(() => { void load(); void loadEvents() })
               <Switch :id="`control-user-${rule.id}`" v-model="rule.notifyUser" />
             </FormField>
             <p v-if="rule.action === 'ban'" class="text-muted-foreground text-sm">
-              命中后拦截当前请求并停用账号，使其所有 Key 的新请求失效；无自动解封期限，可由管理员复核后恢复。系统管理员账号不会被自动停用。
+              当前请求放行，命中后停用账号，使其所有 Key 的后续请求失效；无自动解封期限，可由管理员复核后恢复。系统管理员账号不会被自动停用。
             </p>
           </CardContent>
         </Card>

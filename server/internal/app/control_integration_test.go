@@ -27,8 +27,17 @@ func TestControlActionsAndExactIdentity(t *testing.T) {
 			kid, key := e.key(e.carol, map[string]any{"name": "测试 Key"})
 			_, key2 := e.key(e.carol, map[string]any{"name": "其他 Key"})
 			var hits atomic.Int64
+			released := make(chan struct{})
 			jev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits.Add(1)
+				if action != "block" {
+					select {
+					case <-released:
+					case <-r.Context().Done():
+						t.Error("Jev was canceled before gateway response")
+						return
+					}
+				}
 				if r.URL.Path != "/custom/v1/systemone" || r.Header.Get("Authorization") != "Bearer jev-test-secret" {
 					t.Errorf("invalid Jev request %s", r.URL.Path)
 				}
@@ -53,14 +62,15 @@ func TestControlActionsAndExactIdentity(t *testing.T) {
 				t.Fatal("key leaked")
 			}
 			code, _, raw := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, chatBody))
+			close(released)
 			want := 200
-			if action == "ban" || action == "block" {
+			if action == "block" {
 				want = 403
 			}
 			if code != want {
 				t.Fatalf("gateway=%d %s", code, raw)
 			}
-			if action == "ban" || action == "block" {
+			if action == "block" {
 				if up.hits.Load() != 0 {
 					t.Fatal("blocked request reached upstream")
 				}
@@ -82,7 +92,7 @@ func TestControlActionsAndExactIdentity(t *testing.T) {
 				t.Fatalf("request association logs=%v event=%v", logs, ev)
 			}
 			timing := logs[0].(map[string]any)["timing"].(map[string]any)
-			if timing["jevMs"] == nil || (timing["headersMs"] != nil) != (want == 200) || timing["streamWaitMs"] != nil {
+			if (timing["jevMs"] != nil) != (action == "block") || (timing["headersMs"] != nil) != (want == 200) || timing["streamWaitMs"] != nil {
 				t.Fatalf("timing for %s: %v", action, timing)
 			}
 			adminMsgs := e.notifs(e.admin, "admin.message")
@@ -136,6 +146,9 @@ func TestControlRetryDoesNotRepeatScreenOrNotification(t *testing.T) {
 	secret := "test"
 	e.mustDo(e.admin, http.MethodPut, "/api/admin/control/settings", control.SaveInput{Config: cfg, APIKey: &secret}, 200)
 	code, _, _ := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, chatBody))
+	if err := e.app.FlushLogs(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if code < 500 || up.hits.Load() < 2 || calls.Load() != 1 {
 		t.Fatalf("retry status=%d upstream=%d classifier=%d", code, up.hits.Load(), calls.Load())
 	}
@@ -146,7 +159,7 @@ func TestControlRetryDoesNotRepeatScreenOrNotification(t *testing.T) {
 	}
 	for i, attempt := range path {
 		timing := attempt.(map[string]any)["timing"].(map[string]any)
-		if (timing["jevMs"] != nil) != (i == 0) || timing["headersMs"] == nil || timing["streamWaitMs"] != nil {
+		if timing["jevMs"] != nil || timing["headersMs"] == nil || timing["streamWaitMs"] != nil {
 			t.Fatalf("attempt %d: %v", i, timing)
 		}
 	}
@@ -187,13 +200,19 @@ func TestControlThresholdAndAdminProtection(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("below threshold=%d %s", code, raw)
 	}
+	if err := e.app.FlushLogs(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if got := e.mustDo(e.admin, http.MethodGet, "/api/admin/control/events", nil, 200); got["total"] != float64(0) {
 		t.Fatalf("below threshold stored=%v", got)
 	}
 	probability.Store("0.70")
 	code, _, _ = readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, chatBody))
-	if code != 403 {
-		t.Fatalf("threshold not inclusive: %d", code)
+	if err := e.app.FlushLogs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code != 200 {
+		t.Fatalf("admin request blocked: %d", code)
 	}
 	got := e.mustDo(e.admin, http.MethodGet, "/api/admin/control/events", nil, 200)
 	items := got["items"].([]any)
@@ -237,6 +256,9 @@ func TestControlFailureScopeAndSettingsSecurity(t *testing.T) {
 	code, _, _ = readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, chatBody))
 	if code != 200 {
 		t.Fatalf("fail-open=%d", code)
+	}
+	if err := e.app.FlushLogs(ctx); err != nil {
+		t.Fatal(err)
 	}
 	input.APIKey = nil
 	input.Version = int(saved["version"].(float64))
@@ -316,6 +338,10 @@ func TestControlSnapshotsAndReviewOverrides(t *testing.T) {
 		if code, _, raw := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, body)); code != 200 {
 			t.Fatalf("gateway=%d %s", code, raw)
 		}
+		if err := e.app.FlushLogs(ctx); err != nil {
+			t.Fatal(err)
+		}
+
 	}
 	list := func() []any {
 		return e.mustDo(e.admin, http.MethodGet, "/api/admin/control/events?userId="+uid, nil, 200)["items"].([]any)

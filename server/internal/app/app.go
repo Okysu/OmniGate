@@ -276,6 +276,7 @@ func (a *App) Start(ctx context.Context) {
 // Stop waits for in-flight settlement and background workers to finish.
 func (a *App) Stop() {
 	a.gw.Wait()
+	a.control.Stop()
 	a.workers.Wait()
 	a.r6.notify.Wait()
 	a.closeJournal() // after everything that may still journal (round10.go)
@@ -290,9 +291,12 @@ func (a *App) EnableDueUsers(ctx context.Context) (int, error) { return a.adminH
 // Notifications exposes the notification service (tests).
 func (a *App) Notifications() *notify.Service { return a.r6.notify }
 
-// FlushLogs synchronously writes queued request logs (tests).
+// FlushLogs waits for background checks and writes queued request logs (tests).
 func (a *App) FlushLogs(ctx context.Context) error {
 	a.gw.Wait()
+	if err := a.control.Flush(ctx); err != nil {
+		return err
+	}
 	return a.logs.Flush(ctx)
 }
 

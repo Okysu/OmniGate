@@ -75,6 +75,7 @@ type Service struct {
 	ReviewModels func() []string
 	OnReview     func(context.Context, string, string) (string, error)
 	reviewSlots  chan struct{}
+	background   backgroundChecks
 	pool         *db.DB
 	box          *secretbox.Keyring
 	audit        *audit.Recorder
@@ -294,6 +295,19 @@ func (s *Service) Check(ctx context.Context, in Input, checked map[string]bool) 
 	if rule == nil || checked[rule.ID] {
 		return false, nil
 	}
+	if rule.Action != "block" && !p.FailClosed {
+		// Only the request goroutine may touch the retry map and timing observer.
+		in.ObserveJev = nil
+		if s.enqueue(p, rule, in) {
+			checked[rule.ID] = true
+		}
+		return false, nil
+	}
+	checked[rule.ID] = true
+	return s.evaluate(ctx, p, rule, in)
+}
+
+func (s *Service) evaluate(ctx context.Context, p snapshot, rule *Rule, in Input) (bool, error) {
 	text := Extract(in.Body)
 	if strings.TrimSpace(text) == "" || len([]rune(text)) < p.MinChars {
 		return false, nil
@@ -304,12 +318,11 @@ func (s *Service) Check(ctx context.Context, in Input, checked map[string]bool) 
 	if in.ObserveJev != nil {
 		in.ObserveJev(time.Since(started))
 	}
-	checked[rule.ID] = true
 	if checkErr == nil && prob == nil {
 		return false, nil
 	}
 	e := Event{ID: uuid.Must(uuid.NewV7()), RequestID: in.RequestID, RuleID: rule.ID, UserID: in.UserID, KeyID: in.KeyID, ChannelID: in.ChannelID, Model: in.Model, Dialect: in.Dialect, Reason: reason, Probability: prob, Scores: scores, Failure: checkErr != nil, Action: rule.Action, CreatedAt: time.Now().UTC(), Threshold: p.Threshold}
-	blocked := rule.Action == "block" || rule.Action == "ban"
+	blocked := rule.Action == "block"
 	if checkErr != nil {
 		e.Reason = checkErr.Error()
 		e.Action = "audit"
@@ -327,7 +340,7 @@ func (s *Service) Check(ctx context.Context, in Input, checked map[string]bool) 
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
 	var inserted bool
-	err = db.InTx(work, s.pool, func(tx db.Tx) error {
+	err := db.InTx(work, s.pool, func(tx db.Tx) error {
 		if p.StoreSnapshots {
 			snapshotID, err := saveSnapshot(work, tx, in, time.Duration(p.SnapshotWindowSeconds)*time.Second)
 			if err != nil {

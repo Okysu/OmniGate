@@ -65,3 +65,43 @@ func TestJevClientFailurePaths(t *testing.T) {
 		t.Fatalf("key failure=%v", err)
 	}
 }
+
+func TestJevBackgroundCapacityAndShutdown(t *testing.T) {
+	box, err := secretbox.New("test", []secretbox.Key{{ID: "test", Raw: make([]byte, 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := box.Seal([]byte("test"), "jev-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	calls := make(chan struct{}, 129)
+	s := New(nil, box, nil, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		<-release
+		calls <- struct{}{}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"answers":{"c0":{"noul":0.01}}}`))}, nil
+	}))
+	p := snapshot{Settings: Settings{Config: DefaultConfig()}, Secret: secret}
+	p.Categories = []string{"test"}
+	rule := &Rule{Action: "audit"}
+	in := Input{Body: []byte(`{"messages":[{"role":"user","content":"hi"}]}`)}
+	for i := 0; i < 128; i++ {
+		if !s.enqueue(p, rule, in) {
+			t.Errorf("early rejection at %d", i)
+			break
+		}
+	}
+	if s.enqueue(p, rule, in) {
+		t.Error("accepted beyond capacity")
+	}
+	clear(in.Body)
+	close(release)
+	s.Stop()
+	if len(calls) != 128 || s.background.size != 0 || s.background.pending != 0 {
+		t.Fatalf("incomplete drain: %d calls", len(calls))
+	}
+	if s.enqueue(p, rule, in) {
+		t.Fatal("accepted after stop")
+	}
+}
