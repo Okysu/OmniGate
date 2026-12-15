@@ -81,7 +81,7 @@ func TestChannelHosting(t *testing.T) {
 		t.Fatalf("host balance %v", balance)
 	}
 	svc := billing.NewService(e.pool, nil, slog.Default())
-	if err := svc.CreditHosting(context.Background(), entry["requestId"].(string), uuid.MustParse(channelID), uuid.MustParse(hostID), 1500, false); err != nil {
+	if err := svc.CreditHosting(context.Background(), entry["requestId"].(string), uuid.MustParse(channelID), uuid.MustParse(hostID), 1500, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if balance := wallet(); balance != "0.0018" {
@@ -103,6 +103,39 @@ func TestChannelHosting(t *testing.T) {
 	entry = e.lastLog(e.carol, "")
 	if entry["quotaCharge"] != "0.012" || entry["charge"] != "0" || wallet() != "0.0036" {
 		t.Fatalf("plan settlement: charge=%v quota=%v host balance=%v", entry["charge"], entry["quotaCharge"], wallet())
+	}
+	free := e.newGroup(map[string]any{"name": "Hosting VIP", "priceMultiplier": "0"})
+	e.moveUser(e.userID(e.carol), free)
+	status, _, raw = readBody(gwPost(t, context.Background(), base, "/v1/chat/completions", key, chat("m1")))
+	if status != 200 {
+		t.Fatalf("VIP request = %d: %s", status, raw)
+	}
+	entry = e.lastLog(e.carol, "")
+	if entry["priceMultiplier"] != "0" || entry["quotaCharge"] != "0" || wallet() != "0.0054" {
+		t.Fatalf("VIP settlement: entry=%v host balance=%v", entry, wallet())
+	}
+	// Reconstruct a partially paid legacy request and verify that retries
+	// cannot credit its difference twice.
+	if _, err := e.pool.Exec(context.Background(), "UPDATE ledger_entries SET amount_nano=900000,balance_after_nano=4500000 WHERE ref_id=$1 AND kind='adjust'", entry["requestId"]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(context.Background(), "UPDATE wallets SET balance_nano=4500000 WHERE user_id=$1", uuid.MustParse(hostID)); err != nil {
+		t.Fatal(err)
+	}
+	startedAt, err := time.Parse(time.RFC3339Nano, entry["startedAt"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	backfillPath := "/api/admin/billing/hosting/" + channelID + "/backfill"
+	window := map[string]any{"from": startedAt.Add(-time.Microsecond), "to": time.Now().UTC()}
+	preview := e.mustDo(e.admin, http.MethodPost, backfillPath+"?dryRun=true", window, 200)
+	if preview["amount"] != "0.0009" || wallet() != "0.0045" {
+		t.Fatalf("backfill preview=%v balance=%v", preview, wallet())
+	}
+	result := e.mustDo(e.admin, http.MethodPost, backfillPath, window, 200)
+	repeated := e.mustDo(e.admin, http.MethodPost, backfillPath, window, 200)
+	if result["amount"] != "0.0009" || repeated["amount"] != "0" || wallet() != "0.0054" {
+		t.Fatalf("backfill result=%v repeated=%v balance=%v", result, repeated, wallet())
 	}
 	publish(getHosting()["version"], []string{}, 204)
 	waitModels(false)

@@ -150,11 +150,21 @@ func (p *Price) Compute(u protocol.Usage, at time.Time, group Multiplier) (money
 	if p == nil {
 		return 0, nil
 	}
-	base, err := p.WithTier(p.TierFor(PromptTokens(u))).base(u)
+	base, err := p.ListAmount(u)
 	if err != nil {
 		return 0, err
 	}
 	return applyFactors(base, p.ScheduleMultiplier(at), group)
+}
+
+// ListAmount returns the usage charge before group and schedule multipliers.
+func (p *Price) ListAmount(u protocol.Usage) (money.Amount, error) {
+	return p.WithTier(p.TierFor(PromptTokens(u))).base(u)
+}
+
+// ByID fetches an immutable price version referenced by a request log.
+func ByID(ctx context.Context, q db.Querier, id uuid.UUID) (*Price, error) {
+	return scanPrice(q.QueryRow(ctx, "SELECT "+priceCols+" FROM prices WHERE id=$1", id))
 }
 
 // base is the amount before multipliers.

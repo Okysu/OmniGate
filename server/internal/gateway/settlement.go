@@ -42,10 +42,11 @@ type Settlement struct {
 }
 
 type hostingCredit struct {
-	ChannelID uuid.UUID `json:"channelId"`
-	UserID    uuid.UUID `json:"userId"`
-	ShareBPS  int       `json:"shareBps"`
-	Quota     bool      `json:"quota"`
+	ChannelID uuid.UUID     `json:"channelId"`
+	UserID    uuid.UUID     `json:"userId"`
+	ShareBPS  int           `json:"shareBps"`
+	Quota     bool          `json:"quota"`
+	Base      *money.Amount `json:"base,omitempty"`
 }
 
 // settleAttempts and settleRetryDelay bound the in-process retries of a
@@ -127,7 +128,7 @@ func (g *Gateway) applySettlement(ctx context.Context, s *Settlement, rec *limit
 		if g.opts.CreditHosting == nil {
 			return errors.New("hosting settlement is unavailable")
 		}
-		if err := g.opts.CreditHosting(ctx, s.RequestID, h.ChannelID, h.UserID, h.ShareBPS, h.Quota); err != nil {
+		if err := g.opts.CreditHosting(ctx, s.RequestID, h.ChannelID, h.UserID, h.ShareBPS, h.Quota, h.Base); err != nil {
 			return fmt.Errorf("hosting credit: %w", err)
 		}
 		s.Hosting = nil

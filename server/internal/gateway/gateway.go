@@ -69,7 +69,7 @@ type Limits interface {
 }
 
 type Options struct {
-	CreditHosting func(context.Context, string, uuid.UUID, uuid.UUID, int, bool) error
+	CreditHosting func(context.Context, string, uuid.UUID, uuid.UUID, int, bool, *money.Amount) error
 	Control       *control.Service
 	UserAgent     string
 	MaxBodyBytes  int64         // request body limit (default 32 MiB)
@@ -1808,7 +1808,7 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 		// of this request is released.
 		e.Charge, e.QuotaCharge, e.Cost = 0, 0, 0
 		e.SellPriceID, e.CostPriceID, e.SubscriptionID = nil, nil, nil
-		g.settle(st, 0, st.reserved, nil)
+		g.settle(st, 0, st.reserved, nil, nil)
 		g.logs.Add(e)
 		return
 	}
@@ -1824,6 +1824,7 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 	if e.ServedModel != "" {
 		served = e.ServedModel
 	}
+	var hostingBase *money.Amount
 	if succeeded && e.ChannelID != nil {
 		if sell, err := g.prices.Lookup(ctx, pricing.KindSell, served, nil, st.start); err == nil && sell != nil {
 			// Sell price × schedule multiplier at the request start × the
@@ -1833,6 +1834,14 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 			var err error
 			if e.Charge, err = sell.Compute(e.Usage, st.start, group); err != nil {
 				g.log.Error("charge computation failed: request not charged", "request_id", e.RequestID, "model", served, "err", err)
+			}
+			if st.hosting != nil && st.hosting.ShareBPS > 0 {
+				base, err := sell.ListAmount(e.Usage)
+				if err != nil {
+					g.log.Error("hosting base computation failed", "request_id", e.RequestID, "err", err)
+				} else if base > 0 {
+					hostingBase = &base
+				}
 			}
 			m := pricing.Product(sell.ScheduleMultiplier(st.start), group)
 			e.PriceMultiplier = &m
@@ -1861,14 +1870,14 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 		}
 		// A fallback may have moved the request from the wallet to a plan:
 		// the hold is released.
-		g.settle(st, 0, st.reserved, quota)
+		g.settle(st, 0, st.reserved, quota, hostingBase)
 		g.logs.Add(e)
 		return
 	}
 	if succeeded && e.StatusCode >= 200 && e.StatusCode < 300 && e.Charge > 0 && st.auth != nil && chatHold(st.dialect) {
 		g.holds.observe(st.holdKey(served), time.Now(), e.Usage)
 	}
-	g.settle(st, e.Charge, e.SellPriceID != nil || st.reserved, nil)
+	g.settle(st, e.Charge, e.SellPriceID != nil || st.reserved, nil, hostingBase)
 	g.logs.Add(e)
 }
 
@@ -1877,7 +1886,7 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 // limits in one transaction (phase8-api.md §2.2), then the plan quota usage
 // (quota, when set). Failures are retried and finally journaled for replay
 // (settlement.go, ADR-0010).
-func (g *Gateway) settle(st *reqState, charge money.Amount, wallet bool, quota *subscription.RecordInput) {
+func (g *Gateway) settle(st *reqState, charge money.Amount, wallet bool, quota *subscription.RecordInput, hostingBase *money.Amount) {
 	if st.auth == nil {
 		return
 	}
@@ -1888,13 +1897,13 @@ func (g *Gateway) settle(st *reqState, charge money.Amount, wallet bool, quota *
 		rec = g.opts.Usage.Recorder(limits.Usage{UserID: st.auth.UserID, Key: st.auth.Key, Group: st.group, At: st.start,
 			Counted: st.counted && len(st.entry.Attempts) > 0, Charge: charge})
 	}
-	if !wallet && rec == nil && quota == nil {
+	if !wallet && rec == nil && quota == nil && hostingBase == nil {
 		return
 	}
 	s := &Settlement{RequestID: st.entry.RequestID, UserID: st.auth.UserID, Wallet: wallet, Charge: charge, Quota: quota}
 	if h := st.hosting; h != nil && h.ShareBPS > 0 && st.entry.ChannelID != nil &&
-		(charge > 0 || quota != nil && quota.Charge > 0) {
-		s.Hosting = &hostingCredit{ChannelID: *st.entry.ChannelID, UserID: h.UserID, ShareBPS: h.ShareBPS, Quota: quota != nil}
+		hostingBase != nil {
+		s.Hosting = &hostingCredit{ChannelID: *st.entry.ChannelID, UserID: h.UserID, ShareBPS: h.ShareBPS, Quota: quota != nil, Base: hostingBase}
 	}
 	if rec != nil {
 		s.Increments = rec.Increments()
