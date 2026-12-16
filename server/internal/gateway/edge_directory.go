@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,49 +36,78 @@ type endpoint struct {
 
 // Probe only operator-configured public URLs. A stale DNS record or another
 // tenant on a recycled port must not be advertised to clients.
-func online(ctx context.Context, c *http.Client, n EdgeNode) bool {
+type edgeStatus struct {
+	Online    bool      `json:"online"`
+	Latency   *int64    `json:"latencyMs"`
+	Pending   *int      `json:"pending"`
+	CheckedAt time.Time `json:"checkedAt"`
+}
+type edgeProbes struct {
+	mu     sync.Mutex
+	until  time.Time
+	values []edgeStatus
+}
+
+func probe(ctx context.Context, c *http.Client, n EdgeNode) edgeStatus {
+	result := edgeStatus{CheckedAt: time.Now().UTC()}
+	if n.BaseURL == "" {
+		return result
+	}
 	nonce := uuid.NewString()
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(n.BaseURL, "/v1")+"/healthz?nonce="+nonce, nil)
 	if err != nil {
-		return false
+		return result
 	}
 	req.Header.Set("X-Edge-Challenge", proof(n.Secret, "probe:"+nonce))
 	res, err := c.Do(req)
 	if err != nil {
-		return false
+		return result
 	}
 	defer res.Body.Close()
-	return res.StatusCode == 200 && hmac.Equal([]byte(res.Header.Get("X-Edge-Proof")), []byte(proof(n.Secret, nonce)))
+	if res.StatusCode != 200 || !hmac.Equal([]byte(res.Header.Get("X-Edge-Proof")), []byte(proof(n.Secret, nonce))) {
+		return result
+	}
+	ms := time.Since(result.CheckedAt).Milliseconds()
+	result.Online = true
+	result.Latency = &ms
+	raw := res.Header.Get("X-Edge-Pending")
+	if count, err := strconv.Atoi(raw); err == nil && count >= 0 && hmac.Equal([]byte(res.Header.Get("X-Edge-Queue-Proof")), []byte(proof(n.Secret, "queue:"+nonce+":"+raw))) {
+		result.Pending = &count
+	}
+	return result
 }
 
-func EdgeDirectory(master string, nodes []EdgeNode) http.HandlerFunc {
-	c := &http.Client{Transport: netguard.NewTransport(netguard.Options{}), CheckRedirect: netguard.NoRedirect, Timeout: 4 * time.Second}
-	var mu sync.Mutex
-	var until time.Time
-	var list []endpoint
+var probeClient = &http.Client{Transport: netguard.NewTransport(netguard.Options{}), CheckRedirect: netguard.NoRedirect, Timeout: 4 * time.Second}
+
+func (v *edgeSnapshot) statuses(force bool) []edgeStatus {
+	p := &v.probes
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if time.Now().Before(p.until) && !force {
+		return p.values
+	}
+	values := make([]edgeStatus, len(v.nodes))
+	var wg sync.WaitGroup
+	for i, n := range v.nodes {
+		wg.Add(1)
+		go func() { defer wg.Done(); values[i] = probe(context.Background(), probeClient, n) }()
+	}
+	wg.Wait()
+	p.values = values
+	p.until = time.Now().Add(20 * time.Second)
+	return values
+}
+func (s *EdgeManager) Directory(master string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		if time.Now().After(until) {
-			visible := make([]bool, len(nodes))
-			var wg sync.WaitGroup
-			for i, n := range nodes {
-				if n.BaseURL == "" {
-					continue
-				}
-				wg.Add(1)
-				go func() { defer wg.Done(); visible[i] = online(context.Background(), c, n) }()
-			}
-			wg.Wait()
-			list = []endpoint{{"master", strings.TrimSuffix(master, "/") + "/v1"}}
-			for i, n := range nodes {
-				if visible[i] {
-					list = append(list, endpoint{n.ID, n.BaseURL})
+		items := []endpoint{{"master", strings.TrimSuffix(master, "/") + "/v1"}}
+		if v, err := s.snapshot(r.Context()); err == nil {
+			statuses := v.statuses(false)
+			for i, n := range v.nodes {
+				if !n.Disabled && statuses[i].Online {
+					items = append(items, endpoint{n.ID, n.BaseURL})
 				}
 			}
-			until = time.Now().Add(20 * time.Second)
 		}
-		items := list
-		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})

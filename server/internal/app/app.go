@@ -56,6 +56,7 @@ var (
 )
 
 type App struct {
+	edges     *gateway.EdgeManager
 	control   *control.Service
 	draining  atomic.Bool // set on shutdown: readiness reports 503
 	opts      Options
@@ -225,7 +226,13 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 	authH.MeGroup = r7.meGroup
 	plazaH := plaza.NewHandler(plaza.NewInfoService(pool, rec), reg, prices, subs, r5.settings, cur)
 	plazaH.Groups = r7.groups
+	nodeBox, err := secretbox.New("edge-nodes", keys)
+	if err != nil {
+		return nil, err
+	}
+	nodes, _ := gateway.ParseEdgeNodes(cfg.EdgeNodes)
 	return &App{
+		edges:   gateway.NewEdgeManager(pool, nodeBox, rec, reg, nodes),
 		control: ctl,
 		opts:    opts,
 		cfg:     cfg, log: log, pool: pool, providers: providers, currency: cur,
@@ -331,7 +338,7 @@ func validate(cfg *config.Config, log *slog.Logger) error {
 
 // Handler returns the root HTTP handler.
 func (a *App) Handler() http.Handler {
-	nodes, _ := gateway.ParseEdgeNodes(a.cfg.EdgeNodes)
+
 	r := chi.NewRouter()
 	r.Use(httpx.Base(a.log, a.cfg.TrustedProxies))
 	r.Use(gateway.CollapseDuplicateV1)
@@ -372,7 +379,7 @@ func (a *App) Handler() http.Handler {
 			a.workspaceRoutes(r)
 			a.channelH.Routes(r)
 			a.keysH.Routes(r)
-			r.Get("/api-bases", gateway.EdgeDirectory(a.cfg.PublicURL.String(), nodes))
+			r.Get("/api-bases", a.edges.Directory(a.cfg.PublicURL.String()))
 			a.pricingH.Routes(r)
 			a.logsH.Routes(r)
 			a.billingH.Routes(r)
@@ -383,6 +390,7 @@ func (a *App) Handler() http.Handler {
 			a.r7.limitsH.Routes(r)
 			a.r7.groupsH.EnrollmentRoutes(r)
 			r.Route("/admin", func(r chi.Router) {
+				a.edges.AdminRoutes(r)
 				a.control.AdminRoutes(r)
 				a.r6.h.AdminRoutes(r)
 				a.adminH.Routes(r)
@@ -406,7 +414,7 @@ func (a *App) Handler() http.Handler {
 	} else {
 		r.NotFound(notFound)
 	}
-	return a.gw.WithEdges(r, nodes)
+	return a.gw.WithEdges(r, a.edges)
 }
 
 func notFound(w http.ResponseWriter, r *http.Request) {

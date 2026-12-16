@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,6 +124,19 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 				return
 			}
 			dst.Header().Set("X-Edge-Proof", proof(w.secret, nonce))
+			if w.dir != "" {
+				if files, err := os.ReadDir(w.dir); err == nil {
+					pending := 0
+					for _, f := range files {
+						if strings.HasPrefix(f.Name(), "pending-") && strings.HasSuffix(f.Name(), ".json") && f.Type().IsRegular() {
+							pending++
+						}
+					}
+					raw := strconv.Itoa(pending)
+					dst.Header().Set("X-Edge-Pending", raw)
+					dst.Header().Set("X-Edge-Queue-Proof", proof(w.secret, "queue:"+nonce+":"+raw))
+				}
+			}
 			dst.Header().Set("Cache-Control", "no-store")
 		}
 		dst.WriteHeader(200)

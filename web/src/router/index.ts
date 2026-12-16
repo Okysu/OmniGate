@@ -40,6 +40,7 @@ const placeholderRoutes: RouteRecordRaw[] = NAV_ITEMS
 /** Every authenticated page, relative to {@link CONSOLE_BASE}. */
 const consoleRoutes: RouteRecordRaw[] = [
   { path: 'groups/:id/review', name: 'group-review', component: () => import('@/views/benefits/GroupReviewView.vue'), meta: { title: '入组审核' } },
+  { path: 'admin/edges', name: 'edges', component: () => import('@/views/admin/EdgesView.vue'), meta: { title: '边缘节点', permission: 'settings.write' } },
   { path: 'admin/control', name: 'control', component: () => import('@/views/admin/ControlView.vue'), meta: { title: '管控系统', permission: 'settings.write' } },
   {
     path: '',

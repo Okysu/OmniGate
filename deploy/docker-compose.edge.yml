@@ -3,8 +3,13 @@ services:
   edge:
     image: ${OMNIGATE_IMAGE:-ghcr.io/okysu/omnigate}:${OMNIGATE_TAG:?Set the same image tag as master}
     restart: unless-stopped
+    cpus: "2.0"
+    mem_limit: 2g
+    memswap_limit: 2g
     env_file: edge.env
     environment:
+      GOMEMLIMIT: 1400MiB
+      GOMAXPROCS: "2"
       OMNIGATE_NODE_MODE: edge
       OMNIGATE_HTTP_ADDR: ":8080"
     ports:

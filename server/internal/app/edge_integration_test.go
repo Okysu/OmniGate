@@ -37,8 +37,7 @@ func TestEdgeExecution(t *testing.T) {
 	id := e.channel(e.admin, map[string]any{"name": "sh", "type": "openai", "baseUrl": tls.URL + "/v1", "scope": "global", "models": models("local")})
 	e.mustDo(e.admin, "POST", "/api/admin/prices", map[string]any{"model": "local", "kind": "sell", "inputPerM": "1000", "outputPerM": "1000"}, 201)
 	secret := strings.Repeat("s", 32)
-	rawNodes, _ := json.Marshal([]gateway.EdgeNode{{ID: "sh", Secret: secret, Channels: map[uuid.UUID]string{uuid.MustParse(id): tls.Listener.Addr().String()}}})
-	e.cfg.EdgeNodes = string(rawNodes)
+
 	master := httptest.NewUnstartedServer(e.app.Handler())
 	master.Config.ConnState = func(c net.Conn, state http.ConnState) {
 		if state == http.StateHijacked {
@@ -47,6 +46,24 @@ func TestEdgeExecution(t *testing.T) {
 	}
 	master.StartTLS()
 	defer master.Close()
+	const path = "/api/admin/edges"
+	e.mustDo(e.bob, "GET", path, nil, 403)
+	cfgNode := map[string]any{"id": "sh", "secret": secret, "channelIds": []string{id}, "enabled": true, "baseUrl": "https://127.0.0.1:48111/v1", "version": 0}
+	e.mustDo(e.admin, "POST", path, cfgNode, 200)
+	list := e.mustDo(e.admin, "GET", path, nil, 200)
+	raw, _ := json.Marshal(list)
+	if bytes.Contains(raw, []byte(secret)) || len(list["items"].([]any)) != 1 {
+		t.Fatal("node missing or secret exposed")
+	}
+	var stored []byte
+	if err := e.pool.QueryRow(t.Context(), "SELECT value FROM system_settings WHERE key='edge.nodes.v1'").Scan(&stored); err != nil || bytes.Contains(stored, []byte(secret)) {
+		t.Fatalf("encrypted settings: %v", err)
+	}
+	delete(cfgNode, "secret")
+	e.mustDo(e.admin, "PUT", path+"/sh", cfgNode, 409)
+	cfgNode["version"] = 1
+	cfgNode["enabled"] = false
+	e.mustDo(e.admin, "PUT", path+"/sh", cfgNode, 200)
 	handler, err := gateway.NewEdgeHandler(master.URL, "sh", secret, master.Client().Transport, tls.Client().Transport)
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +81,10 @@ func TestEdgeExecution(t *testing.T) {
 			t.Fatalf("status %d body %s", status, raw)
 		}
 	}
+	call(e.ck, chat("local"), 502, "")
+	cfgNode["version"] = 2
+	cfgNode["enabled"] = true
+	e.mustDo(e.admin, "PUT", path+"/sh", cfgNode, 200)
 	bad, err := gateway.NewEdgeHandler(master.URL, "sh", strings.Repeat("z", 32), master.Client().Transport, tls.Client().Transport)
 	if err != nil {
 		t.Fatal(err)
@@ -194,4 +215,6 @@ func TestEdgeExecution(t *testing.T) {
 	if fake.hits.Load() != 5 {
 		t.Fatal("Jev block bypassed")
 	}
+	e.mustDo(e.admin, "DELETE", path+"/sh?version=3", nil, 200)
+	call(e.ck, chat("local"), 502, "")
 }

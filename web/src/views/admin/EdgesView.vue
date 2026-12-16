@@ -1,0 +1,234 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Pencil, Plus, RefreshCw, Trash2 } from '@lucide/vue'
+import { toast } from 'vue-sonner'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import CopyButton from '@/components/CopyButton.vue'
+import FormField from '@/components/FormField.vue'
+import MultiSelect from '@/components/MultiSelect.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { api, errorMessage } from '@/lib/api'
+
+interface Edge {
+  id: string
+  enabled: boolean
+  managed: boolean
+  baseUrl: string
+  channels: Record<string, string>
+  status: { online: boolean, latencyMs: number | null, pending: number | null, checkedAt: string }
+}
+interface Directory {
+  items: Edge[]
+  channels: { id: string, name: string, host: string }[]
+  version: number
+}
+const path = '/api/admin/edges'
+const data = ref<Directory>({ items: [], channels: [], version: 0 })
+const options = computed(() => data.value.channels.map(c => ({ label: c.name, value: c.id, hint: c.host })))
+const names = computed(() => new Map(data.value.channels.map(c => [c.id, c.name])))
+const loading = ref(false)
+const saving = ref(false)
+const error = ref('')
+const open = ref(false)
+const removing = ref(false)
+const current = ref<Edge>()
+const form = ref({ id: '', baseUrl: '', channelIds: [] as string[], secret: '', enabled: true, version: 0 })
+const changed = computed(() => form.value.channelIds.filter(id => current.value?.channels[id] && current.value.channels[id] !== data.value.channels.find(c => c.id === id)?.host))
+let timer: number | undefined
+let generation = 0
+async function load(refresh = false) {
+  const seq = ++generation
+  loading.value = true
+  try {
+    const result = await api.get<Directory>(path, { query: refresh ? { refresh: 1 } : {} })
+    if (seq === generation) {
+      data.value = result
+      error.value = ''
+    }
+  }
+  catch (e) {
+    if (seq === generation)
+      error.value = errorMessage(e)
+  }
+  finally {
+    if (seq === generation)
+      loading.value = false
+  }
+}
+onMounted(() => {
+  void load()
+  timer = window.setInterval(() => {
+    if (!open.value && !removing.value && !loading.value && !document.hidden)
+      void load()
+  }, 30000)
+})
+onUnmounted(() => window.clearInterval(timer))
+watch(open, (show) => {
+  if (!show)
+    form.value.secret = ''
+})
+function edit(row?: Edge) {
+  current.value = row
+  form.value = {
+    id: row?.id ?? '',
+    baseUrl: row?.baseUrl ?? '',
+    enabled: row?.enabled ?? true,
+    secret: '',
+    channelIds: Object.keys(row?.channels ?? {}),
+    version: data.value.version,
+  }
+  open.value = true
+}
+function generate() {
+  form.value.secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('')
+}
+async function save(remove = false) {
+  saving.value = true
+  try {
+    if (remove && current.value)
+      await api.delete(`${path}/${current.value.id}`, { query: { version: form.value.version } })
+    else if (current.value)
+      await api.put(`${path}/${current.value.id}`, form.value)
+    else
+      await api.post(path, form.value)
+    toast.success(remove ? '节点已删除' : '节点配置已生效')
+    open.value = false
+    removing.value = false
+    await load()
+  }
+  catch (e) {
+    toast.error(errorMessage(e))
+  }
+  finally {
+    saving.value = false
+  }
+}
+function confirmRemove(row: Edge) {
+  current.value = row
+  form.value.version = data.value.version
+  removing.value = true
+}
+</script>
+
+<template>
+  <div class="space-y-5">
+    <PageHeader title="边缘节点" description="每 30 秒刷新。延迟为主站探测节点并由节点回连主站的总耗时。">
+      <template #actions>
+        <Button variant="outline" size="sm" :disabled="loading" @click="load(true)">
+          <RefreshCw :class="{ 'animate-spin': loading }" />刷新
+        </Button>
+        <Button size="sm" :disabled="loading" @click="edit()">
+          <Plus />添加节点
+        </Button>
+      </template>
+    </PageHeader>
+    <p v-if="error" class="text-destructive text-sm" role="alert">
+      {{ error }}，列表可能已过期。
+    </p>
+    <div class="rounded-lg border bg-card">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>节点 / API Base URL</TableHead>
+            <TableHead>接入</TableHead>
+            <TableHead>在线状态</TableHead>
+            <TableHead>探测延迟</TableHead>
+            <TableHead>待补结算</TableHead>
+            <TableHead>授权渠道</TableHead>
+            <TableHead class="text-right">
+              操作
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow v-for="row in data.items" :key="row.id">
+            <TableCell>
+              <div class="font-medium">
+                {{ row.id }} <span v-if="!row.managed" class="text-xs text-muted-foreground">环境变量</span>
+              </div>
+              <div class="flex items-center gap-1 text-xs text-muted-foreground">
+                <code>{{ row.baseUrl || '未配置地址' }}</code>
+                <CopyButton v-if="row.baseUrl" :value="row.baseUrl" label="复制地址" />
+              </div>
+            </TableCell>
+            <TableCell>{{ row.enabled ? '启用' : '停用' }}</TableCell>
+            <TableCell :title="new Date(row.status.checkedAt).toLocaleString()" :class="row.status.online ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'">
+              {{ !row.baseUrl ? '未探测' : row.status.online ? '在线' : '离线' }}
+            </TableCell>
+            <TableCell class="tabular-nums">
+              {{ row.status.latencyMs == null ? '—' : `${row.status.latencyMs} ms` }}
+            </TableCell>
+            <TableCell class="tabular-nums" :class="{ 'text-amber-600': row.status.pending }">
+              {{ row.status.pending ?? '未知' }}
+            </TableCell>
+            <TableCell class="max-w-64 whitespace-normal">
+              {{ Object.keys(row.channels).map(id => names.get(id) || '渠道不可用').join('、') }}
+            </TableCell>
+            <TableCell class="text-right">
+              <Button variant="ghost" size="icon" aria-label="编辑节点" @click="edit(row)">
+                <Pencil />
+              </Button>
+              <Button variant="ghost" size="icon" class="text-destructive" aria-label="删除节点" @click="confirmRemove(row)">
+                <Trash2 />
+              </Button>
+            </TableCell>
+          </TableRow>
+          <TableRow v-if="!data.items.length">
+            <TableCell colspan="7" class="h-28 text-center text-muted-foreground">
+              {{ loading ? '正在探测节点…' : '暂无边缘节点' }}
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+    </div>
+    <p class="text-xs text-muted-foreground">
+      停用会隐藏 API 入口并停止新委派，已有补单仍可上报。旧版节点未上报队列时显示“未知”。
+    </p>
+    <Dialog v-model:open="open">
+      <DialogContent class="max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{{ current ? '编辑节点' : '添加节点' }}</DialogTitle>
+          <DialogDescription>仅添加可信服务器。节点可接触用户请求和所选渠道的上游凭据。</DialogDescription>
+        </DialogHeader>
+        <form class="space-y-4" @submit.prevent="save()">
+          <FormField label="节点 ID" for="node-id" hint="与 Edge 的 OMNIGATE_NODE_ID 一致，保存后不可修改。">
+            <Input id="node-id" v-model.trim="form.id" :disabled="!!current" placeholder="shanghai-01" required />
+          </FormField>
+          <FormField label="API Base URL" for="node-url">
+            <Input id="node-url" v-model.trim="form.baseUrl" type="url" placeholder="https://gate-cn.example.com/v1" required />
+          </FormField>
+          <FormField label="节点密钥" for="node-secret" hint="与 OMNIGATE_EDGE_SECRET 一致。生成后请先复制，保存后无法查看。">
+            <div class="flex gap-2">
+              <Input id="node-secret" v-model="form.secret" type="password" autocomplete="new-password" :required="!current" :placeholder="current ? '留空保留原密钥' : '至少 32 位'" />
+              <Button type="button" variant="outline" @click="generate">
+                生成
+              </Button>
+              <CopyButton v-if="form.secret" :value="form.secret" label="复制密钥" />
+            </div>
+          </FormField>
+          <FormField label="授权渠道" hint="仅支持平台 HTTPS 渠道。带请求 Hook 或自定义协议的插件仍在主站执行。">
+            <MultiSelect v-model="form.channelIds" :options="options" :max-visible-tags="5" placeholder="搜索渠道名称或域名" empty-label="选择渠道" />
+          </FormField>
+          <p v-if="changed.length" class="text-sm text-amber-600">
+            原授权的渠道已失效或上游地址有变化，请核对后重新选择。
+          </p>
+          <label class="flex items-center gap-2 text-sm"><Switch v-model="form.enabled" />启用节点，在线后在 API Keys 展示</label>
+          <DialogFooter>
+            <Button type="button" variant="outline" @click="open = false">
+              取消
+            </Button>
+            <Button type="submit" :disabled="saving || !form.channelIds.length">
+              保存
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+    <ConfirmDialog v-model:open="removing" title="删除边缘节点" :description="`删除 ${current?.id} 后将拒绝该节点的补单。当前待补结算数量为 ${current?.status.pending ?? '未知'}，请先停用并确认队列已清空。`" destructive :loading="saving" :confirm-disabled="!!current?.status.pending" @confirm="save(true)" />
+  </div>
+</template>

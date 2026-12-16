@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -30,6 +29,7 @@ var nodeName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,48}$")
 // Each connection owns one gateway turn. Only explicitly delegated channel/host
 // pairs may send upstream authorization headers to that trusted execution node.
 type EdgeNode struct {
+	Disabled bool
 	BaseURL  string
 	ID       string
 	Secret   string
@@ -133,11 +133,11 @@ type edgeSession struct {
 }
 
 func (s *edgeSession) local(rt *channel.Runtime, tier channel.Tier) bool {
-	if tier != channel.TierPlatform || !rt.PlatformOwned() || rt.Plugin != nil && (rt.Plugin.HasHooks() || rt.Plugin.CustomProtocol()) {
+	if tier != channel.TierPlatform {
 		return false
 	}
-	u, err := url.Parse(rt.BaseURL)
-	return err == nil && u.Scheme == "https" && u.Host != "" && u.Host == s.node.Channels[rt.ID]
+	h := edgeHost(rt)
+	return h != "" && h == s.node.Channels[rt.ID]
 }
 func edgeFailure() *protocol.GatewayError {
 	return protocol.NewError(protocol.ErrUpstreamUnavailable, "edge connection failed")
@@ -191,21 +191,27 @@ func (w *edgeWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func (g *Gateway) WithEdges(next http.Handler, nodes []EdgeNode) http.Handler {
-	if len(nodes) == 0 {
-		return next
-	}
+func (g *Gateway) WithEdges(next http.Handler, manager *EdgeManager) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != edgePath && r.URL.Path != receiptPath {
 			next.ServeHTTP(w, r)
 			return
 		}
-		for _, node := range nodes {
+		v, err := manager.snapshot(r.Context())
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		for _, node := range v.nodes {
 			if r.Header.Get("X-Omnigate-Node") != node.ID || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+node.Secret)) != 1 {
 				continue
 			}
 			if r.URL.Path == receiptPath {
 				g.receiveReceipt(w, r, node)
+				return
+			}
+			if node.Disabled {
+				http.NotFound(w, r)
 				return
 			}
 			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionNoContextTakeover})
