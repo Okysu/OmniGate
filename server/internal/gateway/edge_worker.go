@@ -141,12 +141,12 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 	case w.slots <- struct{}{}:
 		defer func() { <-w.slots }()
 	default:
-		http.Error(dst, "edge busy", 503)
+		http.Error(dst, "edge busy", http.StatusServiceUnavailable)
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(dst, r.Body, edgeMax))
 	if err != nil {
-		http.Error(dst, "invalid or oversized body", 413)
+		http.Error(dst, "invalid or oversized body", http.StatusRequestEntityTooLarge)
 		return
 	}
 	info, err := protocol.ParseInfo(dialect, body)
@@ -172,14 +172,14 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 	conn, _, err := websocket.Dial(dial, w.endpoint, &websocket.DialOptions{HTTPClient: w.client, HTTPHeader: headers, CompressionMode: websocket.CompressionNoContextTakeover})
 	stop()
 	if err != nil {
-		http.Error(dst, "edge master unavailable", 502)
+		http.Error(dst, "edge master unavailable", http.StatusBadGateway)
 		return
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(65 << 20)
 	meta.Elapsed = time.Since(started)
 	if wsjson.Write(ctx, conn, meta) != nil {
-		http.Error(dst, "edge handshake failed", 502)
+		http.Error(dst, "edge handshake failed", http.StatusBadGateway)
 		return
 	}
 	// Keep the reporting socket alive through the final write, even if the
@@ -200,7 +200,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 			if committed {
 				panic(http.ErrAbortHandler)
 			}
-			http.Error(dst, "edge control channel interrupted", 502)
+			http.Error(dst, "edge control channel interrupted", http.StatusBadGateway)
 			return
 		case frame = <-frames:
 		}
@@ -282,7 +282,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 		break
 	}
 	if !committed {
-		http.Error(dst, "edge control channel interrupted", 502)
+		http.Error(dst, "edge control channel interrupted", http.StatusBadGateway)
 	} else if !localDone && ctx.Err() == nil {
 		panic(http.ErrAbortHandler)
 	}
