@@ -215,6 +215,31 @@ func TestEdgeExecution(t *testing.T) {
 	if fake.hits.Load() != 5 {
 		t.Fatal("Jev block bypassed")
 	}
-	e.mustDo(e.admin, "DELETE", path+"/sh?version=3", nil, 200)
+	// All-channel access needs an explicit grant and includes future channels.
+	cfgNode["version"] = 3
+	cfgNode["allChannels"] = true
+	e.mustDo(e.admin, "PUT", path+"/sh", cfgNode, 422)
+	cfgNode["channelIds"] = []string{}
+	cfgNode["allChannels"] = false
+	e.mustDo(e.admin, "PUT", path+"/sh", cfgNode, 422)
+	cfgNode["allChannels"] = true
+	e.mustDo(e.admin, "PUT", path+"/sh", cfgNode, 200)
+	list = e.mustDo(e.admin, "GET", path, nil, 200)
+	if list["items"].([]any)[0].(map[string]any)["allChannels"] != true {
+		t.Fatal("missing all-channel grant")
+	}
+	e.channel(e.admin, map[string]any{"name": "later", "type": "openai", "baseUrl": tls.URL + "/v1", "scope": "global", "models": models("later")})
+	e.mustDo(e.admin, "POST", "/api/admin/prices", map[string]any{"model": "later", "kind": "sell", "inputPerM": "1", "outputPerM": "2"}, 201)
+	call(e.ck, chat("later"), 200, "hello")
+	log = e.lastLog(e.admin, "model=later")
+	if log["fallbackPath"].([]any)[0].(map[string]any)["executionNode"] != "sh" {
+		t.Fatal("new channel was not delegated")
+	}
+	call(e.ck, chat("m1"), 200, "")
+	log = e.lastLog(e.admin, "model=m1")
+	if log["fallbackPath"].([]any)[0].(map[string]any)["executionNode"] != "master" {
+		t.Fatal("ineligible channel delegated")
+	}
+	e.mustDo(e.admin, "DELETE", path+"/sh?version=4", nil, 200)
 	call(e.ck, chat("local"), 502, "")
 }

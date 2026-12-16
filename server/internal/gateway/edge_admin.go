@@ -135,12 +135,13 @@ func (s *EdgeManager) list(w http.ResponseWriter, r *http.Request) {
 	items := []map[string]any{}
 	for i, n := range v.nodes {
 		_, managed := v.overrides[n.ID]
-		items = append(items, map[string]any{"id": n.ID, "baseUrl": n.BaseURL, "channels": n.Channels, "enabled": !n.Disabled, "managed": managed, "status": statuses[i]})
+		items = append(items, map[string]any{"id": n.ID, "baseUrl": n.BaseURL, "channels": n.Channels, "allChannels": n.AllChannels, "enabled": !n.Disabled, "managed": managed, "status": statuses[i]})
 	}
 	httpx.WriteJSON(w, 200, map[string]any{"items": items, "version": v.version, "channels": channels})
 }
 
 type edgeInput struct {
+	AllChannels         bool
 	ID, BaseURL, Secret string
 	ChannelIDs          []uuid.UUID
 	Enabled             bool
@@ -195,7 +196,7 @@ func (s *EdgeManager) change(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			action = "edge.create"
-			n := &EdgeNode{ID: in.ID, BaseURL: strings.TrimSuffix(strings.TrimSpace(in.BaseURL), "/"), Secret: in.Secret, Disabled: !in.Enabled, Channels: map[uuid.UUID]string{}}
+			n := &EdgeNode{AllChannels: in.AllChannels, ID: in.ID, BaseURL: strings.TrimSuffix(strings.TrimSpace(in.BaseURL), "/"), Secret: in.Secret, Disabled: !in.Enabled, Channels: map[uuid.UUID]string{}}
 			if old != nil {
 				action = "edge.update"
 				if n.Secret == "" {
@@ -216,6 +217,9 @@ func (s *EdgeManager) change(w http.ResponseWriter, r *http.Request) {
 					return apperr.Validation("节点地址或密钥重复", nil)
 				}
 			}
+			if in.AllChannels && len(in.ChannelIDs) > 0 {
+				return apperr.Validation("全部渠道和指定渠道不能同时设置", nil)
+			}
 			for _, id := range in.ChannelIDs {
 				rt, ok := s.reg.Get(id)
 				if !ok || edgeHost(rt) == "" {
@@ -223,8 +227,8 @@ func (s *EdgeManager) change(w http.ResponseWriter, r *http.Request) {
 				}
 				n.Channels[id] = edgeHost(rt)
 			}
-			if len(n.Channels) == 0 {
-				return apperr.Validation("请至少选择一个渠道", nil)
+			if !n.AllChannels && len(n.Channels) == 0 {
+				return apperr.Validation("请选择渠道或明确授权全部符合条件的渠道", nil)
 			}
 			v.overrides[n.ID] = n
 		}
@@ -250,7 +254,7 @@ func (s *EdgeManager) change(w http.ResponseWriter, r *http.Request) {
 		if tag.RowsAffected() != 1 {
 			return apperr.VersionConflict()
 		}
-		return s.audit.Record(ctx, tx, audit.Entry{ActorID: &p.UserID, ActorName: &p.Name, Action: action, ResourceType: "edge", Metadata: map[string]any{"node": in.ID, "channels": in.ChannelIDs, "enabled": in.Enabled, "secretChanged": in.Secret != "", "version": v.version + 1}})
+		return s.audit.Record(ctx, tx, audit.Entry{ActorID: &p.UserID, ActorName: &p.Name, Action: action, ResourceType: "edge", Metadata: map[string]any{"node": in.ID, "channels": in.ChannelIDs, "allChannels": in.AllChannels, "enabled": in.Enabled, "secretChanged": in.Secret != "", "version": v.version + 1}})
 	})
 	if err != nil {
 		httpx.WriteError(w, r, err)

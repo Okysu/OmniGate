@@ -26,14 +26,15 @@ const edgeMax = 32 << 20
 
 var nodeName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,48}$")
 
-// Each connection owns one gateway turn. Only explicitly delegated channel/host
-// pairs may send upstream authorization headers to that trusted execution node.
+// AllChannels is an explicit grant. A missing or empty legacy map alone never
+// authorizes credentials. Both modes still check platform ownership and HTTPS.
 type EdgeNode struct {
-	Disabled bool
-	BaseURL  string
-	ID       string
-	Secret   string
-	Channels map[uuid.UUID]string
+	AllChannels bool
+	Disabled    bool
+	BaseURL     string
+	ID          string
+	Secret      string
+	Channels    map[uuid.UUID]string
 }
 
 func ParseEdgeNodes(raw string) ([]EdgeNode, error) {
@@ -47,7 +48,7 @@ func ParseEdgeNodes(raw string) ([]EdgeNode, error) {
 	}
 	names, secrets := map[string]bool{}, map[string]bool{}
 	for _, n := range nodes {
-		if (n.BaseURL != "" && !validEdgeBase(n.BaseURL)) || !nodeName.MatchString(n.ID) || n.ID == "master" || names[n.ID] || len(n.Secret) < 32 || secrets[n.Secret] || len(n.Channels) == 0 {
+		if (n.BaseURL != "" && !validEdgeBase(n.BaseURL)) || !nodeName.MatchString(n.ID) || n.ID == "master" || names[n.ID] || len(n.Secret) < 32 || secrets[n.Secret] || (n.AllChannels && len(n.Channels) != 0) || (!n.AllChannels && len(n.Channels) == 0) {
 			return nil, invalid
 		}
 		names[n.ID], secrets[n.Secret] = true, true
@@ -138,11 +139,15 @@ type edgeSession struct {
 }
 
 func (s *edgeSession) local(rt *channel.Runtime, tier channel.Tier) bool {
-	if tier != channel.TierPlatform {
-		return false
-	}
+	return tier == channel.TierPlatform && s.authorizedHost(rt) != ""
+}
+
+func (s *edgeSession) authorizedHost(rt *channel.Runtime) string {
 	h := edgeHost(rt)
-	return h != "" && h == s.node.Channels[rt.ID]
+	if !s.node.AllChannels && h != s.node.Channels[rt.ID] {
+		return ""
+	}
+	return h
 }
 func edgeFailure() *protocol.GatewayError {
 	return protocol.NewError(protocol.ErrUpstreamUnavailable, "edge connection failed")
@@ -292,7 +297,7 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 		payload = []byte("{}") // set JSON headers for worker-side conversion
 	}
 	req, err := rt.NewRequest(r.Context(), dialect, payload, r.Header, g.opts.UserAgent, ov)
-	if err != nil || req.URL.Scheme != "https" || req.URL.Host != s.node.Channels[rt.ID] {
+	if err != nil || req.URL.Scheme != "https" || req.URL.Host == "" || req.URL.Host != s.authorizedHost(rt) {
 		return fail(edgeFailure(), "", false)
 	}
 	job := &edgeJob{GzipRequests: rt.Config.GzipRequests, URL: req.URL.String(), Header: req.Header, Channel: rt.ID, Dialect: dialect, Model: model, MaxTokensField: rt.MaxTokensField(), Timeout: rt.Config.TimeoutSeconds, CacheKey: st.affinity.PromptCacheKey(), Compat: st.compat, Strip: st.stripReasoning, Retry: st.retryEffort}

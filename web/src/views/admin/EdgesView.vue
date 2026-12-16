@@ -41,7 +41,8 @@ interface Edge {
   enabled: boolean
   managed: boolean
   baseUrl: string
-  channels: Record<string, string>
+  allChannels: boolean
+  channels: Record<string, string> | null
   status: { online: boolean, latencyMs: number | null, pending: number | null, checkedAt: string, traffic?: Traffic }
 }
 interface Directory {
@@ -60,7 +61,7 @@ const open = ref(false)
 const removing = ref(false)
 const current = ref<Edge>()
 const form = ref({ id: '', baseUrl: '', channelIds: [] as string[], secret: '', enabled: true, version: 0 })
-const changed = computed(() => form.value.channelIds.filter(id => current.value?.channels[id] && current.value.channels[id] !== data.value.channels.find(c => c.id === id)?.host))
+const changed = computed(() => form.value.channelIds.filter(id => current.value?.channels?.[id] && current.value.channels[id] !== data.value.channels.find(c => c.id === id)?.host))
 let timer: number | undefined
 let generation = 0
 async function load(refresh = false) {
@@ -110,14 +111,15 @@ function generate() {
   form.value.secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('')
 }
 async function save(remove = false) {
+  const payload = { ...form.value, allChannels: form.value.channelIds.length === 0 }
   saving.value = true
   try {
     if (remove && current.value)
       await api.delete(`${path}/${current.value.id}`, { query: { version: form.value.version } })
     else if (current.value)
-      await api.put(`${path}/${current.value.id}`, form.value)
+      await api.put(`${path}/${current.value.id}`, payload)
     else
-      await api.post(path, form.value)
+      await api.post(path, payload)
     toast.success(remove ? '节点已删除' : '节点配置已生效')
     open.value = false
     removing.value = false
@@ -214,7 +216,8 @@ function confirmRemove(row: Edge) {
               {{ row.status.pending ?? '未知' }}
             </TableCell>
             <TableCell class="max-w-64 whitespace-normal">
-              {{ Object.keys(row.channels).map(id => names.get(id) || '渠道不可用').join('、') }}
+              <span v-if="row.allChannels">全部符合条件的渠道（{{ options.length }}）</span>
+              <span v-else>{{ Object.keys(row.channels ?? {}).map(id => names.get(id) || '渠道不可用').join('、') }}</span>
             </TableCell>
             <TableCell class="text-right">
               <Button variant="ghost" size="icon" aria-label="编辑节点" @click="edit(row)">
@@ -262,8 +265,11 @@ function confirmRemove(row: Edge) {
             </div>
           </FormField>
           <FormField label="授权渠道" hint="仅支持平台 HTTPS 渠道。普通请求转换由主站完成，再交给 Edge 直连。带签名 Hook 或自定义协议的插件仍在主站执行。">
-            <MultiSelect v-model="form.channelIds" :options="options" :max-visible-tags="5" placeholder="搜索渠道名称或域名" empty-label="选择渠道" />
+            <MultiSelect v-model="form.channelIds" :options="options" :max-visible-tags="5" placeholder="搜索渠道名称或域名" :empty-label="`全部符合条件的渠道（${options.length}）`" />
           </FormField>
+          <p v-if="!form.channelIds.length" class="text-sm text-amber-600">
+            未指定渠道。保存后，节点可接收当前和今后所有符合条件的平台渠道的上游凭据。选择渠道可限制授权范围。
+          </p>
           <p v-if="changed.length" class="text-sm text-amber-600">
             原授权的渠道已失效或上游地址有变化，请核对后重新选择。
           </p>
@@ -272,8 +278,8 @@ function confirmRemove(row: Edge) {
             <Button type="button" variant="outline" @click="open = false">
               取消
             </Button>
-            <Button type="submit" :disabled="saving || !form.channelIds.length">
-              保存
+            <Button type="submit" :disabled="saving">
+              {{ form.channelIds.length ? '保存' : '保存并授权全部渠道' }}
             </Button>
           </DialogFooter>
         </form>
