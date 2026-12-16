@@ -92,7 +92,10 @@ function remove(value: string) {
           <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
           <Input v-model="query" :placeholder="placeholder" class="h-8 pl-8" @keydown.enter.prevent="canAddCustom && addCustom()" />
         </div>
-        <ScrollArea class="max-h-64">
+        <ScrollArea
+          :style="{ maxHeight: `min(16rem, max(0px, var(--reka-popover-content-available-height) - ${model.length ? '6.25rem' : '3.5rem'}))` }"
+          viewport-class="overscroll-contain"
+        >
           <div class="pr-2">
             <p v-if="loading" class="text-muted-foreground px-2 py-3 text-center text-xs">
               加载中…

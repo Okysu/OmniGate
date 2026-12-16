@@ -56,12 +56,12 @@ watch(() => route.fullPath, () => {
 
 <template>
   <Sidebar collapsible="icon" class="top-(--header-height) h-[calc(100svh-var(--header-height))]!">
-    <SidebarContent class="gap-0.5 px-1.5 py-2.5">
-      <SidebarGroup v-for="(group, gi) in groups" :key="group.label ?? gi" class="py-1.5">
+    <SidebarContent class="gap-0.5 px-1.5 py-2.5 group-data-[collapsible=icon]:px-0">
+      <SidebarGroup v-for="(group, gi) in groups" :key="group.label ?? gi" class="py-1.5 group-data-[collapsible=icon]:px-0">
         <SidebarGroupLabel v-if="group.label" class="text-muted-foreground/80 px-2.5 text-[11px] font-medium">
           {{ group.label }}
         </SidebarGroupLabel>
-        <SidebarMenu class="gap-0.5">
+        <SidebarMenu class="gap-0.5 group-data-[collapsible=icon]:items-center">
           <SidebarMenuItem v-for="item in group.items" :key="item.to">
             <SidebarMenuButton
               as-child

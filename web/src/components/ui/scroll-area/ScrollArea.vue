@@ -29,7 +29,7 @@ const delegatedProps = reactiveOmit(props, 'class', 'viewportClass', 'orientatio
   >
     <ScrollAreaViewport
       data-slot="scroll-area-viewport"
-      :class="cn('size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-ring', props.viewportClass)"
+      :class="cn('size-full max-h-[inherit] rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-ring', props.viewportClass)"
     >
       <slot />
     </ScrollAreaViewport>
