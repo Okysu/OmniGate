@@ -214,6 +214,37 @@ func TestEdgeExecution(t *testing.T) {
 			}
 		}
 	}
+	_, ownerKey := e.key(e.admin, map[string]any{"name": "edge-owner"})
+	checkOwner := func(model string) {
+		t.Helper()
+		call(ownerKey, chat(model), 200, "hello")
+		entry := e.lastLog(e.admin, "model="+model+"&keyName=edge-owner")
+		a := entry["fallbackPath"].([]any)[0].(map[string]any)
+		if a["executionNode"] != "sh" || entry["channelTier"] != "own" ||
+			entry["charge"] != "0" || entry["quotaCharge"] != "0" || entry["subscriptionId"] != nil ||
+			entry["usage"].(map[string]any)["output"].(float64) <= 0 {
+			t.Fatal(entry)
+		}
+	}
+	checkOwner("local")
+	checkMaster := func(model, scope string) {
+		t.Helper()
+		e.channel(e.admin, map[string]any{"name": model, "type": "openai", "baseUrl": tls.URL + "/v1", "scope": scope, "models": models(model)})
+		// Only the worker trusts this TLS server. Check the routing decision
+		// independently of Master's upstream certificate error.
+		readBody(gwPost(t, t.Context(), edge.URL, "/v1/chat/completions", ownerKey, chat(model)))
+		entry := e.lastLog(e.admin, "model="+model+"&keyName=edge-owner")
+		if entry["fallbackPath"].([]any)[0].(map[string]any)["executionNode"] != "master" {
+			t.Fatal(entry)
+		}
+	}
+	checkMaster("unlisted-global", "global")
+	// Losing the control link must never turn a free request into a wallet debit.
+	drop.Store(true)
+	call(ownerKey, chat("local"), 200, "hello")
+	if files, err := filepath.Glob(filepath.Join(dir, "*.json")); err != nil || len(files) != 0 {
+		t.Fatalf("free turn queued for settlement: %v %v", files, err)
+	}
 	jev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		if !strings.Contains(string(raw), "inspect-this") {
@@ -230,7 +261,7 @@ func TestEdgeExecution(t *testing.T) {
 	token := "jev-test-secret"
 	e.mustDo(e.admin, "PUT", "/api/admin/control/settings", control.SaveInput{Config: cfg, APIKey: &token}, 200)
 	call(e.ck, `{"model":"local","messages":[{"role":"user","content":"inspect-this"}]}`, 403, "error")
-	if fake.hits.Load() != 5 {
+	if fake.hits.Load() != 7 {
 		t.Fatal("Jev block bypassed")
 	}
 	// All-channel access needs an explicit grant and includes future channels.
@@ -253,6 +284,8 @@ func TestEdgeExecution(t *testing.T) {
 	if log["fallbackPath"].([]any)[0].(map[string]any)["executionNode"] != "sh" {
 		t.Fatal("new channel was not delegated")
 	}
+	checkOwner("later")
+	checkMaster("private-owner", "private")
 	call(e.ck, chat("m1"), 200, "")
 	log = e.lastLog(e.admin, "model=m1")
 	if log["fallbackPath"].([]any)[0].(map[string]any)["executionNode"] != "master" {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"omnigate/internal/authz"
 	"omnigate/internal/channel"
 	"omnigate/internal/platform/httpx"
 	"omnigate/internal/plugin"
@@ -148,7 +149,10 @@ type edgeSession struct {
 }
 
 func (s *edgeSession) local(rt *channel.Runtime, tier channel.Tier) bool {
-	return tier == channel.TierPlatform && s.authorizedHost(rt) != ""
+	// The owner of a platform global channel uses it for free. Keep the
+	// same host and node checks, without exposing personal channels.
+	return (tier == channel.TierPlatform || (tier == channel.TierOwn && rt.Scope == authz.ScopeGlobal)) &&
+		s.authorizedHost(rt) != ""
 }
 
 func (s *edgeSession) authorizedHost(rt *channel.Runtime) string {
@@ -329,9 +333,12 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 	job.Prepared = prepared != nil
 	job.syncProfile(s.meta, rt.Plugin.EdgeBundle())
 	job.BodyFollows = job.Prepared && !bytes.Equal(prepared, st.body)
-	job.Ticket, err = g.makeTicket(st)
-	if err != nil {
-		return fail(edgeFailure(), "", false)
+	// A ticket authorizes paid recovery. Free turns still report usage.
+	if st.entry.ChannelTier == string(channel.TierPlatform) {
+		job.Ticket, err = g.makeTicket(st)
+		if err != nil {
+			return fail(edgeFailure(), "", false)
+		}
 	}
 	head := make(http.Header)
 	head.Set(httpx.RequestIDHeader, st.entry.RequestID)
@@ -376,7 +383,7 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 	if out.Status == 0 || out.TTFT == nil {
 		return fail(edgeFailure(), "", false)
 	}
-	s.receipt = out.billable()
+	s.receipt = job.Ticket != "" && out.billable()
 	st.entry.StatusCode, st.entry.ErrorClass, st.entry.ErrorMessage = out.Status, out.ErrorClass, out.ErrorMessage
 	st.entry.Usage = out.Usage
 	st.entry.Usage.ReasoningReported = att.ReasoningReported != nil && *att.ReasoningReported
