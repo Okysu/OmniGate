@@ -193,8 +193,8 @@ scripts/    初始化脚本
 ```
 
 每次推送和面向 main 的 Pull Request 都会执行 Go 静态检查、漏洞扫描、PostgreSQL 与 SQLite 全量测试，以及前端 lint、测试和构建（含类型检查）。
-日常 CI 在 PostgreSQL 上开启 `-race`。手动运行 CI 或 Build and Publish、推送 `v*` 标签时，还会在 SQLite 上开启 `-race` 并生成 PostgreSQL 覆盖率报告。
-Build and Publish 在检查通过后构建多架构镜像，Pull Request 只构建，不发布。
+日常双库测试共用独立的 `go vet` 检查。手动运行 CI 或 Build and Publish、推送 `v*` 标签时，两套数据库都开启 `-race` 并生成 PostgreSQL 覆盖率报告。
+Build and Publish 在镜像内执行一次前端类型检查和构建，独立 CI 则直接执行 `pnpm build`。镜像发布前保留冒烟测试和可修复的 CRITICAL 漏洞拦截。Pull Request 只构建，不发布。
 
 ## 参与贡献
 

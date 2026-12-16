@@ -565,6 +565,15 @@ function setScope(v: unknown) {
             </div>
             <Switch id="ch-always-on" v-model="form.alwaysOn" />
           </div>
+          <div class="flex items-start justify-between gap-4 rounded-lg border p-3">
+            <div class="space-y-1">
+              <Label for="ch-gzip">上游请求压缩（Gzip）</Label>
+              <p class="text-muted-foreground text-xs">
+                仅在上游支持 Gzip 请求体时开启。主站和 Edge 会尝试压缩至少 1 KiB 的 Chat、Responses 和 Messages 请求。请求转换后再压缩，带签名 Hook 的插件跳过压缩。
+              </p>
+            </div>
+            <Switch id="ch-gzip" v-model="form.gzipRequests" />
+          </div>
           <div class="grid gap-4 sm:grid-cols-2">
             <FormField label="超时（秒）" for="ch-timeout" :error="errors['config.timeoutSeconds']" hint="等待上游响应头的超时（不限制流式响应的总时长）。0 = 默认 60 秒，-1 = 不限制；画图、大文件上传等要很久才返回的渠道可设为不限制。">
               <Input id="ch-timeout" v-model.number="form.timeoutSeconds" type="number" min="-1" step="1" />

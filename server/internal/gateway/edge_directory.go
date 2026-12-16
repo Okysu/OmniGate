@@ -37,10 +37,11 @@ type endpoint struct {
 // Probe only operator-configured public URLs. A stale DNS record or another
 // tenant on a recycled port must not be advertised to clients.
 type edgeStatus struct {
-	Online    bool      `json:"online"`
-	Latency   *int64    `json:"latencyMs"`
-	Pending   *int      `json:"pending"`
-	CheckedAt time.Time `json:"checkedAt"`
+	Traffic   *edgeTraffic `json:"traffic,omitempty"`
+	Online    bool         `json:"online"`
+	Latency   *int64       `json:"latencyMs"`
+	Pending   *int         `json:"pending"`
+	CheckedAt time.Time    `json:"checkedAt"`
 }
 type edgeProbes struct {
 	mu     sync.Mutex
@@ -69,6 +70,7 @@ func probe(ctx context.Context, c *http.Client, n EdgeNode) edgeStatus {
 	}
 	ms := time.Since(result.CheckedAt).Milliseconds()
 	result.Online = true
+	result.Traffic = readTraffic(res.Header, n.Secret, nonce)
 	result.Latency = &ms
 	raw := res.Header.Get("X-Edge-Pending")
 	if count, err := strconv.Atoi(raw); err == nil && count >= 0 && hmac.Equal([]byte(res.Header.Get("X-Edge-Queue-Proof")), []byte(proof(n.Secret, "queue:"+nonce+":"+raw))) {
@@ -94,7 +96,7 @@ func (v *edgeSnapshot) statuses(force bool) []edgeStatus {
 	}
 	wg.Wait()
 	p.values = values
-	p.until = time.Now().Add(20 * time.Second)
+	p.until = time.Now().Add(4 * time.Second)
 	return values
 }
 func (s *EdgeManager) Directory(master string) http.HandlerFunc {

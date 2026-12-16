@@ -299,6 +299,7 @@ export interface ChannelConfig {
   supportsResponses?: boolean
   /** phase14: openai channels only — the upstream serves legacy `/completions` (FIM via `suffix`). */
   supportsCompletions?: boolean
+  gzipRequests?: boolean
   timeoutSeconds?: number
   maxTokensField?: MaxTokensField
   /** Exempt from the circuit breaker: requests always reach the channel. */

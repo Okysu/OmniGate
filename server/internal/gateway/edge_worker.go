@@ -41,6 +41,7 @@ func edgeDialect(path string) string {
 }
 
 type worker struct {
+	meter                               *edgeMeter
 	node, secret, endpoint, master, dir string
 	gateway                             *Gateway
 	client                              *http.Client
@@ -59,7 +60,7 @@ func NewEdgeHandler(master, id, secret string, transport http.RoundTripper, upst
 	reg := channel.NewRegistry(nil, slog.Default(), channel.RegistryOptions{Transport: upstream})
 	g := New(nil, reg, nil, nil, nil, nil, slog.Default(), Options{})
 	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: func(p *httputil.ProxyRequest) { p.SetURL(u); p.SetXForwarded() }, FlushInterval: -1}
-	return &worker{master: u.String(), node: id, secret: secret, endpoint: "wss://" + u.Host + edgePath, gateway: g, client: &http.Client{Transport: transport, CheckRedirect: netguard.NoRedirect}, proxy: proxy, slots: make(chan struct{}, 16)}, nil
+	return &worker{meter: &edgeMeter{started: time.Now().UTC()}, master: u.String(), node: id, secret: secret, endpoint: "wss://" + u.Host + edgePath, gateway: g, client: &http.Client{Transport: transport, CheckRedirect: netguard.NoRedirect}, proxy: proxy, slots: make(chan struct{}, 16)}, nil
 }
 
 func RunEdge(ctx context.Context) error {
@@ -74,6 +75,7 @@ func RunEdge(ctx context.Context) error {
 	if err = w.StartOutbox(ctx, dir); err != nil {
 		return err
 	}
+	go w.meter.sample(ctx)
 	addr := os.Getenv("OMNIGATE_HTTP_ADDR")
 	if addr == "" {
 		addr = ":8080"
@@ -124,6 +126,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 				return
 			}
 			dst.Header().Set("X-Edge-Proof", proof(w.secret, nonce))
+			w.meter.report(dst.Header(), w.secret, nonce)
 			if w.dir != "" {
 				if files, err := os.ReadDir(w.dir); err == nil {
 					pending := 0
@@ -147,7 +150,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dialect := edgeDialect(r.URL.Path)
-	if presentedKey(r) == "" || r.Method != http.MethodPost || dialect == "" || r.Header.Get("Content-Encoding") != "" || r.Header.Get("Origin") != "" {
+	if presentedKey(r) == "" || r.Method != http.MethodPost || dialect == "" || r.Header.Get("Origin") != "" {
 		w.proxy.ServeHTTP(dst, r)
 		return
 	}
@@ -158,9 +161,14 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 		http.Error(dst, "edge busy", http.StatusServiceUnavailable)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(dst, r.Body, edgeMax))
+	body, err := readJSONBody(dst, r, edgeMax, &w.meter.compressionStats)
 	if err != nil {
-		http.Error(dst, "invalid or oversized body", http.StatusRequestEntityTooLarge)
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(dst, "request body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(dst, "invalid request body or unsupported encoding", http.StatusBadRequest)
+		}
 		return
 	}
 	info, err := protocol.ParseInfo(dialect, body)
@@ -177,6 +185,9 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 		w.proxy.ServeHTTP(dst, r)
 		return
 	}
+	stream := &compressedStream{ResponseWriter: dst, enabled: acceptsGzip(r.Header), stats: &w.meter.compressionStats}
+	dst = stream
+	defer stream.finish()
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 	defer cancel()
 	headers := http.Header{}
@@ -191,6 +202,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(65 << 20)
+	meta.AcceptPrepared = true
 	meta.Elapsed = time.Since(started)
 	if wsjson.Write(ctx, conn, meta) != nil {
 		http.Error(dst, "edge handshake failed", http.StatusBadGateway)
@@ -261,9 +273,20 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 			for k, v := range cmd.Header {
 				dst.Header()[k] = v
 			}
+			if cmd.Job.Prepared {
+				cmd.Job.Body = body
+				if cmd.Job.BodyFollows {
+					next := <-frames
+					if next.kind != websocket.MessageBinary || len(next.body) == 0 {
+						break
+					}
+					cmd.Job.Body = next.body
+				}
+			}
 			// Keep the upstream alive while the caller is connected, even if the control socket drops.
 			run, finish := context.WithTimeout(r.Context(), time.Hour)
 			result := w.execute(dst, r.WithContext(run), cmd.Job, dialect, info, body)
+			stream.finish()
 			finish()
 			if result.billable() && w.dir != "" && cmd.Job.Ticket != "" {
 				pending, err = w.saveReceipt(receipt{Ticket: cmd.Job.Ticket, Usage: result.Usage})
@@ -323,8 +346,8 @@ func summarize(r *http.Request, dialect string, info protocol.RequestInfo, body 
 }
 
 func (w *worker) execute(dst http.ResponseWriter, r *http.Request, job *edgeJob, dialect string, info protocol.RequestInfo, body []byte) edgeResult {
-	st := &reqState{job: job, dialect: dialect, start: time.Now(), entry: &requestlog.Entry{}, info: info, body: body, compat: job.Compat, retryEffort: job.Retry, stripReasoning: job.Strip}
-	rt := &channel.Runtime{Channel: channel.Channel{ID: job.Channel, Config: channel.Config{TimeoutSeconds: job.Timeout, MaxTokensField: job.MaxTokensField}}}
+	st := &reqState{compression: &w.meter.compressionStats, job: job, dialect: dialect, start: time.Now(), entry: &requestlog.Entry{}, info: info, body: body, compat: job.Compat, retryEffort: job.Retry, stripReasoning: job.Strip}
+	rt := &channel.Runtime{Channel: channel.Channel{ID: job.Channel, Config: channel.Config{GzipRequests: job.GzipRequests, TimeoutSeconds: job.Timeout, MaxTokensField: job.MaxTokensField}}}
 	err, class := w.gateway.attempt(dst, r, st, rt, channel.TierPlatform)
 	e := st.entry
 	return edgeResult{Error: err, Class: class, Next: st.nextEffort, Attempt: e.Attempts[0], Status: e.StatusCode, Warnings: e.CompatWarnings, ErrorClass: e.ErrorClass, ErrorMessage: e.ErrorMessage, Usage: e.Usage, TTFT: e.TTFTMs, Headers: st.timing.stages[stageHeaders], Stream: st.timing.stages[stageStream], FirstByte: st.upstreamTTFB, RetryAfter: st.retryAfter}

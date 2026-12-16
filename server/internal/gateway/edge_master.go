@@ -89,6 +89,7 @@ func readEdgeFrames(ctx context.Context, conn *websocket.Conn, cancel context.Ca
 
 type edgeContextKey struct{}
 type edgeMeta struct {
+	AcceptPrepared                      bool
 	Elapsed                             time.Duration
 	Path, Query, Remote, Effort, Anchor string
 	Header                              http.Header
@@ -97,6 +98,10 @@ type edgeMeta struct {
 	Text, Media                         int64
 }
 type edgeJob struct {
+	Prepared                                             bool
+	BodyFollows                                          bool
+	Body                                                 []byte `json:"-"`
+	GzipRequests                                         bool
 	Ticket                                               string
 	URL, Model, Dialect, CacheKey, Retry, MaxTokensField string
 	Header                                               http.Header
@@ -280,17 +285,19 @@ func (s *edgeSession) report(out *edgeResult) error {
 	return json.Unmarshal(f.body, out)
 }
 
-func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, dialect, model string, att *requestlog.Attempt, fail failFunc) (*protocol.GatewayError, string) {
+func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, dialect, model string, ov *channel.RequestOverride, prepared []byte, att *requestlog.Attempt, fail failFunc) (*protocol.GatewayError, string) {
 	s := st.edge
-	ov := &channel.RequestOverride{Pass: st.affinity.PassHeaders()}
-	if name, val := st.affinity.SessionHeader(); name != "" && openAIText(dialect) {
-		ov.Fill = map[string]string{name: val}
+	payload := prepared
+	if payload == nil {
+		payload = []byte("{}") // set JSON headers for worker-side conversion
 	}
-	req, err := rt.NewRequest(r.Context(), dialect, []byte("{}"), r.Header, g.opts.UserAgent, ov)
+	req, err := rt.NewRequest(r.Context(), dialect, payload, r.Header, g.opts.UserAgent, ov)
 	if err != nil || req.URL.Scheme != "https" || req.URL.Host != s.node.Channels[rt.ID] {
 		return fail(edgeFailure(), "", false)
 	}
-	job := &edgeJob{URL: req.URL.String(), Header: req.Header, Channel: rt.ID, Dialect: dialect, Model: model, MaxTokensField: rt.MaxTokensField(), Timeout: rt.Config.TimeoutSeconds, CacheKey: st.affinity.PromptCacheKey(), Compat: st.compat, Strip: st.stripReasoning, Retry: st.retryEffort}
+	job := &edgeJob{GzipRequests: rt.Config.GzipRequests, URL: req.URL.String(), Header: req.Header, Channel: rt.ID, Dialect: dialect, Model: model, MaxTokensField: rt.MaxTokensField(), Timeout: rt.Config.TimeoutSeconds, CacheKey: st.affinity.PromptCacheKey(), Compat: st.compat, Strip: st.stripReasoning, Retry: st.retryEffort}
+	job.Prepared = prepared != nil
+	job.BodyFollows = job.Prepared && !bytes.Equal(prepared, st.body)
 	job.Ticket, err = g.makeTicket(st)
 	if err != nil {
 		return fail(edgeFailure(), "", false)
@@ -300,7 +307,11 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 	att.ExecutionNode = s.node.ID
 	var out edgeResult
 	started := time.Now()
-	if wsjson.Write(s.ctx, s.conn, edgeCommand{Op: "execute", Job: job, Header: head}) != nil || s.report(&out) != nil {
+	err = wsjson.Write(s.ctx, s.conn, edgeCommand{Op: "execute", Job: job, Header: head})
+	if err == nil && job.BodyFollows {
+		err = s.conn.Write(s.ctx, websocket.MessageBinary, prepared)
+	}
+	if err != nil || s.report(&out) != nil {
 		s.ambiguous = true
 		// The worker may already have streamed output. Never replay an ambiguous attempt.
 		return fail(edgeFailure(), "", false)
@@ -308,7 +319,9 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 	att.StatusCode = out.Attempt.StatusCode
 	att.UpstreamEffort = out.Attempt.UpstreamEffort
 	att.ReasoningReported = out.Attempt.ReasoningReported
-	st.entry.CompatWarnings = out.Warnings
+	if !job.Prepared {
+		st.entry.CompatWarnings = out.Warnings
+	}
 	st.sentEffort, st.nextEffort, st.retryAfter = att.UpstreamEffort, out.Next, out.RetryAfter
 	st.timing.add(stageHeaders, out.Headers)
 	if out.Stream > 0 {

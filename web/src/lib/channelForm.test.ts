@@ -2,6 +2,14 @@ import type { Channel } from './types'
 import { describe, expect, it } from 'vitest'
 import { appendModels, balanceThresholdError, buildChannelPayload, diffDiscoveredModels, emptyChannelForm, formFromChannel, hasBalanceOutput, normalizeBalanceThreshold, normalizeSharedWith, rowsToHeaders, sectionOfField, shareCount } from './channelForm'
 
+it('preserves per-channel gzip opt-in and lets operators disable it', () => {
+  expect(emptyChannelForm().gzipRequests).toBe(false)
+  const f = formFromChannel({ ...channel, config: { gzipRequests: true } })
+  expect(buildChannelPayload(f, channel).config?.gzipRequests).toBe(true)
+  f.gzipRequests = false
+  expect(buildChannelPayload(f, channel).config?.gzipRequests).toBeUndefined()
+})
+
 const channel: Channel = {
   id: 'c1',
   name: 'Main',

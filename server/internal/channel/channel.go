@@ -40,6 +40,7 @@ type ModelMap struct {
 }
 
 type Config struct {
+	GzipRequests      bool              `json:"gzipRequests,omitempty"`
 	Headers           map[string]string `json:"headers,omitempty"`
 	SupportsResponses bool              `json:"supportsResponses,omitempty"`
 	// SupportsCompletions (openai channels) declares that the upstream serves

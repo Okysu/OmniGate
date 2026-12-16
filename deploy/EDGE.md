@@ -9,7 +9,7 @@
 - 配置使用主站密钥加密保存在 system_settings。编辑时留空沿用密钥。主站本进程保存后立即更新，其他主站实例约 3 秒内刷新。环境变量提供初始值，同 ID 的后台记录优先，删除后环境变量中的同名节点不会重新出现。
 - 启用且通过探测的节点才在 API Keys 页展示。延迟为主站访问 Edge 并由 Edge 回连主站的完整 HTTPS 探测耗时，包含网络和处理时间。待补结算数为节点持久目录中未收到确认的文件数，可能包含刚完成的请求。离线或旧节点未返回签名计数时显示未知。
 - 停用后不再接收新委派，保留探测和补单通道。下线时先停用、等待在途请求完成并确认队列归零，再删除。若密钥泄露直接撤销或更换，单独核对未结用量。
-- 如通过环境变量预置节点，可参考下方 Master 小节。更新渠道地址后需在后台重新核对授权的主机名。涉及请求 Hook 的插件渠道不在选择列表。
+- 如通过环境变量预置节点，可参考下方 Master 小节。更新渠道地址后需在后台重新核对授权的主机名。带签名 Hook 或自定义协议的插件渠道不在选择列表。
 
 ## 共享 IPv4 接入
 
@@ -19,15 +19,25 @@
 2. 配置域名 A 记录指向共享公网 IP，使用 DNS-01 方式申请并自动续签域名证书。不要把用户 API Key 通过明文 HTTP 传输。
 3. 浙江机器本地 HTTPS 代理监听 443，转发到 `127.0.0.1:8080`。保留查询串和探测头，关闭 SSE 缓冲、响应缓存，允许至少 32 MiB 的请求体。只信任实际反代地址，覆盖客户端提交的转发 IP 头。若端口映射无法保留真实来源 IP，暂缓开放依赖来源 IP 的 Key。
 4. 东京主站为下方节点设置 `baseUrl`，必须是 HTTPS 地址并以 `/v1` 结束。省略则不展示。开放 `/internal/edge/v1/turn` 的 WebSocket 升级及 `/internal/edge/v1/settle` 的 HEAD、POST。保留节点认证头，禁止记录密钥及请求正文。共享 IP 的来源限制不能替代节点认证。
-5. 登录后在 API Keys 页复制实际地址。主站按需向节点发起签名探测，节点回连主站验证认证，探测结果缓存 20 秒，页面每 30 秒刷新。离线节点会从列表消失，已复制的地址不会自动切回主站。该探测无法验证每个模型、长连接或上游配额。
+5. 登录后在 API Keys 页复制实际地址。主站按需向节点发起签名探测，节点回连主站验证认证，探测结果缓存 4 秒，API Keys 页面每 30 秒刷新。离线节点会从列表消失，已复制的地址不会自动切回主站。该探测无法验证每个模型、长连接或上游配额。
 6. 测试大上下文、长时间 SSE、跨境 WSS 稳定性和流量用量。资源不足或出现补单积压时移除公开地址并将客户端切回主站，保留原节点 ID、密钥、渠道和结算入口直到队列清空。
+
+## 压缩与带宽
+
+先更新 Master（含控制台），再更新各 Edge。保留原节点 ID、密钥和补结算数据卷。旧节点没有监控数据，升级完成后再启用渠道压缩。
+
+- 在「渠道 → 编辑 → 高级」按渠道打开「上游请求压缩（Gzip）」，默认关闭。先确认上游接受 gzip 请求体。Chat Completions、Responses 和 Messages 的 JSON 请求达到 1 KiB 且压缩后更小时才压缩。带签名 Hook、已有内容编码或正文摘要的请求跳过。上游拒绝 gzip 时请关闭该渠道开关。
+- 客户端可用 `Content-Encoding: gzip` 上传压缩的 JSON，压缩前后都受请求大小限制。客户端通过 `Accept-Encoding: gzip` 接受压缩的 SSE，网关随事件刷新。上游开关不影响这两项。
+- 「边缘节点」页面可见时每 5 秒刷新。上下行取 Linux 网络命名空间中非回环接口的收发字节差，按采样间隔折算为速率。Docker 默认网络下反映容器流量，使用主机网络时包含主机其他服务。首次采样或无法读取接口时显示「—」。
+- 节省量按 Edge 进程启动以来客户端上传、节点直发上游、客户端 SSE 三段正文的原始字节减 gzip 字节累计。短流可能为负。此值不计入 HTTP 头、TLS 或控制链路压缩，重启后重新累计。
 
 ## 补结算
 
 - 容器使用命名卷 `edge-data`，默认目录 `/data/edge-outbox`。非容器部署可设 `OMNIGATE_EDGE_OUTBOX`。限制为运行用户可读写，每个节点独占一个持久目录。禁止在队列未清空时删除卷或移除解密所需的旧主密钥。
 - 上游完成且有可计费用量后，节点会先落盘加密授权凭据与用量，再上报。收到主站结算确认才删除。启动时扫描一次，随后每 15 秒扫描超过 30 秒的记录。按请求 ID 去重，使用请求开始时的分组倍率和生效价格。保留价格历史，不要在积压期间删除价格。补单不会再次请求模型。
 - 监控 pending-*.json 数量、最老文件年龄、磁盘空间，以及日志 edge receipt retained、edge receipt persistence failed 和 edge settlement reconciled。回补以资金及套餐流水为准，原请求日志可能仍显示断线。磁盘损坏、用量返回前被杀或写入和上报同时失败仍可能丢单。主站不可用时不接收新的离线调用。
-- 先放行一个测试渠道。只有平台 HTTPS 渠道且 ID 与目标主机同时符合白名单才能本地执行。带请求 Hook 的插件、私有渠道、模型回退等由东京处理。
+- 先放行一个测试渠道。只有平台 HTTPS 渠道且 ID 与目标主机同时符合白名单才能本地执行。带签名 Hook 或自定义协议的插件、私有渠道、模型回退等由东京处理。
+- 只有 `transformRequest` 的插件（如 OpenDesign）可授权给 Edge。主站获取完整正文，完成协议转换和 Hook 后将请求头、路径和变更后的正文交给节点。旧节点不支持时由主站执行。大请求仍有跨境传输开销。OpenDesign 的模型映射请选 Responses。
 
 ## Deployment reference
 
@@ -62,6 +72,6 @@ Terminate HTTPS at a local reverse proxy pointing to 127.0.0.1:8080. Disable SSE
 ## Request path and rollout checks
 
 - The accelerated path handles authenticated HTTP POSTs for chat/completions, messages and responses under /v1. The worker opens one WSS turn to the master, sending request metadata, headers, session anchor and reservation estimates. A delegated worker converts the original body, calls the authorized HTTPS upstream and writes JSON or SSE directly to the client. It reports usage to the master over the same connection.
-- A matching Jev rule, custom affinity extraction or model fallback may require fetching the original body. Master-side attempts, including private channels and request-hook plugins, fetch the body on demand. WebSocket compression is negotiated for the control link. Other /v1 endpoints, browser Origin requests and encoded requests use ordinary proxying. No console is served by the worker.
+- A matching Jev rule, custom affinity extraction or model fallback may require fetching the original body. Master-side attempts, including private channels and signing plugins, fetch the body on demand. WebSocket compression is negotiated for the control link. Other /v1 endpoints and browser Origin requests use ordinary proxying. Optimized requests accept identity and gzip bodies. No console is served by the worker.
 - Start with one channel and one test key. Compare the same prompt on both endpoints, then inspect the entry and execution nodes per attempt, request IDs, quota deltas, TTFT and stream completion. Check a blocked request and a non-delegated model. Measure client time separately, since the master log cannot measure final delivery to the client.
 - Pilot limits are 16 simultaneous accelerated requests per worker, 32 MiB input, one hour per turn. Admission requires the master. No autonomous retry occurs after an ambiguous execution. Completed usage reports survive a control disconnect via the persistent outbox. Usage unavailable before a crash cannot be reconstructed. Reconcile upstream usage and reservations before expanding traffic. Drain clients before restarting either side.

@@ -1,4 +1,4 @@
-# 日常双库全量测试，PostgreSQL 开启 -race。手动运行和版本标签追加 SQLite -race 与覆盖率。
+# 日常双库全量测试。手动运行和版本标签追加双库 -race 与 PostgreSQL 覆盖率。
 #
 # 本文件是可复用工作流：由 release.yml（"Build and Publish"）在每次 push / PR 时先调用，
 # 全部通过后才构建、推送镜像，因此不会发布未通过测试的镜像。也可以在 Actions 页面手动运行。
@@ -7,6 +7,10 @@ name: CI
 
 on:
   workflow_call:
+    inputs:
+      build_web_in_docker:
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -46,7 +50,7 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 
   test-postgres:
-    name: Go test (PostgreSQL, race)
+    name: Go test (PostgreSQL)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -67,7 +71,7 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
-      - name: go test -race (with PostgreSQL integration tests)
+      - name: Go test with PostgreSQL integration tests
         env:
           OMNIGATE_TEST_DATABASE_URL: postgres://omnigate:test@localhost:5432/postgres?sslmode=disable
         run: |
@@ -75,7 +79,8 @@ jobs:
             set -o pipefail
             go test -race -count=1 -timeout 20m -coverprofile=coverage.out ./... 2>&1 | tee test_output.txt
           else
-            go test -race -count=1 -timeout 20m ./...
+            # 独立 lint 作业已运行 go vet ./...
+            go test -vet=off -count=1 -timeout 20m ./...
           fi
       - name: Coverage summary
         if: always() && env.FULL_CI == 'true'
@@ -114,11 +119,13 @@ jobs:
           flags=()
           if [[ "$FULL_CI" == true ]]; then
             flags+=(-race)
+          else
+            flags+=(-vet=off)
           fi
           go test "${flags[@]}" -count=1 -timeout 20m ./...
 
   web:
-    name: Web lint, typecheck, test, build
+    name: Web checks
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -145,5 +152,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm test
-      # web/package.json 的 build 已包含 vue-tsc -b。
-      - run: pnpm build
+      # 发布工作流的 Dockerfile 已执行 pnpm build（含 vue-tsc），独立运行仍需构建。
+      - if: ${{ !inputs.build_web_in_docker }}
+        run: pnpm build

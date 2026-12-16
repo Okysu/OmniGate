@@ -36,6 +36,8 @@ jobs:
   ci:
     name: CI
     uses: ./.github/workflows/ci.yml
+    with:
+      build_web_in_docker: true
 
   build:
     name: Build image
@@ -100,7 +102,7 @@ jobs:
             COMMIT=${{ github.sha }}
             BUILD_TIME=${{ steps.vars.outputs.build_time }}
           cache-from: type=gha,scope=omnigate
-          cache-to: type=gha,mode=max,scope=omnigate
+          # 同一 Buildx 实例复用本地层，多架构构建结束后统一导出缓存。
 
       - name: Smoke test (version, built-in catalog, toolchain)
         run: |
@@ -124,8 +126,10 @@ jobs:
           exit-code: "1"
           format: table
 
+      # 常规构建保留阻断扫描，失败、手动运行和发布标签时另出详细报告。
       - name: Trivy report (HIGH and CRITICAL, informational)
-        if: always()
+        id: trivy_report
+        if: failure() || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: omnigate:scan
@@ -137,7 +141,7 @@ jobs:
           skip-setup-trivy: true
 
       - name: Upload Trivy report
-        if: always()
+        if: always() && steps.trivy_report.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           name: trivy-report

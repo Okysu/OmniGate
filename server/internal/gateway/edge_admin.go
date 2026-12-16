@@ -109,7 +109,7 @@ func (s *EdgeManager) AdminRoutes(r chi.Router) {
 }
 
 func edgeHost(rt *channel.Runtime) string {
-	if !rt.PlatformOwned() || rt.Plugin != nil && (rt.Plugin.HasHooks() || rt.Plugin.CustomProtocol()) {
+	if !rt.PlatformOwned() || rt.Plugin != nil && (rt.Plugin.SignsRequests() || rt.Plugin.CustomProtocol()) {
 		return ""
 	}
 	u, err := url.Parse(rt.BaseURL)

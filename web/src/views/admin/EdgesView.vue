@@ -14,13 +14,35 @@ import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, errorMessage } from '@/lib/api'
 
+interface Traffic {
+  rates: { upBps: number, downBps: number } | null
+  startedAt: string
+  clientSaved: number
+  upstreamSaved: number
+  streamSaved: number
+}
+function bytes(value: number) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  let i = 0
+  while (Math.abs(value) >= 1024 && i < units.length - 1) {
+    value /= 1024
+    i++
+  }
+  return `${value.toFixed(i ? 2 : 0)} ${units[i]}`
+}
+function speed(value: number) {
+  return value >= 125000 ? `${(value / 125000).toFixed(2)} Mbps` : `${(value / 125).toFixed(1)} Kbps`
+}
+function total(t: Traffic) {
+  return t.clientSaved + t.upstreamSaved + t.streamSaved
+}
 interface Edge {
   id: string
   enabled: boolean
   managed: boolean
   baseUrl: string
   channels: Record<string, string>
-  status: { online: boolean, latencyMs: number | null, pending: number | null, checkedAt: string }
+  status: { online: boolean, latencyMs: number | null, pending: number | null, checkedAt: string, traffic?: Traffic }
 }
 interface Directory {
   items: Edge[]
@@ -65,7 +87,7 @@ onMounted(() => {
   timer = window.setInterval(() => {
     if (!open.value && !removing.value && !loading.value && !document.hidden)
       void load()
-  }, 30000)
+  }, 5000)
 })
 onUnmounted(() => window.clearInterval(timer))
 watch(open, (show) => {
@@ -117,7 +139,7 @@ function confirmRemove(row: Edge) {
 
 <template>
   <div class="space-y-5">
-    <PageHeader title="边缘节点" description="每 30 秒刷新。延迟为主站探测节点并由节点回连主站的总耗时。">
+    <PageHeader title="边缘节点" description="每 5 秒刷新。延迟为主站探测节点并由节点回连主站的总耗时。">
       <template #actions>
         <Button variant="outline" size="sm" :disabled="loading" @click="load(true)">
           <RefreshCw :class="{ 'animate-spin': loading }" />刷新
@@ -138,6 +160,8 @@ function confirmRemove(row: Edge) {
             <TableHead>接入</TableHead>
             <TableHead>在线状态</TableHead>
             <TableHead>探测延迟</TableHead>
+            <TableHead>上行 / 下行</TableHead>
+            <TableHead>压缩净节省</TableHead>
             <TableHead>待补结算</TableHead>
             <TableHead>授权渠道</TableHead>
             <TableHead class="text-right">
@@ -163,6 +187,29 @@ function confirmRemove(row: Edge) {
             <TableCell class="tabular-nums">
               {{ row.status.latencyMs == null ? '—' : `${row.status.latencyMs} ms` }}
             </TableCell>
+            <TableCell class="tabular-nums">
+              <template v-if="row.status.traffic?.rates">
+                <div>↑ {{ speed(row.status.traffic.rates.upBps) }}</div>
+                <div class="text-muted-foreground">
+                  ↓ {{ speed(row.status.traffic.rates.downBps) }}
+                </div>
+              </template>
+              <span v-else>—</span>
+            </TableCell>
+            <TableCell class="tabular-nums">
+              <details v-if="row.status.traffic">
+                <summary class="cursor-pointer" :class="{ 'text-emerald-600': total(row.status.traffic) > 0 }">
+                  {{ bytes(total(row.status.traffic)) }}
+                </summary>
+                <div class="mt-1 space-y-1 text-xs text-muted-foreground">
+                  <div>客户端请求 {{ bytes(row.status.traffic.clientSaved) }}</div>
+                  <div>上游请求 {{ bytes(row.status.traffic.upstreamSaved) }}</div>
+                  <div>流式响应 {{ bytes(row.status.traffic.streamSaved) }}</div>
+                  <div>自 {{ new Date(row.status.traffic.startedAt).toLocaleString() }} 起</div>
+                </div>
+              </details>
+              <span v-else>—</span>
+            </TableCell>
             <TableCell class="tabular-nums" :class="{ 'text-amber-600': row.status.pending }">
               {{ row.status.pending ?? '未知' }}
             </TableCell>
@@ -179,13 +226,16 @@ function confirmRemove(row: Edge) {
             </TableCell>
           </TableRow>
           <TableRow v-if="!data.items.length">
-            <TableCell colspan="7" class="h-28 text-center text-muted-foreground">
+            <TableCell colspan="9" class="h-28 text-center text-muted-foreground">
               {{ loading ? '正在探测节点…' : '暂无边缘节点' }}
             </TableCell>
           </TableRow>
         </TableBody>
       </Table>
     </div>
+    <p class="text-xs text-muted-foreground">
+      速率为 Edge 容器网卡最近 5 秒平均值，含内网流量。展开净节省可查看本次启动以来各段 Gzip 正文差额，负值表示压缩后增大。
+    </p>
     <p class="text-xs text-muted-foreground">
       停用会隐藏 API 入口并停止新委派，已有补单仍可上报。旧版节点未上报队列时显示“未知”。
     </p>
@@ -211,7 +261,7 @@ function confirmRemove(row: Edge) {
               <CopyButton v-if="form.secret" :value="form.secret" label="复制密钥" />
             </div>
           </FormField>
-          <FormField label="授权渠道" hint="仅支持平台 HTTPS 渠道。带请求 Hook 或自定义协议的插件仍在主站执行。">
+          <FormField label="授权渠道" hint="仅支持平台 HTTPS 渠道。普通请求转换由主站完成，再交给 Edge 直连。带签名 Hook 或自定义协议的插件仍在主站执行。">
             <MultiSelect v-model="form.channelIds" :options="options" :max-visible-tags="5" placeholder="搜索渠道名称或域名" empty-label="选择渠道" />
           </FormField>
           <p v-if="changed.length" class="text-sm text-amber-600">

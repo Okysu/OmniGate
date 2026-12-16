@@ -572,6 +572,7 @@ func (g *Gateway) rank(ctx context.Context, cands []routeCand, rule *routing.Rul
 
 // reqState carries everything about one gateway request.
 type reqState struct {
+	compression    *compressionStats
 	edge           *edgeSession
 	job            *edgeJob
 	hosting        *channel.Hosting
@@ -680,6 +681,12 @@ func (g *Gateway) handle(dialect string) http.HandlerFunc {
 			st.entry.ClientVersion = &st.client.Version
 		}
 		defer st.cleanup()
+		// A delegated turn negotiates the stream with the client at the Edge.
+		if r.Context().Value(edgeContextKey{}) == nil && edgeDialect(r.URL.Path) != "" {
+			stream := &compressedStream{ResponseWriter: w, enabled: acceptsGzip(r.Header)}
+			defer stream.finish()
+			w = stream
+		}
 		gerr := g.serve(w, r, st)
 		if gerr != nil && !st.written {
 			writeError(w, r, dialect, gerr)
@@ -732,11 +739,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) *p
 
 // readRequest reads a JSON request body and fills st.body and st.info.
 func (g *Gateway) readRequest(w http.ResponseWriter, r *http.Request, st *reqState) *protocol.GatewayError {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, g.opts.MaxBodyBytes))
+	body, err := readJSONBody(w, r, g.opts.MaxBodyBytes, nil)
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			return tooLarge(g.opts.MaxBodyBytes)
+		}
+		if errors.Is(err, errEncoding) {
+			return protocol.NewError(protocol.ErrInvalidRequest, "invalid gzip body or unsupported content encoding")
 		}
 		return protocol.NewError(protocol.ErrClientClosed, "failed to read request body")
 	}
@@ -1328,7 +1338,13 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	st.sentEffort, st.nextEffort = "", ""
 	st.hosting = rt.HostingFor(st.info.Model)
 	delegate := st.edge != nil && st.info.Model == st.entry.Model && st.edge.local(rt, tier)
-	if st.edge != nil && !delegate {
+	// A transform runs once on Master with the full client body. Older
+	// workers cannot accept prepared requests, so execute those turns here.
+	transform := rt.Plugin != nil && rt.Plugin.HasHooks()
+	if delegate && transform && !st.edge.meta.AcceptPrepared {
+		delegate = false
+	}
+	if st.edge != nil && (!delegate || transform) {
 		if _, err := st.fullBody(); err != nil {
 			g.reg.Breaker.Release(channel.Target{Channel: rt.ID, Model: st.info.Model})
 			st.entry.Attempts = append(st.entry.Attempts, requestlog.Attempt{ChannelID: rt.ID, ChannelName: rt.Name, StatusCode: 502})
@@ -1374,11 +1390,11 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		return e, class
 	}
 
-	if delegate {
-		return g.delegate(r, st, rt, upDialect, upstreamModel, &att, fail)
-	}
 	var body []byte
-	if st.multipart == nil {
+	if st.job != nil && st.job.Prepared {
+		// Already converted, adjusted for retry and transformed by Master.
+		body = st.job.Body
+	} else if st.multipart == nil && (!delegate || transform) {
 		var warnings []string
 		var err error
 		body, warnings, err = st.buildBody(rt, upDialect, upstreamModel)
@@ -1421,7 +1437,7 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
 	var ov *channel.RequestOverride
-	if rt.Plugin != nil && rt.Plugin.HasHooks() {
+	if transform {
 		headers := map[string]string{}
 		for k, v := range rt.Config.Headers {
 			headers[k] = v
@@ -1468,6 +1484,9 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		}
 		ov.Fill = map[string]string{name: v}
 	}
+	if delegate {
+		return g.delegate(r, st, rt, upDialect, upstreamModel, ov, body, &att, fail)
+	}
 	var req *http.Request
 	var err error
 	if st.multipart != nil {
@@ -1491,6 +1510,9 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	}
 	if err != nil {
 		return fail(protocol.NewError(protocol.ErrInternal, "failed to build upstream request"), "", false)
+	}
+	if rt.Config.GzipRequests && st.multipart == nil && (rt.Plugin == nil || !rt.Plugin.SignsRequests()) && (st.dialect == protocol.OpenAIChat || st.dialect == protocol.OpenAIResponses || st.dialect == protocol.Anthropic) {
+		gzipUpstream(req, body, st.compression)
 	}
 	// Record the final JSON after conversion and plugin hooks, per attempt.
 	att.UpstreamEffort = protocol.LogEffort(upDialect, body)
