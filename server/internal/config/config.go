@@ -36,6 +36,7 @@ const (
 
 type Config struct {
 	Env         Env
+	EdgeNodes   string
 	HTTPAddr    string
 	MetricsAddr string
 	PublicURL   *url.URL
@@ -162,6 +163,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 
 	c := &Config{
 		Env:         Env(get("ENV", string(EnvDevelopment))),
+		EdgeNodes:   get("EDGE_NODES", ""),
 		HTTPAddr:    get("HTTP_ADDR", ":8080"),
 		MetricsAddr: get("METRICS_ADDR", ":9090"),
 		DatabaseURL: get("DATABASE_URL", ""),

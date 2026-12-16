@@ -56,6 +56,34 @@ func (s *Service) Stats(ctx context.Context) Stats {
 // Clear removes all bindings (rule == "") or those of one rule.
 func (s *Service) Clear(rule string) int { return s.store.Clear(rule) }
 
+// NeedsFullBody preserves custom JSON affinity sources omitted from edge metadata.
+func (s *Service) NeedsFullBody(ctx context.Context, req Request) bool {
+	if s == nil {
+		return false
+	}
+	cfg := s.config(ctx)
+	if !cfg.Enabled {
+		return false
+	}
+	for i := range cfg.Rules {
+		rule := &cfg.Rules[i]
+		if !rule.matches(req) {
+			continue
+		}
+		for _, src := range rule.KeySources {
+			if src.Type != SourceGJSON {
+				continue
+			}
+			switch src.Path {
+			case "prompt_cache_key", "metadata.user_id", "user":
+			default:
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Begin matches req and returns the request's affinity session (nil when no
 // rule applies). The current binding is looked up (and refreshed) here.
 func (s *Service) Begin(ctx context.Context, req Request) *Session {

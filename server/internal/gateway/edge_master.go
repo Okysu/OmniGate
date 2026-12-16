@@ -1,0 +1,340 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/google/uuid"
+
+	"omnigate/internal/channel"
+	"omnigate/internal/platform/httpx"
+	"omnigate/internal/protocol"
+	"omnigate/internal/requestlog"
+)
+
+const edgePath = "/internal/edge/v1/turn"
+const edgeMax = 32 << 20
+
+var nodeName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,48}$")
+
+// Each connection owns one gateway turn. Only explicitly delegated channel/host
+// pairs may send upstream authorization headers to that trusted execution node.
+type EdgeNode struct {
+	BaseURL  string
+	ID       string
+	Secret   string
+	Channels map[uuid.UUID]string
+}
+
+func ParseEdgeNodes(raw string) ([]EdgeNode, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var nodes []EdgeNode
+	invalid := errors.New("invalid OMNIGATE_EDGE_NODES: expected unique IDs, secrets (32+ characters) and channel UUID to HTTPS host mappings")
+	if json.Unmarshal([]byte(raw), &nodes) != nil {
+		return nil, invalid
+	}
+	names, secrets := map[string]bool{}, map[string]bool{}
+	for _, n := range nodes {
+		if (n.BaseURL != "" && !validEdgeBase(n.BaseURL)) || !nodeName.MatchString(n.ID) || n.ID == "master" || names[n.ID] || len(n.Secret) < 32 || secrets[n.Secret] || len(n.Channels) == 0 {
+			return nil, invalid
+		}
+		names[n.ID], secrets[n.Secret] = true, true
+		for id, h := range n.Channels {
+			if id == uuid.Nil || h == "" || strings.ContainsAny(h, "/@?#* ") {
+				return nil, invalid
+			}
+		}
+	}
+	return nodes, nil
+}
+
+// Read control frames even while the local handler is blocked on upstream
+// I/O. Losing the peer cancels that work, including a long-running stream.
+type edgeFrame struct {
+	kind websocket.MessageType
+	body []byte
+}
+
+func readEdgeFrames(ctx context.Context, conn *websocket.Conn, cancel context.CancelFunc) <-chan edgeFrame {
+	frames := make(chan edgeFrame)
+	go func() {
+		defer close(frames)
+		defer cancel()
+		for {
+			kind, b, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			select {
+			case frames <- edgeFrame{kind, b}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return frames
+}
+
+type edgeContextKey struct{}
+type edgeMeta struct {
+	Elapsed                             time.Duration
+	Path, Query, Remote, Effort, Anchor string
+	Header                              http.Header
+	Summary                             json.RawMessage
+	Size                                int
+	Text, Media                         int64
+}
+type edgeJob struct {
+	Ticket                                               string
+	URL, Model, Dialect, CacheKey, Retry, MaxTokensField string
+	Header                                               http.Header
+	Compat                                               protocol.Compat
+	Strip                                                bool
+	Timeout                                              int
+	Channel                                              uuid.UUID
+}
+type edgeCommand struct {
+	Ack    bool
+	Op     string
+	Header http.Header
+	Status int
+	Job    *edgeJob
+}
+type edgeResult struct {
+	Error                                  *protocol.GatewayError
+	Class, Next                            string
+	Attempt                                requestlog.Attempt
+	Status                                 int
+	ErrorClass, ErrorMessage, Warnings     *string
+	Usage                                  protocol.Usage
+	TTFT                                   *int64
+	Headers, Stream, FirstByte, RetryAfter time.Duration
+}
+type edgeSession struct {
+	ambiguous, receipt, acked bool
+	frames                    <-chan edgeFrame
+	ctx                       context.Context
+	conn                      *websocket.Conn
+	node                      EdgeNode
+	meta                      edgeMeta
+	full                      bool
+}
+
+func (s *edgeSession) local(rt *channel.Runtime, tier channel.Tier) bool {
+	if tier != channel.TierPlatform || !rt.PlatformOwned() || rt.Plugin != nil && (rt.Plugin.HasHooks() || rt.Plugin.CustomProtocol()) {
+		return false
+	}
+	u, err := url.Parse(rt.BaseURL)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.Host == s.node.Channels[rt.ID]
+}
+func edgeFailure() *protocol.GatewayError {
+	return protocol.NewError(protocol.ErrUpstreamUnavailable, "edge connection failed")
+}
+func (st *reqState) fullBody() ([]byte, error) {
+	s := st.edge
+	if s == nil || s.full {
+		return st.body, nil
+	}
+	if err := wsjson.Write(s.ctx, s.conn, edgeCommand{Op: "body"}); err != nil {
+		return nil, err
+	}
+	frame := <-s.frames
+	b := frame.body
+	if frame.kind != websocket.MessageBinary || len(b) != s.meta.Size {
+		return nil, errors.New("invalid edge body")
+	}
+	info, err := protocol.ParseInfo(st.dialect, b)
+	if err != nil || info != st.info {
+		return nil, errors.New("inconsistent edge metadata")
+	}
+	st.body = b
+	s.full = true
+	return b, nil
+}
+
+// Master responses (including admission errors and non-delegated fallbacks)
+// share the control socket. Binary messages preserve SSE frame boundaries.
+type edgeWriter struct {
+	*edgeSession
+	header http.Header
+	sent   bool
+}
+
+func (w *edgeWriter) Header() http.Header { return w.header }
+func (w *edgeWriter) Flush()              {}
+func (w *edgeWriter) WriteHeader(code int) {
+	if w.sent {
+		return
+	}
+	w.sent = true
+	_ = wsjson.Write(w.ctx, w.conn, edgeCommand{Op: "headers", Header: w.header, Status: code})
+}
+func (w *edgeWriter) Write(b []byte) (int, error) {
+	if !w.sent {
+		w.WriteHeader(200)
+	}
+	if err := w.conn.Write(w.ctx, websocket.MessageBinary, b); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+func (g *Gateway) WithEdges(next http.Handler, nodes []EdgeNode) http.Handler {
+	if len(nodes) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != edgePath && r.URL.Path != receiptPath {
+			next.ServeHTTP(w, r)
+			return
+		}
+		for _, node := range nodes {
+			if r.Header.Get("X-Omnigate-Node") != node.ID || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+node.Secret)) != 1 {
+				continue
+			}
+			if r.URL.Path == receiptPath {
+				g.receiveReceipt(w, r, node)
+				return
+			}
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionNoContextTakeover})
+			if err != nil {
+				return
+			}
+			defer conn.CloseNow()
+			conn.SetReadLimit(256 << 10)
+			ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
+			defer cancel()
+			s := &edgeSession{ctx: ctx, conn: conn, node: node}
+			initial, stop := context.WithTimeout(ctx, 15*time.Second)
+			defer stop()
+			if wsjson.Read(initial, conn, &s.meta) != nil {
+				return
+			}
+			m := s.meta
+			if m.Elapsed < 0 || m.Elapsed > time.Hour || edgeDialect(m.Path) == "" || m.Size < 1 || m.Size > edgeMax || m.Header == nil || m.Text < 0 || m.Media < 0 {
+				return
+			}
+			conn.SetReadLimit(edgeMax)
+			s.frames = readEdgeFrames(ctx, conn, cancel)
+			go keepEdgeAlive(ctx, conn, cancel)
+			turn, err := http.NewRequestWithContext(context.WithValue(ctx, edgeContextKey{}, s), http.MethodPost, m.Path, bytes.NewReader(m.Summary))
+			if err != nil {
+				return
+			}
+			turn.URL.RawQuery = m.Query
+			turn.RemoteAddr = m.Remote
+			turn.Header = m.Header
+			turn.Host = r.Host
+			turn.RequestURI = turn.URL.RequestURI()
+			next.ServeHTTP(&edgeWriter{edgeSession: s, header: make(http.Header)}, turn)
+			_ = wsjson.Write(ctx, conn, edgeCommand{Op: "done", Ack: s.acked})
+			return
+		}
+		http.NotFound(w, r)
+	})
+}
+
+func keepEdgeAlive(ctx context.Context, conn *websocket.Conn, cancel context.CancelFunc) {
+	t := time.NewTicker(20 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			probe, stop := context.WithTimeout(ctx, 10*time.Second)
+			err := conn.Ping(probe)
+			stop()
+			if err != nil {
+				cancel()
+				_ = conn.CloseNow()
+				return
+			}
+		}
+	}
+}
+
+func (s *edgeSession) report(out *edgeResult) error {
+	f, ok := <-s.frames
+	if !ok || f.kind != websocket.MessageText {
+		return errors.New("edge result unavailable")
+	}
+	return json.Unmarshal(f.body, out)
+}
+
+func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, dialect, model string, att *requestlog.Attempt, fail failFunc) (*protocol.GatewayError, string) {
+	s := st.edge
+	ov := &channel.RequestOverride{Pass: st.affinity.PassHeaders()}
+	if name, val := st.affinity.SessionHeader(); name != "" && openAIText(dialect) {
+		ov.Fill = map[string]string{name: val}
+	}
+	req, err := rt.NewRequest(r.Context(), dialect, []byte("{}"), r.Header, g.opts.UserAgent, ov)
+	if err != nil || req.URL.Scheme != "https" || req.URL.Host != s.node.Channels[rt.ID] {
+		return fail(edgeFailure(), "", false)
+	}
+	job := &edgeJob{URL: req.URL.String(), Header: req.Header, Channel: rt.ID, Dialect: dialect, Model: model, MaxTokensField: rt.MaxTokensField(), Timeout: rt.Config.TimeoutSeconds, CacheKey: st.affinity.PromptCacheKey(), Compat: st.compat, Strip: st.stripReasoning, Retry: st.retryEffort}
+	job.Ticket, err = g.makeTicket(st)
+	if err != nil {
+		return fail(edgeFailure(), "", false)
+	}
+	head := make(http.Header)
+	head.Set(httpx.RequestIDHeader, st.entry.RequestID)
+	att.ExecutionNode = s.node.ID
+	var out edgeResult
+	started := time.Now()
+	if wsjson.Write(s.ctx, s.conn, edgeCommand{Op: "execute", Job: job, Header: head}) != nil || s.report(&out) != nil {
+		s.ambiguous = true
+		// The worker may already have streamed output. Never replay an ambiguous attempt.
+		return fail(edgeFailure(), "", false)
+	}
+	att.StatusCode = out.Attempt.StatusCode
+	att.UpstreamEffort = out.Attempt.UpstreamEffort
+	att.ReasoningReported = out.Attempt.ReasoningReported
+	st.entry.CompatWarnings = out.Warnings
+	st.sentEffort, st.nextEffort, st.retryAfter = att.UpstreamEffort, out.Next, out.RetryAfter
+	st.timing.add(stageHeaders, out.Headers)
+	if out.Stream > 0 {
+		st.timing.add(stageStream, out.Stream)
+	}
+	if out.Error != nil {
+		if att.StatusCode == 401 || att.StatusCode == 403 {
+			g.reg.ReportAuthFailure(rt.ID, att.StatusCode)
+		}
+		return fail(out.Error, out.Class, out.Class != "" && out.Class != retryEffort)
+	}
+	if out.Status == 0 || out.TTFT == nil {
+		return fail(edgeFailure(), "", false)
+	}
+	s.receipt = out.billable()
+	st.entry.StatusCode, st.entry.ErrorClass, st.entry.ErrorMessage = out.Status, out.ErrorClass, out.ErrorMessage
+	st.entry.Usage = out.Usage
+	st.entry.Usage.ReasoningReported = att.ReasoningReported != nil && *att.ReasoningReported
+	st.written = true
+	st.firstByte = st.timing.now()
+	st.firstByte.at = started.Add(time.Duration(*out.TTFT) * time.Millisecond)
+	ttft := st.firstByte.at.Sub(st.start).Milliseconds()
+	st.entry.TTFTMs = &ttft
+	st.upstreamTTFB = out.FirstByte
+	target := channel.Target{Channel: rt.ID, Model: st.info.Model}
+	if out.ErrorClass == nil {
+		g.reg.Breaker.Success(target)
+		g.latency.Observe(rt.ID, st.info.Model, out.FirstByte)
+	} else if *out.ErrorClass != protocol.ErrClientClosed {
+		g.reg.Breaker.Failure(target, channel.FailTransient, "edge stream interrupted", 0)
+	} else {
+		g.reg.Breaker.Release(target)
+	}
+	return nil, ""
+}

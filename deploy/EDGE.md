@@ -1,0 +1,58 @@
+# OmniGate Edge 浙江节点试运行
+
+主站继续使用 `https://gate.oky.su/v1`。浙江机器只运行 Edge 和 HTTPS 反向代理，使用同版本镜像。下面用外部端口 31234 举例，请替换为服务商实际分配的端口。
+
+## 共享 IPv4 接入
+
+购买前查阅[七牛共享 IP 实例说明](https://developer.qiniu.com/las/13435/las-sharedIP-instance)。共享 IP 实例不能用于备案，也不支持绑定未备案域名。示例域名未验证能否接入，请先向七牛确认已有备案域名的接入条件。公网映射端口由平台分配。
+
+1. 在七牛 LAS 控制台为实例的 TCP 443 添加公网映射。记录公网 IP 和实际外部端口。先向服务商确认域名接入、备案和业务限制，确认国内用户和东京主站均能访问映射端口。
+2. 配置域名 A 记录指向共享公网 IP，使用 DNS-01 方式申请并自动续签域名证书。不要把用户 API Key 通过明文 HTTP 传输。
+3. 浙江机器本地 HTTPS 代理监听 443，转发到 `127.0.0.1:8080`。保留查询串和探测头，关闭 SSE 缓冲、响应缓存，允许至少 32 MiB 的请求体。只信任实际反代地址，覆盖客户端提交的转发 IP 头。若端口映射无法保留真实来源 IP，暂缓开放依赖来源 IP 的 Key。
+4. 东京主站为下方节点设置 `baseUrl`，必须是 HTTPS 地址并以 `/v1` 结束。省略则不展示。开放 `/internal/edge/v1/turn` 的 WebSocket 升级及 `/internal/edge/v1/settle` 的 HEAD、POST。保留节点认证头，禁止记录密钥及请求正文。共享 IP 的来源限制不能替代节点认证。
+5. 登录后在 API Keys 页复制实际地址。主站按需向节点发起签名探测，节点回连主站验证认证，探测结果缓存 20 秒，页面每 30 秒刷新。离线节点会从列表消失，已复制的地址不会自动切回主站。该探测无法验证每个模型、长连接或上游配额。
+6. 测试大上下文、长时间 SSE、跨境 WSS 稳定性和流量用量。资源不足或出现补单积压时移除公开地址并将客户端切回主站，保留原节点 ID、密钥、渠道和结算入口直到队列清空。
+
+## 补结算
+
+- 容器使用命名卷 `edge-data`，默认目录 `/data/edge-outbox`。非容器部署可设 `OMNIGATE_EDGE_OUTBOX`。限制为运行用户可读写，每个节点独占一个持久目录。禁止在队列未清空时删除卷或移除解密所需的旧主密钥。
+- 上游完成且有可计费用量后，节点会先落盘加密授权凭据与用量，再上报。收到主站结算确认才删除。启动时扫描一次，随后每 15 秒扫描超过 30 秒的记录。按请求 ID 去重，使用请求开始时的分组倍率和生效价格。保留价格历史，不要在积压期间删除价格。补单不会再次请求模型。
+- 监控 pending-*.json 数量、最老文件年龄、磁盘空间，以及日志 edge receipt retained、edge receipt persistence failed 和 edge settlement reconciled。回补以资金及套餐流水为准，原请求日志可能仍显示断线。磁盘损坏、用量返回前被杀或写入和上报同时失败仍可能丢单。主站不可用时不接收新的离线调用。
+- 先放行一个测试渠道。只有平台 HTTPS 渠道且 ID 与目标主机同时符合白名单才能本地执行。带请求 Hook 的插件、私有渠道、模型回退等由东京处理。
+
+## Deployment reference
+
+Run the main application in Tokyo as before. Deploy the same version in Zhejiang with a separate API hostname. Leave the original hostname pointed at Tokyo. Clients opt in with `https://zj.gate.oky.su:31234/v1` and their current API key. Use the original endpoint to roll back immediately.
+
+## Trust boundary
+
+Use machines you control. The worker handles plaintext user requests, client credentials, authorized upstream headers and usage reports. Treat its secret as a privileged credential. Use a unique secret per worker, restrict the control route to its source IP at the reverse proxy, require TLS, and keep request headers and bodies out of proxy logs. Revoke a node by removing it and restarting the master. Rotate exposed upstream keys as well.
+
+## Master
+
+Generate a secret locally with `openssl rand -hex 32`. Replace the example channel UUID, authority and secret. Each key inside channels is a platform channel UUID, each value is its exact HTTPS host including an explicit port if present. Only the specified pairs can delegate execution. Store this as a single environment value in Tokyo.
+
+```dotenv
+OMNIGATE_NODE_MODE=master
+OMNIGATE_EDGE_NODES=[{"id":"zhejiang-01","baseUrl":"https://zj.gate.oky.su:31234/v1","secret":"REPLACE_WITH_UNIQUE_RANDOM_SECRET","channels":{"00000000-0000-4000-8000-000000000001":"upstream.example.com"}}]
+```
+
+Restart the master. Enable WebSocket upgrades on `/internal/edge/v1/turn`. Preserve the Authorization and X-Omnigate-Node headers. The endpoint is absent when no nodes are configured. The master retains routing, request limits, billing reservations, subscription decisions, settlement, hosting shares and logs.
+
+## Worker
+
+In the deploy directory, copy `edge.env.example` to `edge.env` with mode 600. Set the same node ID and secret. The HTTPS master origin must always resolve to Tokyo. Supply the exact image tag containing this feature.
+
+```sh
+OMNIGATE_TAG=sha-REPLACE docker compose -f docker-compose.edge.yml up -d
+curl -f http://127.0.0.1:8080/healthz
+```
+
+Terminate HTTPS at a local reverse proxy pointing to 127.0.0.1:8080. Disable SSE buffering and caching. Overwrite X-Forwarded-For with the verified client address. Set OMNIGATE_TRUSTED_PROXIES on the worker to the exact proxy peer CIDR. For pass-through traffic, configure the master to trust the worker's actual egress proxy where appropriate. Verify an IP-restricted key before opening traffic. Health checks report local liveness only.
+
+## Request path and rollout checks
+
+- The accelerated path handles authenticated HTTP POSTs for chat/completions, messages and responses under /v1. The worker opens one WSS turn to the master, sending request metadata, headers, session anchor and reservation estimates. A delegated worker converts the original body, calls the authorized HTTPS upstream and writes JSON or SSE directly to the client. It reports usage to the master over the same connection.
+- A matching Jev rule, custom affinity extraction or model fallback may require fetching the original body. Master-side attempts, including private channels and request-hook plugins, fetch the body on demand. WebSocket compression is negotiated for the control link. Other /v1 endpoints, browser Origin requests and encoded requests use ordinary proxying. No console is served by the worker.
+- Start with one channel and one test key. Compare the same prompt on both endpoints, then inspect the entry and execution nodes per attempt, request IDs, quota deltas, TTFT and stream completion. Check a blocked request and a non-delegated model. Measure client time separately, since the master log cannot measure final delivery to the client.
+- Pilot limits are 16 simultaneous accelerated requests per worker, 32 MiB input, one hour per turn. Admission requires the master. No autonomous retry occurs after an ambiguous execution. Completed usage reports survive a control disconnect via the persistent outbox. Usage unavailable before a crash cannot be reconstructed. Reconcile upstream usage and reservations before expanding traffic. Drain clients before restarting either side.

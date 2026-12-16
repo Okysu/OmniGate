@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { MultiSelectOption } from '@/components/MultiSelect.vue'
 import type { ChannelView, GatewayKey, KeyCreated, KeySpendUsage, QuotaOverflow, SpendLimit } from '@/lib/types'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { BarChart3, KeyRound, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCw, Trash2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import CopyButton from '@/components/CopyButton.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -30,6 +31,22 @@ import KeyUsageDialog from './KeyUsageDialog.vue'
 import UsageExamples from './UsageExamples.vue'
 
 const auth = useAuthStore()
+
+const bases = ref<{ id: string, baseUrl: string }[]>([])
+let timer: number | undefined
+async function loadBases() {
+  try {
+    bases.value = (await keysApi.bases()).items
+  }
+  catch {
+    bases.value = bases.value.filter(b => b.id === 'master')
+  }
+}
+onMounted(() => {
+  void loadBases()
+  timer = window.setInterval(loadBases, 30000)
+})
+onUnmounted(() => window.clearInterval(timer))
 
 const items = ref<GatewayKey[]>([])
 const loading = ref(false)
@@ -302,6 +319,14 @@ function policyTitle(k: GatewayKey): string {
         </Button>
       </template>
     </PageHeader>
+    <section v-if="bases.length" class="divide-y rounded-lg border bg-card px-4" aria-label="API Base URL">
+      <div v-for="base in bases" :key="base.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
+        <span class="min-w-28 font-medium">{{ base.id === 'master' ? '主站' : base.id }}</span>
+        <span v-if="base.id !== 'master'" class="text-xs text-emerald-600 dark:text-emerald-400">Edge 在线</span>
+        <code class="min-w-0 flex-1 basis-44 break-all text-xs">{{ base.baseUrl }}</code>
+        <CopyButton :value="base.baseUrl" label="复制 Base URL" />
+      </div>
+    </section>
 
     <Card>
       <CardContent class="space-y-4">

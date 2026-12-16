@@ -1,0 +1,317 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"omnigate/internal/affinity"
+	"omnigate/internal/channel"
+	"omnigate/internal/platform/httpx"
+	"omnigate/internal/platform/netguard"
+	"omnigate/internal/protocol"
+	"omnigate/internal/requestlog"
+)
+
+func edgeDialect(path string) string {
+	switch path {
+	case "/v1/messages":
+		return protocol.Anthropic
+	case "/v1/responses":
+		return protocol.OpenAIResponses
+	case "/v1/chat/completions":
+		return protocol.OpenAIChat
+	}
+	return ""
+}
+
+type worker struct {
+	node, secret, endpoint, master, dir string
+	gateway                             *Gateway
+	client                              *http.Client
+	proxy                               http.Handler
+	slots                               chan struct{}
+}
+
+// NewEdgeHandler serves an independent data-plane ingress. Production uses
+// guarded transports. Tests may substitute isolated TLS endpoints.
+func NewEdgeHandler(master, id, secret string, transport http.RoundTripper, upstream http.RoundTripper) (*worker, error) {
+	u, err := url.Parse(master)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" || !nodeName.MatchString(id) || id == "master" || len(secret) < 32 {
+		return nil, errors.New("edge requires HTTPS OMNIGATE_MASTER_URL, OMNIGATE_NODE_ID and OMNIGATE_EDGE_SECRET (32+ characters)")
+	}
+	u.Path = ""
+	reg := channel.NewRegistry(nil, slog.Default(), channel.RegistryOptions{Transport: upstream})
+	g := New(nil, reg, nil, nil, nil, nil, slog.Default(), Options{})
+	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: func(p *httputil.ProxyRequest) { p.SetURL(u); p.SetXForwarded() }, FlushInterval: -1}
+	return &worker{master: u.String(), node: id, secret: secret, endpoint: "wss://" + u.Host + edgePath, gateway: g, client: &http.Client{Transport: transport, CheckRedirect: netguard.NoRedirect}, proxy: proxy, slots: make(chan struct{}, 16)}, nil
+}
+
+func RunEdge(ctx context.Context) error {
+	w, err := NewEdgeHandler(os.Getenv("OMNIGATE_MASTER_URL"), os.Getenv("OMNIGATE_NODE_ID"), os.Getenv("OMNIGATE_EDGE_SECRET"), netguard.NewTransport(netguard.Options{}), nil)
+	if err != nil {
+		return err
+	}
+	dir := os.Getenv("OMNIGATE_EDGE_OUTBOX")
+	if dir == "" {
+		dir = "/data/edge-outbox"
+	}
+	if err = w.StartOutbox(ctx, dir); err != nil {
+		return err
+	}
+	addr := os.Getenv("OMNIGATE_HTTP_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	var trusted []netip.Prefix
+	for _, raw := range strings.Split(os.Getenv("OMNIGATE_TRUSTED_PROXIES"), ",") {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(strings.TrimSpace(raw))
+		if err != nil {
+			return errors.New("edge OMNIGATE_TRUSTED_PROXIES must contain CIDR prefixes")
+		}
+		trusted = append(trusted, p)
+	}
+	srv := http.Server{Addr: addr, Handler: httpx.Base(slog.Default(), trusted)(w), ReadTimeout: 2 * time.Minute, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 64 << 10}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		drain, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(drain)
+	}()
+	slog.Info("edge listening", "node", os.Getenv("OMNIGATE_NODE_ID"), "addr", addr)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	<-done
+	return nil
+}
+
+func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	if ip := httpx.ClientIP(r.Context()); ip.IsValid() {
+		r.RemoteAddr = netip.AddrPortFrom(ip, 0).String()
+	}
+	if r.URL.Path == "/healthz" {
+		if nonce := r.URL.Query().Get("nonce"); len(nonce) == 36 {
+			if !hmac.Equal([]byte(r.Header.Get("X-Edge-Challenge")), []byte(proof(w.secret, "probe:"+nonce))) {
+				http.NotFound(dst, r)
+				return
+			}
+			check, stop := context.WithTimeout(r.Context(), 3*time.Second)
+			defer stop()
+			if w.post(check, "HEAD", nil) != nil {
+				dst.WriteHeader(503)
+				return
+			}
+			dst.Header().Set("X-Edge-Proof", proof(w.secret, nonce))
+			dst.Header().Set("Cache-Control", "no-store")
+		}
+		dst.WriteHeader(200)
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/v1/") || strings.Contains(r.URL.Path, "..") || strings.Contains(r.URL.Path, "\\") {
+		http.NotFound(dst, r)
+		return
+	}
+	dialect := edgeDialect(r.URL.Path)
+	if presentedKey(r) == "" || r.Method != http.MethodPost || dialect == "" || r.Header.Get("Content-Encoding") != "" || r.Header.Get("Origin") != "" {
+		w.proxy.ServeHTTP(dst, r)
+		return
+	}
+	select {
+	case w.slots <- struct{}{}:
+		defer func() { <-w.slots }()
+	default:
+		http.Error(dst, "edge busy", 503)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(dst, r.Body, edgeMax))
+	if err != nil {
+		http.Error(dst, "invalid or oversized body", 413)
+		return
+	}
+	info, err := protocol.ParseInfo(dialect, body)
+	if err != nil {
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		w.proxy.ServeHTTP(dst, r)
+		return
+	}
+	meta := summarize(r, dialect, info, body)
+	summaryInfo, parseErr := protocol.ParseInfo(dialect, meta.Summary)
+	summaryInfo.BodyBytes = info.BodyBytes
+	if parseErr != nil || summaryInfo != info || len(meta.Summary) > 96<<10 {
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		w.proxy.ServeHTTP(dst, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
+	defer cancel()
+	headers := http.Header{}
+	headers.Set("Authorization", "Bearer "+w.secret)
+	headers.Set("X-Omnigate-Node", w.node)
+	dial, stop := context.WithTimeout(ctx, 12*time.Second)
+	conn, _, err := websocket.Dial(dial, w.endpoint, &websocket.DialOptions{HTTPClient: w.client, HTTPHeader: headers, CompressionMode: websocket.CompressionNoContextTakeover})
+	stop()
+	if err != nil {
+		http.Error(dst, "edge master unavailable", 502)
+		return
+	}
+	defer conn.CloseNow()
+	conn.SetReadLimit(65 << 20)
+	meta.Elapsed = time.Since(started)
+	if wsjson.Write(ctx, conn, meta) != nil {
+		http.Error(dst, "edge handshake failed", 502)
+		return
+	}
+	// Keep the reporting socket alive through the final write, even if the
+	// caller disconnects after receiving the terminal event.
+	wire, closeWire := context.WithTimeout(context.WithoutCancel(ctx), time.Hour)
+	defer closeWire()
+	frames := readEdgeFrames(wire, conn, cancel)
+	localDone := false
+	committed := false
+	pending := ""
+	for {
+		var frame edgeFrame
+		select {
+		case <-ctx.Done():
+			if localDone || r.Context().Err() != nil {
+				return
+			}
+			if committed {
+				panic(http.ErrAbortHandler)
+			}
+			http.Error(dst, "edge control channel interrupted", 502)
+			return
+		case frame = <-frames:
+		}
+		if frame.kind == 0 {
+			break
+		}
+		b := frame.body
+		if frame.kind == websocket.MessageBinary {
+			if !committed {
+				break
+			}
+			if _, err = dst.Write(b); err != nil {
+				return
+			}
+			if f, ok := dst.(http.Flusher); ok {
+				f.Flush()
+			}
+			continue
+		}
+		var cmd edgeCommand
+		if json.Unmarshal(b, &cmd) != nil {
+			break
+		}
+		switch cmd.Op {
+		case "body":
+			if committed || conn.Write(ctx, websocket.MessageBinary, body) != nil {
+				break
+			}
+			continue
+		case "headers":
+			if committed {
+				break
+			}
+			for k, v := range cmd.Header {
+				dst.Header()[k] = v
+			}
+			dst.WriteHeader(cmd.Status)
+			committed = true
+			continue
+		case "execute":
+			if committed || cmd.Job == nil {
+				break
+			}
+			for k, v := range cmd.Header {
+				dst.Header()[k] = v
+			}
+			// Keep the upstream alive while the caller is connected, even if the control socket drops.
+			run, finish := context.WithTimeout(r.Context(), time.Hour)
+			result := w.execute(dst, r.WithContext(run), cmd.Job, dialect, info, body)
+			finish()
+			if result.billable() && w.dir != "" && cmd.Job.Ticket != "" {
+				pending, err = w.saveReceipt(receipt{Ticket: cmd.Job.Ticket, Usage: result.Usage})
+				if err != nil {
+					slog.Error("edge receipt persistence failed", "err", err)
+					data, _ := json.Marshal(receipt{Ticket: cmd.Job.Ticket, Usage: result.Usage})
+					fallback, end := context.WithTimeout(context.Background(), 12*time.Second)
+					if postErr := w.post(fallback, "POST", data); postErr != nil {
+						slog.Error("edge emergency settlement failed", "err", postErr)
+					}
+					end()
+				}
+			}
+			committed = result.Error == nil
+			localDone = committed
+			// A client can disconnect immediately after the terminal SSE event.
+			report, end := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			err = wsjson.Write(report, conn, result)
+			end()
+			if err != nil {
+				break
+			}
+			continue
+		case "done":
+			if cmd.Ack && pending != "" {
+				w.remove(pending)
+			}
+			return
+		}
+		break
+	}
+	if !committed {
+		http.Error(dst, "edge control channel interrupted", 502)
+	} else if !localDone && ctx.Err() == nil {
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// Retain only routing fields. The original body is available on demand for
+// master execution and policies requiring inspection.
+func summarize(r *http.Request, dialect string, info protocol.RequestInfo, body []byte) edgeMeta {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(body, &fields)
+	small := map[string]json.RawMessage{}
+	for _, key := range []string{"model", "stream", "max_tokens", "max_completion_tokens", "max_output_tokens", "stream_options", "metadata", "user", "prompt_cache_key"} {
+		if v, ok := fields[key]; ok {
+			small[key] = v
+		}
+	}
+	summary, _ := json.Marshal(small)
+	text, media := protocol.ReservationInput(body, dialect)
+	headers := r.Header.Clone()
+	for _, k := range []string{"Cookie", "Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Real-IP", "Content-Length", "Connection", "Upgrade", "Proxy-Authorization"} {
+		headers.Del(k)
+	}
+	return edgeMeta{Path: r.URL.Path, Remote: r.RemoteAddr, Query: r.URL.RawQuery, Header: headers, Summary: summary, Effort: protocol.LogEffort(dialect, body), Anchor: affinity.Anchor(dialect, body), Text: text, Media: media, Size: info.BodyBytes}
+}
+
+func (w *worker) execute(dst http.ResponseWriter, r *http.Request, job *edgeJob, dialect string, info protocol.RequestInfo, body []byte) edgeResult {
+	st := &reqState{job: job, dialect: dialect, start: time.Now(), entry: &requestlog.Entry{}, info: info, body: body, compat: job.Compat, retryEffort: job.Retry, stripReasoning: job.Strip}
+	rt := &channel.Runtime{Channel: channel.Channel{ID: job.Channel, Config: channel.Config{TimeoutSeconds: job.Timeout, MaxTokensField: job.MaxTokensField}}}
+	err, class := w.gateway.attempt(dst, r, st, rt, channel.TierPlatform)
+	e := st.entry
+	return edgeResult{Error: err, Class: class, Next: st.nextEffort, Attempt: e.Attempts[0], Status: e.StatusCode, Warnings: e.CompatWarnings, ErrorClass: e.ErrorClass, ErrorMessage: e.ErrorMessage, Usage: e.Usage, TTFT: e.TTFTMs, Headers: st.timing.stages[stageHeaders], Stream: st.timing.stages[stageStream], FirstByte: st.upstreamTTFB, RetryAfter: st.retryAfter}
+}

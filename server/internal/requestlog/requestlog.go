@@ -36,6 +36,8 @@ type FirstByteTiming struct {
 
 // Attempt is one upstream try within a request.
 type Attempt struct {
+	EntryNode         string           `json:"entryNode,omitempty"`
+	ExecutionNode     string           `json:"executionNode,omitempty"`
 	EffortRejected    bool             `json:"effortRejected,omitempty"`
 	ReasoningReported *bool            `json:"reasoningReported,omitempty"`
 	RequestedEffort   string           `json:"requestedEffort,omitempty"`

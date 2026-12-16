@@ -673,6 +673,8 @@ export interface FirstByteTiming {
 }
 
 export interface FallbackAttempt {
+  entryNode?: string
+  executionNode?: string
   effortRejected?: boolean
   reasoningReported?: boolean
   requestedEffort?: string

@@ -35,6 +35,7 @@ import (
 	"omnigate/internal/platform/db"
 	"omnigate/internal/platform/httpx"
 	"omnigate/internal/platform/netguard"
+	"omnigate/internal/platform/secretbox"
 	"omnigate/internal/plugin"
 	"omnigate/internal/plugin/engine"
 	"omnigate/internal/pricing"
@@ -69,6 +70,7 @@ type Limits interface {
 }
 
 type Options struct {
+	EdgeBox       *secretbox.Keyring
 	CreditHosting func(context.Context, string, uuid.UUID, uuid.UUID, int, bool, *money.Amount) error
 	Control       *control.Service
 	UserAgent     string
@@ -570,6 +572,8 @@ func (g *Gateway) rank(ctx context.Context, cands []routeCand, rule *routing.Rul
 
 // reqState carries everything about one gateway request.
 type reqState struct {
+	edge           *edgeSession
+	job            *edgeJob
 	hosting        *channel.Hosting
 	timing         timingPoint
 	firstByte      timingPoint
@@ -737,6 +741,9 @@ func (g *Gateway) readRequest(w http.ResponseWriter, r *http.Request, st *reqSta
 		return protocol.NewError(protocol.ErrClientClosed, "failed to read request body")
 	}
 	st.body = body
+	if es, ok := r.Context().Value(edgeContextKey{}).(*edgeSession); ok {
+		st.edge = es
+	}
 	st.requestedEffort = protocol.LogEffort(st.dialect, body)
 	info, err := protocol.ParseInfo(st.dialect, body)
 	if err != nil {
@@ -754,6 +761,10 @@ func (g *Gateway) readRequest(w http.ResponseWriter, r *http.Request, st *reqSta
 				}
 			}
 		}
+	}
+	if st.edge != nil {
+		st.requestedEffort = st.edge.meta.Effort
+		info.BodyBytes = st.edge.meta.Size
 	}
 	st.info = info
 	return nil
@@ -775,8 +786,20 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 		retry = rule.Retry
 		models = append(models, rule.FallbackModels...)
 	}
-	st.affinity = g.opts.Affinity.Begin(r.Context(), affinity.Request{UserID: a.UserID, GroupID: a.GroupID, Model: info.Model,
-		Path: r.URL.Path, Dialect: st.dialect, UserAgent: r.UserAgent(), Client: st.client.ID, Header: r.Header, Body: st.body})
+	var anchor *string
+	if st.edge != nil {
+		anchor = &st.edge.meta.Anchor
+	}
+	affinityReq := affinity.Request{PrecomputedAnchor: anchor, UserID: a.UserID, GroupID: a.GroupID, Model: info.Model,
+		Path: r.URL.Path, Dialect: st.dialect, UserAgent: r.UserAgent(), Client: st.client.ID, Header: r.Header, Body: st.body}
+	if st.edge != nil && g.opts.Affinity.NeedsFullBody(r.Context(), affinityReq) {
+		body, err := st.fullBody()
+		if err != nil {
+			return edgeFailure()
+		}
+		affinityReq.Body = body
+	}
+	st.affinity = g.opts.Affinity.Begin(r.Context(), affinityReq)
 
 	var lastErr *protocol.GatewayError
 	var allBlocked []channel.Target
@@ -792,6 +815,9 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				continue
 			}
 			mrule = g.fallbackRule(rule, model, a.UserRole, st.start)
+			if _, err := st.fullBody(); err != nil {
+				return edgeFailure()
+			}
 			if err := st.switchModel(model); err != nil {
 				continue
 			}
@@ -878,7 +904,11 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				if st.multipart != nil {
 					body = st.controlBody
 				}
-				stop, err := g.opts.Control.Check(r.Context(), control.Input{ObserveJev: func(elapsed time.Duration) { st.timing.add(stageJev, elapsed) }, RequestID: st.entry.RequestID, UserID: a.UserID, KeyID: a.Key.ID, ChannelID: c.rt.ID, Model: model, Dialect: st.dialect, Body: body}, st.controlChecked)
+				var loadBody func() ([]byte, error)
+				if st.edge != nil {
+					loadBody = st.fullBody
+				}
+				stop, err := g.opts.Control.Check(r.Context(), control.Input{LoadBody: loadBody, ObserveJev: func(elapsed time.Duration) { st.timing.add(stageJev, elapsed) }, RequestID: st.entry.RequestID, UserID: a.UserID, KeyID: a.Key.ID, ChannelID: c.rt.ID, Model: model, Dialect: st.dialect, Body: body}, st.controlChecked)
 				if err != nil {
 					g.reg.Breaker.Release(target)
 					g.log.ErrorContext(r.Context(), "request control failed", "err", err)
@@ -1217,7 +1247,11 @@ func (g *Gateway) admit(r *http.Request, st *reqState, model string) *protocol.G
 			if gerr != nil {
 				return gerr
 			}
-			est := protocol.Usage{Input: protocol.EstimateTokens(len(st.body)), Output: st.info.MaxTokens}
+			size := len(st.body)
+			if st.edge != nil {
+				size = st.edge.meta.Size
+			}
+			est := protocol.Usage{Input: protocol.EstimateTokens(size), Output: st.info.MaxTokens}
 			if protocol.IsImages(st.dialect) {
 				// perRequest + n × perImage + estimated text input (phase7-api.md §1.1).
 				est = protocol.Usage{Input: protocol.EstimateTokens(st.info.PromptBytes), Images: st.info.Images}
@@ -1232,7 +1266,12 @@ func (g *Gateway) admit(r *http.Request, st *reqState, model string) *protocol.G
 				return protocol.NewError(protocol.ErrInvalidRequest, "the requested usage is too large to be priced; lower max_tokens or the request size")
 			}
 			if chatHold(st.dialect) {
-				text, media := protocol.ReservationInput(st.body, st.dialect)
+				var text, media int64
+				if st.edge != nil {
+					text, media = st.edge.meta.Text, st.edge.meta.Media
+				} else {
+					text, media = protocol.ReservationInput(st.body, st.dialect)
+				}
 				usage := g.holds.estimate(st.holdKey(model), st.start, text, media, est.Output)
 				var capAmount money.Amount
 				if g.opts.Limits != nil {
@@ -1288,11 +1327,22 @@ func (st *reqState) buildBody(rt *channel.Runtime, upDialect, upstreamModel stri
 func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, rt *channel.Runtime, tier channel.Tier) (*protocol.GatewayError, string) {
 	st.sentEffort, st.nextEffort = "", ""
 	st.hosting = rt.HostingFor(st.info.Model)
+	delegate := st.edge != nil && st.info.Model == st.entry.Model && st.edge.local(rt, tier)
+	if st.edge != nil && !delegate {
+		if _, err := st.fullBody(); err != nil {
+			g.reg.Breaker.Release(channel.Target{Channel: rt.ID, Model: st.info.Model})
+			st.entry.Attempts = append(st.entry.Attempts, requestlog.Attempt{ChannelID: rt.ID, ChannelName: rt.Name, StatusCode: 502})
+			return edgeFailure(), ""
+		}
+	}
 	if rt.Plugin != nil && rt.Plugin.CustomProtocol() {
 		return g.attemptCustom(w, r, st, rt, tier) // custom.go
 	}
 	upDialect := rt.Dialect(st.dialect, st.info.Model)
 	upstreamModel, _ := rt.UpstreamModel(st.info.Model)
+	if st.job != nil {
+		upDialect, upstreamModel = st.job.Dialect, st.job.Model
+	}
 	att := requestlog.Attempt{ChannelID: rt.ID, ChannelName: rt.Name, RequestedEffort: st.requestedEffort}
 	target := channel.Target{Channel: rt.ID, Model: st.info.Model}
 	attStart := time.Now()
@@ -1300,6 +1350,12 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	st.entry.ChannelTier = string(tier)
 	st.entry.ServedModel = st.info.Model
 	defer func() {
+		if st.edge != nil {
+			att.EntryNode = st.edge.node.ID
+			if att.ExecutionNode == "" {
+				att.ExecutionNode = "master"
+			}
+		}
 		att.DurationMs = time.Since(attStart).Milliseconds()
 		st.entry.Attempts = append(st.entry.Attempts, att)
 	}()
@@ -1318,6 +1374,9 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		return e, class
 	}
 
+	if delegate {
+		return g.delegate(r, st, rt, upDialect, upstreamModel, &att, fail)
+	}
 	var body []byte
 	if st.multipart == nil {
 		var warnings []string
@@ -1345,7 +1404,11 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 			w := strings.Join(warnings, ",")
 			st.entry.CompatWarnings = &w
 		}
-		if k := st.affinity.PromptCacheKey(); k != "" && openAIText(upDialect) {
+		k := st.affinity.PromptCacheKey()
+		if st.job != nil {
+			k = st.job.CacheKey
+		}
+		if k != "" && openAIText(upDialect) {
 			// Session affinity's per-conversation prompt_cache_key (every
 			// attempt, before plugin hooks so they see and sign the final body).
 			if body, err = protocol.SetPromptCacheKey(body, k); err != nil {
@@ -1417,7 +1480,14 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		defer stop()
 		req, err = rt.NewRequestBody(ctx, upDialect, mbody, st.multipart.contentType(), length, r.Header, g.opts.UserAgent, ov)
 	} else {
-		req, err = rt.NewRequest(ctx, upDialect, body, r.Header, g.opts.UserAgent, ov)
+		if st.job != nil {
+			req, err = http.NewRequestWithContext(ctx, http.MethodPost, st.job.URL, bytes.NewReader(body))
+			if err == nil {
+				req.Header = st.job.Header
+			}
+		} else {
+			req, err = rt.NewRequest(ctx, upDialect, body, r.Header, g.opts.UserAgent, ov)
+		}
 	}
 	if err != nil {
 		return fail(protocol.NewError(protocol.ErrInternal, "failed to build upstream request"), "", false)
@@ -1789,10 +1859,21 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 	e := st.entry
 	end := st.timing.now()
 	e.DurationMs = end.at.Sub(st.start).Milliseconds()
+	if st.edge != nil {
+		// Include ingress upload and handshake time without changing pricing timestamps.
+		extra := st.edge.meta.Elapsed.Milliseconds()
+		e.DurationMs += extra
+		if e.TTFTMs != nil {
+			*e.TTFTMs += extra
+		}
+	}
 	if e.TTFTMs != nil && !st.firstByte.at.IsZero() {
 		end = st.firstByte
 	}
 	e.Timing = end.since(timingPoint{at: st.start})
+	if st.edge != nil {
+		e.Timing.GatewayMs += st.edge.meta.Elapsed.Milliseconds()
+	}
 	if gerr != nil {
 		c, m := gerr.Class, gerr.Message
 		e.ErrorClass, e.ErrorMessage, e.StatusCode = &c, &m, gerr.Status
@@ -1891,7 +1972,7 @@ func (g *Gateway) settle(st *reqState, charge money.Amount, wallet bool, quota *
 		return
 	}
 	var rec *limits.Recorder
-	if g.opts.Usage != nil && st.group != nil {
+	if g.opts.Usage != nil && st.group != nil && (st.edge == nil || !st.edge.ambiguous) {
 		// rpd counts requests that passed the request limits and reached an
 		// upstream channel.
 		rec = g.opts.Usage.Recorder(limits.Usage{UserID: st.auth.UserID, Key: st.auth.Key, Group: st.group, At: st.start,
@@ -1907,6 +1988,16 @@ func (g *Gateway) settle(st *reqState, charge money.Amount, wallet bool, quota *
 	}
 	if rec != nil {
 		s.Increments = rec.Increments()
+	}
+	if st.edge != nil && st.edge.receipt {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := g.applySettlement(ctx, s, rec); err == nil {
+			st.edge.acked = true
+			return
+		} else {
+			g.log.Warn("edge settlement pending", "request_id", s.RequestID, "err", err)
+		}
 	}
 	g.wg.Add(1)
 	go func() {

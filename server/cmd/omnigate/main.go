@@ -44,6 +44,7 @@ import (
 
 	"omnigate/internal/app"
 	"omnigate/internal/config"
+	"omnigate/internal/gateway"
 	"omnigate/internal/platform/db"
 	"omnigate/internal/platform/db/transfer"
 )
@@ -93,6 +94,17 @@ func run(args []string) error {
 		return fmt.Errorf("unknown command %q", cmd)
 	}
 
+	if cmd == "serve" {
+		switch strings.TrimSpace(os.Getenv("OMNIGATE_NODE_MODE")) {
+		case "edge":
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return gateway.RunEdge(ctx)
+		case "", "standalone", "master":
+		default:
+			return errors.New("invalid OMNIGATE_NODE_MODE")
+		}
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err

@@ -40,6 +40,7 @@ type snapshot struct {
 	ActorID uuid.UUID
 }
 type Input struct {
+	LoadBody func() ([]byte, error) `json:"-"`
 	// ObserveJev records time spent on an actual classifier call, including failures.
 	ObserveJev               func(time.Duration) `json:"-"`
 	RequestID                string
@@ -294,6 +295,13 @@ func (s *Service) Check(ctx context.Context, in Input, checked map[string]bool) 
 	}
 	if rule == nil || checked[rule.ID] {
 		return false, nil
+	}
+	if in.LoadBody != nil {
+		in.Body, err = in.LoadBody()
+		in.LoadBody = nil
+		if err != nil {
+			return false, err
+		}
 	}
 	if rule.Action != "block" && !p.FailClosed {
 		// Only the request goroutine may touch the retry map and timing observer.

@@ -15,6 +15,7 @@ coverage.out
 /.dev/
 /deploy/.env
 /deploy/omnigate.env
+/deploy/edge.env
 /deploy/*.local
 /deploy/backups/
 

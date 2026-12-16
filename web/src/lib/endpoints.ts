@@ -296,6 +296,7 @@ export const modelsApi = {
 }
 
 export const keysApi = {
+  bases: () => api.get<{ items: { id: string, baseUrl: string }[] }>('/api/api-bases'),
   list: (signal?: AbortSignal) => api.get<{ items: GatewayKey[] }>('/api/keys', { signal }),
   create: (input: KeyCreateInput) => api.post<KeyCreated>('/api/keys', input),
   update: (id: string, patch: KeyPatch) => api.patch<GatewayKey>(`/api/keys/${enc(id)}`, patch),

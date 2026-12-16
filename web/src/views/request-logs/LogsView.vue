@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import type { ColumnId } from './logColumns'
+import { availableColumns, visibleColumns, inputTokens, cacheLabel, tpsLabel } from './logColumns'
+import { Checkbox } from '@/components/ui/checkbox'
 import FirstByteBreakdown from './FirstByteBreakdown.vue'
 import type { FallbackAttempt, GatewayKey, RequestLog, User } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronDown, ChevronRight, RefreshCw, Radio, ScrollText, UserRound, X } from '@lucide/vue'
-import { useIntervalFn } from '@vueuse/core'
+import { ChevronDown, ChevronRight, Columns3, RefreshCw, Radio, ScrollText, UserRound, X } from '@lucide/vue'
+import { useIntervalFn, useStorage } from '@vueuse/core'
 import ClientBadge from '@/components/ClientBadge.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import DataPagination from '@/components/DataPagination.vue'
@@ -259,13 +262,47 @@ function statusClass(code: number): string {
   return 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
 }
 
-const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
+const choices = computed(() => availableColumns(seeAll.value))
+const storageKey = computed(() => `omnigate:logs:columns:v1:${auth.user?.id ?? 'guest'}:${seeAll.value ? 'all' : 'own'}`)
+const preference = useStorage<ColumnId[]>(storageKey, [], undefined, { writeDefaults: false })
+const displayed = computed(() => visibleColumns(seeAll.value, preference.value))
+const selected = computed(() => new Set(displayed.value.map(c => c.id)))
+function toggleColumn(id: ColumnId) {
+  const next = new Set(selected.value)
+  if (next.has(id))
+    next.delete(id)
+  else
+    next.add(id)
+  if (next.size)
+    preference.value = [...next]
+}
 </script>
 
 <template>
   <div class="space-y-6">
-    <PageHeader title="请求日志" :description="seeAll ? '网关请求明细（全部用户）。默认不记录请求与响应正文。' : '你的网关请求明细。默认不记录请求与响应正文。'">
+    <PageHeader title="请求日志">
       <template #actions>
+        <Popover>
+          <PopoverTrigger as-child>
+            <Button variant="outline" size="sm">
+              <Columns3 />显示列
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" class="w-72 max-w-[90vw] p-3">
+            <div class="mb-2 flex items-center justify-between">
+              <span class="text-sm font-medium">显示列 · {{ displayed.length }}/{{ choices.length }}</span>
+              <Button variant="ghost" size="sm" @click="preference = []">
+                恢复默认
+              </Button>
+            </div>
+            <div class="grid max-h-[55vh] grid-cols-2 gap-x-1 overflow-y-auto">
+              <Label v-for="c in choices" :key="c.id" class="hover:bg-muted flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-xs">
+                <Checkbox :model-value="selected.has(c.id)" :disabled="selected.size === 1 && selected.has(c.id)" @update:model-value="toggleColumn(c.id)" />
+                {{ c.label }}
+              </Label>
+            </div>
+          </PopoverContent>
+        </Popover>
         <label class="flex items-center gap-2 text-sm">
           <Switch v-model="autoRefresh" aria-label="自动刷新" />
           <span class="flex items-center gap-1">
@@ -413,31 +450,8 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
             <TableHeader>
               <TableRow>
                 <TableHead class="w-6" />
-                <TableHead>时间</TableHead>
-                <TableHead v-if="seeAll">
-                  用户
-                </TableHead>
-                <TableHead>客户端</TableHead>
-                <TableHead>模型</TableHead>
-                <TableHead>渠道</TableHead>
-                <TableHead>协议</TableHead>
-                <TableHead>流式</TableHead>
-                <TableHead>状态</TableHead>
-                <TableHead>错误类型</TableHead>
-                <TableHead class="text-right">
-                  TTFT
-                </TableHead>
-                <TableHead class="text-right">
-                  耗时
-                </TableHead>
-                <TableHead class="text-right">
-                  Tokens 入 / 出
-                </TableHead>
-                <TableHead class="text-right" title="钱包扣费；套餐覆盖的请求显示按售价折算的套餐计费（不扣钱包）">
-                  费用
-                </TableHead>
-                <TableHead v-if="seeAll" class="text-right">
-                  成本
+                <TableHead v-for="c in displayed" :key="c.id" :class="{ 'text-right': c.numeric }" :title="c.hint">
+                  {{ c.label }}
                 </TableHead>
               </TableRow>
             </TableHeader>
@@ -448,16 +462,16 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                     <ChevronDown v-if="expanded.has(l.id)" class="text-muted-foreground size-3.5" />
                     <ChevronRight v-else class="text-muted-foreground size-3.5" />
                   </TableCell>
-                  <TableCell class="whitespace-nowrap tabular-nums">
+                  <TableCell v-if="selected.has('time')" class="whitespace-nowrap tabular-nums">
                     {{ formatDateTime(l.startedAt) }}
                   </TableCell>
-                  <TableCell v-if="seeAll" class="max-w-28 truncate">
+                  <TableCell v-if="selected.has('user')" class="max-w-28 truncate">
                     {{ l.user?.displayName || '—' }}
                   </TableCell>
-                  <TableCell class="max-w-32">
+                  <TableCell v-if="selected.has('client')" class="max-w-32">
                     <ClientBadge :client="l.client" />
                   </TableCell>
-                  <TableCell class="font-mono">
+                  <TableCell v-if="selected.has('model')" class="font-mono">
                     <span class="block max-w-48 truncate" :title="l.upstreamModel && l.upstreamModel !== l.model ? `${l.model} → ${l.upstreamModel}` : l.model">
                       {{ l.model }}<template v-if="l.upstreamModel && l.upstreamModel !== l.model && l.upstreamModel !== l.servedModel">
                         <span class="text-muted-foreground"> → {{ l.upstreamModel }}</span>
@@ -476,9 +490,12 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                       <span class="truncate">回退 → {{ l.servedModel }}</span>
                     </Badge>
                   </TableCell>
-                  <TableCell>
-                    <div class="flex max-w-48 items-center gap-1">
-                      <span class="truncate" :title="l.channelName ?? undefined">{{ l.channelName ?? '—' }}</span>
+                  <TableCell v-if="selected.has('channel')">
+                    <div class="flex max-w-48 flex-wrap items-center gap-1">
+                      <Badge v-if="l.channelName" variant="secondary" class="min-w-0 max-w-full" :title="l.channelName">
+                        <span class="truncate">{{ l.channelName }}</span>
+                      </Badge>
+                      <span v-else>—</span>
                       <Badge
                         v-if="freeTier(l)"
                         variant="outline"
@@ -504,29 +521,37 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                       </Badge>
                     </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell v-if="selected.has('entryNode')">
+                    {{ l.fallbackPath?.at(-1)?.entryNode ?? '—' }}
+                  </TableCell>
+                  <TableCell v-if="selected.has('executionNode')">
+                    {{ l.fallbackPath?.at(-1)?.executionNode ?? '—' }}
+                  </TableCell>
+                  <TableCell v-if="selected.has('protocol')">
                     <Badge variant="secondary" class="text-[10px]">
                       {{ INBOUND_LABELS[l.inbound] ?? l.inbound }}
                     </Badge>
                     <span v-if="l.path" class="text-muted-foreground block max-w-64 truncate font-mono text-xs" :title="`${l.method} ${l.path}`">{{ l.method }} {{ l.path }}</span>
                   </TableCell>
-                  <TableCell>{{ l.stream ? '是' : '否' }}</TableCell>
-                  <TableCell>
+                  <TableCell v-if="selected.has('stream')">
+                    {{ l.stream ? '是' : '否' }}
+                  </TableCell>
+                  <TableCell v-if="selected.has('status')">
                     <Badge variant="outline" class="tabular-nums" :class="statusClass(l.statusCode)">
-                      {{ l.statusCode }}{{ l.statusCode >= 400 && l.statusCode < 500 ? ' · 请求拒绝' : l.statusCode >= 500 && l.statusCode < 600 ? ' · 服务失败' : '' }}
+                      {{ l.statusCode }}
                     </Badge>
                   </TableCell>
-                  <TableCell class="font-mono" :title="l.errorClass ? ERROR_CLASS_HINTS[l.errorClass] : undefined">
+                  <TableCell v-if="selected.has('error')" class="font-mono" :title="l.errorClass ? ERROR_CLASS_HINTS[l.errorClass] : undefined">
                     {{ l.errorClass ?? '—' }}
                   </TableCell>
-                  <TableCell class="text-right whitespace-nowrap tabular-nums">
+                  <TableCell v-if="selected.has('ttft')" class="text-right whitespace-nowrap tabular-nums">
                     {{ formatMs(l.ttftMs) }}
                   </TableCell>
-                  <TableCell class="text-right whitespace-nowrap tabular-nums">
+                  <TableCell v-if="selected.has('duration')" class="text-right whitespace-nowrap tabular-nums">
                     {{ formatMs(l.durationMs) }}
                   </TableCell>
-                  <TableCell class="text-right whitespace-nowrap tabular-nums">
-                    <span :title="`不含缓存 ${formatNumber(l.usage.input)} · 缓存读 ${formatNumber(l.usage.cacheRead)} · 缓存写 ${formatNumber(l.usage.cacheWrite)}`">{{ formatNumber(l.usage.input + l.usage.cacheRead + l.usage.cacheWrite) }}</span> / {{ formatNumber(l.usage.output) }}
+                  <TableCell v-if="selected.has('tokens')" class="text-right whitespace-nowrap tabular-nums">
+                    <span :title="`不含缓存 ${formatNumber(l.usage.input)} · 缓存读 ${formatNumber(l.usage.cacheRead)} · 缓存写 ${formatNumber(l.usage.cacheWrite)}`">{{ formatNumber(inputTokens(l.usage)) }}</span> / {{ formatNumber(l.usage.output) }}
                     <Badge v-if="l.usage.estimated && !audioUsageEstimated(l)" variant="outline" class="ml-1 h-4 border-amber-500/50 px-1 text-[10px] text-amber-700 dark:text-amber-400" title="上游未返回用量，Token 数为网关估算">
                       估
                     </Badge>
@@ -558,42 +583,50 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                       估算
                     </Badge>
                   </TableCell>
-                  <TableCell v-if="freeTier(l)" class="text-muted-foreground text-right whitespace-nowrap" :title="tierBadge(l)?.title" data-testid="charge-free">
-                    不计费
+                  <TableCell v-if="selected.has('cache')" class="text-right tabular-nums">
+                    {{ cacheLabel(l.usage) }}
                   </TableCell>
-                  <TableCell v-else-if="l.subscriptionId" class="text-right whitespace-nowrap tabular-nums" title="由套餐订阅覆盖，不扣钱包；按售价折算的金额计入套餐额度">
-                    <PriceTierLogBadge v-if="l.priceTier" :above="l.priceTier" class="mr-1" />
-                    <Tooltip v-if="logMultiplier(l)">
-                      <TooltipTrigger as-child>
-                        <Badge variant="outline" class="mr-1 h-4 cursor-help border-violet-500/50 px-1 text-[10px] text-violet-700 tabular-nums dark:text-violet-400" tabindex="0" data-testid="price-multiplier" @click.stop>
-                          {{ logMultiplier(l)!.short }}
-                        </Badge>
-                      </TooltipTrigger>
-                      <TooltipContent>{{ logMultiplier(l)!.detail }}</TooltipContent>
-                    </Tooltip>
-                    <Badge variant="outline" class="mr-1 h-4 border-sky-500/50 px-1 text-[10px] text-sky-700 dark:text-sky-400">
-                      套餐
-                    </Badge>
-                    <span class="text-muted-foreground">套餐计费 {{ money(l.quotaCharge) }}</span>
+                  <TableCell v-if="selected.has('tps')" class="text-right tabular-nums" :title="l.stream ? '首字节后输出速度' : '全程平均速度'">
+                    {{ tpsLabel(l) }}
                   </TableCell>
-                  <TableCell v-else class="text-right whitespace-nowrap tabular-nums">
-                    <PriceTierLogBadge v-if="l.priceTier" :above="l.priceTier" class="mr-1" />
-                    <Tooltip v-if="logMultiplier(l)">
-                      <TooltipTrigger as-child>
-                        <Badge variant="outline" class="mr-1 h-4 cursor-help border-violet-500/50 px-1 text-[10px] text-violet-700 tabular-nums dark:text-violet-400" tabindex="0" data-testid="price-multiplier" @click.stop>
-                          {{ logMultiplier(l)!.short }}
-                        </Badge>
-                      </TooltipTrigger>
-                      <TooltipContent>{{ logMultiplier(l)!.detail }}</TooltipContent>
-                    </Tooltip>
-                    {{ money(l.charge) }}
-                  </TableCell>
-                  <TableCell v-if="seeAll" class="text-right whitespace-nowrap tabular-nums">
+                  <template v-if="selected.has('charge')">
+                    <TableCell v-if="freeTier(l)" class="text-muted-foreground text-right whitespace-nowrap" :title="tierBadge(l)?.title" data-testid="charge-free">
+                      不计费
+                    </TableCell>
+                    <TableCell v-else-if="l.subscriptionId" class="text-right whitespace-nowrap tabular-nums" title="由套餐订阅覆盖，不扣钱包；按售价折算的金额计入套餐额度">
+                      <PriceTierLogBadge v-if="l.priceTier" :above="l.priceTier" class="mr-1" />
+                      <Tooltip v-if="logMultiplier(l)">
+                        <TooltipTrigger as-child>
+                          <Badge variant="outline" class="mr-1 h-4 cursor-help border-violet-500/50 px-1 text-[10px] text-violet-700 tabular-nums dark:text-violet-400" tabindex="0" data-testid="price-multiplier" @click.stop>
+                            {{ logMultiplier(l)!.short }}
+                          </Badge>
+                        </TooltipTrigger>
+                        <TooltipContent>{{ logMultiplier(l)!.detail }}</TooltipContent>
+                      </Tooltip>
+                      <Badge variant="outline" class="mr-1 h-4 border-sky-500/50 px-1 text-[10px] text-sky-700 dark:text-sky-400">
+                        套餐
+                      </Badge>
+                      <span class="text-muted-foreground">{{ money(l.quotaCharge) }}</span>
+                    </TableCell>
+                    <TableCell v-else class="text-right whitespace-nowrap tabular-nums">
+                      <PriceTierLogBadge v-if="l.priceTier" :above="l.priceTier" class="mr-1" />
+                      <Tooltip v-if="logMultiplier(l)">
+                        <TooltipTrigger as-child>
+                          <Badge variant="outline" class="mr-1 h-4 cursor-help border-violet-500/50 px-1 text-[10px] text-violet-700 tabular-nums dark:text-violet-400" tabindex="0" data-testid="price-multiplier" @click.stop>
+                            {{ logMultiplier(l)!.short }}
+                          </Badge>
+                        </TooltipTrigger>
+                        <TooltipContent>{{ logMultiplier(l)!.detail }}</TooltipContent>
+                      </Tooltip>
+                      {{ money(l.charge) }}
+                    </TableCell>
+                  </template>
+                  <TableCell v-if="selected.has('cost')" class="text-right whitespace-nowrap tabular-nums">
                     {{ l.cost === null ? '—' : money(l.cost) }}
                   </TableCell>
                 </TableRow>
                 <TableRow v-if="expanded.has(l.id)" class="bg-muted/30 hover:bg-muted/30">
-                  <TableCell :colspan="colCount" class="p-0">
+                  <TableCell :colspan="displayed.length + 1" class="p-0">
                     <div class="grid gap-4 p-4 text-xs whitespace-normal lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
                       <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
                         <dt class="text-muted-foreground">
@@ -607,12 +640,55 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                           API Key
                         </dt>
                         <dd>{{ l.keyName ?? '—' }}</dd>
+                        <dt class="text-muted-foreground">
+                          请求
+                        </dt>
+                        <dd class="flex flex-wrap items-center gap-1">
+                          <Badge variant="secondary">
+                            {{ INBOUND_LABELS[l.inbound] ?? l.inbound }}
+                          </Badge>
+                          <Badge variant="outline">
+                            {{ l.stream ? '流式' : '非流式' }}
+                          </Badge>
+                          <Badge v-if="!selected.has('status')" variant="outline" :class="statusClass(l.statusCode)">
+                            {{ l.statusCode }}
+                          </Badge>
+                          <span v-if="l.path" class="font-mono break-all">{{ l.method }} {{ l.path }}</span>
+                          <span v-if="!selected.has('time')">{{ formatDateTime(l.startedAt) }}</span>
+                        </dd>
+                        <template v-if="l.model">
+                          <dt class="text-muted-foreground">
+                            模型
+                          </dt>
+                          <dd class="font-mono break-all">
+                            {{ l.model }}
+                            <span v-if="isFallback(l)"> → {{ l.servedModel }}</span>
+                            <span v-if="l.upstreamModel && l.upstreamModel !== (l.servedModel || l.model)"> → {{ l.upstreamModel }}</span>
+                          </dd>
+                        </template>
+                        <template v-if="!selected.has('cache') || !selected.has('tps') || !selected.has('ttft') || !selected.has('duration')">
+                          <dt class="text-muted-foreground">
+                            性能
+                          </dt>
+                          <dd class="flex flex-wrap gap-x-3 tabular-nums">
+                            <span v-if="!selected.has('ttft')">TTFT {{ formatMs(l.ttftMs) }}</span>
+                            <span v-if="!selected.has('duration')">耗时 {{ formatMs(l.durationMs) }}</span>
+                            <span v-if="!selected.has('cache')">缓存命中率 {{ cacheLabel(l.usage) }}</span>
+                            <span v-if="!selected.has('tps')">TPS {{ tpsLabel(l) }}</span>
+                          </dd>
+                        </template>
+                        <template v-if="seeAll && !selected.has('cost') && l.cost != null">
+                          <dt class="text-muted-foreground">
+                            成本
+                          </dt>
+                          <dd>{{ money(l.cost) }}</dd>
+                        </template>
                         <template v-if="l.fallbackPath?.some(a => a.requestedEffort || a.upstreamEffort)">
                           <dt class="text-muted-foreground">
                             推理设置
                           </dt>
                           <dd>
-                            客户端 {{ effortLabel(l.fallbackPath[0]?.requestedEffort) }} · 最后一次尝试的上游 {{ effortLabel(l.fallbackPath.at(-1)?.upstreamEffort) }}
+                            客户端 {{ effortLabel(l.fallbackPath[0]?.requestedEffort) }} → 上游 {{ effortLabel(l.fallbackPath.at(-1)?.upstreamEffort) }}
                           </dd>
                         </template>
                         <dt class="text-muted-foreground">
@@ -621,7 +697,6 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                         <dd data-testid="client-detail">
                           <ClientBadge :client="l.client" show-version />
                           <span class="text-muted-foreground font-mono"> · {{ l.client?.id ?? 'unknown' }}</span>
-                          <span v-if="!l.client || l.client.id === 'unknown'" class="text-muted-foreground block">未能从请求头识别客户端（或记录于识别功能上线之前）。网关不记录原始 User-Agent。</span>
                         </dd>
                         <template v-if="seeAll">
                           <dt class="text-muted-foreground">
@@ -634,8 +709,8 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                         </dt>
                         <dd class="tabular-nums">
                           输入（不含缓存） {{ formatNumber(l.usage.input) }} · 输出 {{ formatNumber(l.usage.output) }} · 缓存读 {{ formatNumber(l.usage.cacheRead) }} · 缓存写 {{ formatNumber(l.usage.cacheWrite) }}
-                          · 推理 {{ l.fallbackPath?.at(-1)?.reasoningReported === false ? '上游未提供明细' : formatNumber(l.usage.reasoning) }}
-                          <span v-if="!l.usage.reasoning && l.fallbackPath?.at(-1)?.reasoningReported == null" class="text-muted-foreground">（上报状态未知）</span>
+                          · 推理 {{ l.fallbackPath?.at(-1)?.reasoningReported === false ? '未上报' : formatNumber(l.usage.reasoning) }}
+                          <span v-if="!l.usage.reasoning && l.fallbackPath?.at(-1)?.reasoningReported == null" class="text-muted-foreground">（未知）</span>
                           <span v-if="l.usage.estimated && !audioUsageEstimated(l)" class="text-amber-700 dark:text-amber-400">（估算）</span>
                         </dd>
                         <template v-if="isImageRequest(l)">
@@ -672,11 +747,15 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                           计费
                         </dt>
                         <dd v-if="freeTier(l)">
-                          由{{ freeTier(l) === 'own' ? '自有' : '共享' }}渠道提供服务，<strong>不计费</strong>（不扣钱包、不计入套餐额度）。
+                          <Badge variant="outline" :class="tierBadge(l)?.cls">
+                            {{ tierBadge(l)?.label }}
+                          </Badge> 不计费
                         </dd>
                         <dd v-else-if="l.subscriptionId" class="space-y-0.5">
                           <p>
-                            由套餐订阅覆盖，<strong>不扣钱包</strong>；按售价折算 <span class="tabular-nums">{{ money(l.quotaCharge) }}</span> 计入套餐额度。
+                            <Badge variant="secondary">
+                              套餐
+                            </Badge> {{ money(l.quotaCharge) }}
                           </p>
                           <p class="text-muted-foreground flex items-center gap-1">
                             订阅 <span class="font-mono break-all">{{ l.subscriptionId }}</span>
@@ -690,14 +769,18 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                           </p>
                         </dd>
                         <dd v-else class="tabular-nums">
-                          钱包扣费 <span>{{ money(l.charge) }}</span>
+                          <Badge variant="secondary">
+                            钱包
+                          </Badge> <span>{{ money(l.charge) }}</span>
                         </dd>
                         <template v-if="!freeTier(l) && l.priceTier">
                           <dt class="text-muted-foreground">
                             计价档位
                           </dt>
                           <dd data-testid="price-tier-detail">
-                            {{ tierLabel(l.priceTier) }}：输入 + 缓存 token 超过阈值，整次请求按该档单价计费
+                            <Badge variant="outline">
+                              {{ tierLabel(l.priceTier) }}
+                            </Badge>
                           </dd>
                         </template>
                         <template v-if="!freeTier(l) && logMultiplier(l)">
@@ -705,7 +788,9 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                             价格倍率
                           </dt>
                           <dd data-testid="price-multiplier-detail">
-                            {{ logMultiplier(l)!.detail }}
+                            <Badge variant="outline" :title="logMultiplier(l)!.detail">
+                              {{ logMultiplier(l)!.short }}
+                            </Badge>
                           </dd>
                         </template>
                         <template v-if="isOutcome(l.affinity)">
@@ -713,27 +798,33 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                             会话亲和
                           </dt>
                           <dd data-testid="affinity-detail">
-                            <span class="font-medium">{{ OUTCOME_LABELS[l.affinity] }}</span>
-                            <span class="text-muted-foreground"> · 规则 <span class="font-mono">{{ l.affinityRule ?? '—' }}</span></span>
-                            <span class="text-muted-foreground block">{{ OUTCOME_HINTS[l.affinity] }}</span>
+                            <Badge variant="outline" :class="OUTCOME_CLASSES[l.affinity]" :title="OUTCOME_HINTS[l.affinity]">
+                              {{ OUTCOME_LABELS[l.affinity] }}
+                            </Badge>
+                            <span class="ml-1 font-mono">{{ l.affinityRule }}</span>
                           </dd>
                         </template>
                         <template v-if="l.compatWarnings">
                           <dt class="text-muted-foreground">
                             协议转换
                           </dt>
-                          <dd data-testid="compat-warnings-detail">
-                            <span class="font-mono break-all">{{ l.compatWarnings.split(",").join("、") }}</span>
-                            <span class="text-muted-foreground block">协议转换时调整或丢弃的字段，以及上游拒绝档位后重试的记录。</span>
+                          <dd data-testid="compat-warnings-detail" class="flex flex-wrap gap-1">
+                            <Badge v-for="(warning, index) in l.compatWarnings.split(',')" :key="index" variant="secondary" class="max-w-full font-mono break-all whitespace-normal">
+                              {{ warning.trim() }}
+                            </Badge>
                           </dd>
                         </template>
-                        <dt class="text-muted-foreground">
-                          错误信息
-                        </dt>
-                        <dd class="break-all" :class="l.errorMessage ? 'text-destructive' : ''">
-                          {{ l.errorMessage ?? '—' }}
-                          <span v-if="l.errorClass && ERROR_CLASS_HINTS[l.errorClass]" class="text-muted-foreground block" data-testid="error-hint">{{ ERROR_CLASS_HINTS[l.errorClass] }}</span>
-                        </dd>
+                        <template v-if="l.errorClass || l.errorMessage">
+                          <dt class="text-muted-foreground">
+                            错误
+                          </dt>
+                          <dd class="text-destructive break-all">
+                            <Badge v-if="l.errorClass" variant="outline" :title="ERROR_CLASS_HINTS[l.errorClass]">
+                              {{ l.errorClass }}
+                            </Badge>
+                            {{ l.errorMessage }}
+                          </dd>
+                        </template>
                       </dl>
                       <div class="space-y-2">
                         <div v-if="l.timing" class="space-y-2 border-b pb-3">
@@ -748,10 +839,15 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                         <ol v-if="l.fallbackPath?.length" class="space-y-1">
                           <li v-for="(a, i) in l.fallbackPath" :key="i" class="bg-background flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
                             <span class="text-muted-foreground tabular-nums">#{{ i + 1 }}</span>
-                            <span class="font-medium">{{ a.channelName }}</span>
+                            <Badge variant="secondary" class="max-w-full break-all whitespace-normal">
+                              {{ a.channelName }}
+                            </Badge>
+                            <Badge v-if="a.entryNode" variant="outline" title="入口 → 执行">
+                              {{ a.entryNode }} → {{ a.executionNode }}
+                            </Badge>
                             <span v-if="a.upstreamEffort" class="text-muted-foreground">推理 {{ effortLabel(a.upstreamEffort) }}</span>
                             <Badge v-if="a.effortRejected" variant="outline" class="text-amber-700 dark:text-amber-400">
-                              上游不支持该推理档位
+                              档位不支持
                             </Badge>
                             <Badge variant="outline" class="tabular-nums" :class="statusClass(a.statusCode)">
                               {{ a.statusCode || '—' }}
@@ -762,7 +858,9 @@ const colCount = computed(() => 13 + (seeAll.value ? 2 : 0))
                           </li>
                         </ol>
                         <p v-else class="text-muted-foreground">
-                          没有回退记录{{ l.channelName ? `，直接由「${l.channelName}」处理` : '' }}。
+                          <Badge variant="secondary">
+                            {{ l.channelName || '—' }}
+                          </Badge>
                         </p>
                       </div>
                     </div>

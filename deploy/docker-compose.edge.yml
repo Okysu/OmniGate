@@ -1,0 +1,20 @@
+name: omnigate-edge
+services:
+  edge:
+    image: ${OMNIGATE_IMAGE:-ghcr.io/okysu/omnigate}:${OMNIGATE_TAG:?Set the same image tag as master}
+    restart: unless-stopped
+    env_file: edge.env
+    environment:
+      OMNIGATE_NODE_MODE: edge
+      OMNIGATE_HTTP_ADDR: ":8080"
+    ports:
+      - "127.0.0.1:${OMNIGATE_PORT:-8080}:8080"
+    volumes:
+      - edge-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 35s
+volumes:
+  edge-data:

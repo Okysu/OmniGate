@@ -199,7 +199,11 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 		return nil, err
 	}
 	// Build the gateway with control enabled for every data-plane transport.
-	gw := gateway.New(keySvc, reg, prices, gatewayBilling(bill, opts), subs, logs, log, gateway.Options{UserAgent: ua, Limits: r5.settings, Routes: r5.routes,
+	edgeBox, err := secretbox.New("edge-settlement", keys)
+	if err != nil {
+		return nil, err
+	}
+	gw := gateway.New(keySvc, reg, prices, gatewayBilling(bill, opts), subs, logs, log, gateway.Options{EdgeBox: edgeBox, UserAgent: ua, Limits: r5.settings, Routes: r5.routes,
 		Usage: r7.limits, Journal: jrn, Affinity: r5.affinity, Account: accountSource{bill: bill, subs: subs}, Control: ctl, CreditHosting: bill.CreditHosting})
 	ctl.ReviewModels = gw.ControlReviewModels
 	ctl.OnReview = gw.ControlReview
@@ -302,6 +306,9 @@ func (a *App) FlushLogs(ctx context.Context) error {
 
 // validate enforces secure defaults; production refuses unsafe configurations.
 func validate(cfg *config.Config, log *slog.Logger) error {
+	if _, err := gateway.ParseEdgeNodes(cfg.EdgeNodes); err != nil {
+		return err
+	}
 	if len(cfg.MasterKeys) == 0 {
 		if cfg.IsProduction() {
 			return errors.New("OMNIGATE_MASTER_KEY is required in production (generate one with `omnigate keygen`)")
@@ -324,6 +331,7 @@ func validate(cfg *config.Config, log *slog.Logger) error {
 
 // Handler returns the root HTTP handler.
 func (a *App) Handler() http.Handler {
+	nodes, _ := gateway.ParseEdgeNodes(a.cfg.EdgeNodes)
 	r := chi.NewRouter()
 	r.Use(httpx.Base(a.log, a.cfg.TrustedProxies))
 	r.Use(gateway.CollapseDuplicateV1)
@@ -364,6 +372,7 @@ func (a *App) Handler() http.Handler {
 			a.workspaceRoutes(r)
 			a.channelH.Routes(r)
 			a.keysH.Routes(r)
+			r.Get("/api-bases", gateway.EdgeDirectory(a.cfg.PublicURL.String(), nodes))
 			a.pricingH.Routes(r)
 			a.logsH.Routes(r)
 			a.billingH.Routes(r)
@@ -397,7 +406,7 @@ func (a *App) Handler() http.Handler {
 	} else {
 		r.NotFound(notFound)
 	}
-	return r
+	return a.gw.WithEdges(r, nodes)
 }
 
 func notFound(w http.ResponseWriter, r *http.Request) {

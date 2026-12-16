@@ -31,6 +31,8 @@ type Request struct {
 	// Body is the JSON request body (nil for multipart bodies: gjson key
 	// sources then find nothing).
 	Body []byte
+	// Precomputed by a trusted edge before the prompt is removed.
+	PrecomputedAnchor *string
 }
 
 // Match is the rule that applies to a request and the session value found.
@@ -50,7 +52,7 @@ func (c *Config) Match(req Request) *Match {
 	}
 	// The anchor is computed at most once per request, and only when a
 	// matching rule gets to an anchor source.
-	var anchor *string
+	anchor := req.PrecomputedAnchor
 	anchorOf := func() string {
 		if anchor == nil {
 			v := Anchor(req.Dialect, req.Body)

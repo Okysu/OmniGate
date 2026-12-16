@@ -1,0 +1,197 @@
+package app_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"omnigate/internal/control"
+	"omnigate/internal/gateway"
+)
+
+func TestEdgeExecution(t *testing.T) {
+	e := setupLimits(t)
+	fake := newFakeUpstream(t)
+	var drop atomic.Bool
+	var last atomic.Pointer[net.Conn]
+	tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if drop.Swap(false) {
+			_ = (*last.Load()).Close()
+		}
+		fake.serve(w, r)
+	}))
+	defer tls.Close()
+	id := e.channel(e.admin, map[string]any{"name": "sh", "type": "openai", "baseUrl": tls.URL + "/v1", "scope": "global", "models": models("local")})
+	e.mustDo(e.admin, "POST", "/api/admin/prices", map[string]any{"model": "local", "kind": "sell", "inputPerM": "1000", "outputPerM": "1000"}, 201)
+	secret := strings.Repeat("s", 32)
+	rawNodes, _ := json.Marshal([]gateway.EdgeNode{{ID: "sh", Secret: secret, Channels: map[uuid.UUID]string{uuid.MustParse(id): tls.Listener.Addr().String()}}})
+	e.cfg.EdgeNodes = string(rawNodes)
+	master := httptest.NewUnstartedServer(e.app.Handler())
+	master.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		if state == http.StateHijacked {
+			last.Store(&c)
+		}
+	}
+	master.StartTLS()
+	defer master.Close()
+	handler, err := gateway.NewEdgeHandler(master.URL, "sh", secret, master.Client().Transport, tls.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := handler.StartOutbox(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	edge := httptest.NewServer(handler)
+	defer edge.Close()
+	call := func(key, body string, want int, contains string) {
+		t.Helper()
+		status, _, raw := readBody(gwPost(t, context.Background(), edge.URL, "/v1/chat/completions", key, body))
+		if status != want || !strings.Contains(raw, contains) {
+			t.Fatalf("status %d body %s", status, raw)
+		}
+	}
+	bad, err := gateway.NewEdgeHandler(master.URL, "sh", strings.Repeat("z", 32), master.Client().Transport, tls.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthorized := httptest.NewServer(bad)
+	defer unauthorized.Close()
+	status, _, _ := readBody(gwPost(t, context.Background(), unauthorized.URL, "/v1/chat/completions", e.ck, chat("local")))
+	if status != 502 {
+		t.Fatalf("untrusted edge got %d", status)
+	}
+	call("sk-invalid", chat("local"), 401, "error")
+	if fake.hits.Load() != 0 {
+		t.Fatal("unauthenticated execution")
+	}
+	call(e.ck, chat("local"), 200, "hello")
+	call(e.ck, `{"model":"local","stream":true,"messages":[{"role":"user","content":"hello"}]}`, 200, "[DONE]")
+	if fake.hits.Load() != 2 {
+		t.Fatal("expected two local executions")
+	}
+	log := e.lastLog(e.admin, "model=local")
+	attempt := log["fallbackPath"].([]any)[0].(map[string]any)
+	if attempt["entryNode"] != "sh" || attempt["executionNode"] != "sh" {
+		t.Fatalf("nodes: %v", attempt)
+	}
+	var balance, reserved int64
+	if err := e.pool.QueryRow(context.Background(), "SELECT balance_nano,reserved_nano FROM wallets WHERE user_id=$1", e.carolID).Scan(&balance, &reserved); err != nil || balance != 9976000000 || reserved != 0 {
+		t.Fatalf("wallet %d held %d err %v", balance, reserved, err)
+	}
+	call(e.ck, chat("m1"), 200, "")
+	log = e.lastLog(e.admin, "model=m1")
+	if log["fallbackPath"].([]any)[0].(map[string]any)["executionNode"] != "master" {
+		t.Fatal(log)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	if len(files) != 0 {
+		t.Fatal("acknowledged receipt retained")
+	}
+	fake.setMode("block")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	res := gwPost(t, ctx, edge.URL, "/v1/chat/completions", e.ck, `{"model":"local","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
+	if _, err := bufio.NewReader(res.Body).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	_ = res.Body.Close()
+	select {
+	case <-fake.ctxDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("edge did not cancel upstream")
+	}
+	fake.setMode("ok")
+	// Disconnect the control transport inside the upstream handler, after admission.
+	e.app.FlushLogs(t.Context())
+	var before int64
+	if err = e.pool.QueryRow(context.Background(), "SELECT balance_nano FROM wallets WHERE user_id=$1", e.carolID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	for _, planMode := range []bool{false, true} {
+		if planMode {
+			plan := e.mustDo(e.admin, "POST", "/api/admin/billing/plans", map[string]any{"name": "edge plan", "duration": "30d", "models": []string{"local"}, "rules": []map[string]any{{"id": "5h", "label": "limit", "meter": "charge", "window": map[string]any{"kind": "session", "duration": "5h"}, "limit": "2"}}}, 201)
+			e.mustDo(e.admin, "POST", "/api/admin/billing/subscriptions", map[string]any{"userId": e.carolID, "planId": plan["id"], "periods": 1}, 201)
+		}
+		drop.Store(true)
+		call(e.ck, chat("local"), 200, "hello")
+		files, _ = filepath.Glob(filepath.Join(dir, "*.json"))
+		if len(files) != 1 {
+			t.Fatalf("missing receipt: %v", files)
+		}
+		data, err := os.ReadFile(files[0])
+		if err != nil || bytes.Contains(data, []byte(e.ck)) || bytes.Contains(data, []byte("messages")) {
+			t.Fatal("bad receipt")
+		}
+		restarted, err := gateway.NewEdgeHandler(master.URL, "sh", secret, master.Client().Transport, tls.Client().Transport)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = restarted.StartOutbox(t.Context(), dir); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err = os.Stat(files[0]); os.IsNotExist(err) {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if !os.IsNotExist(err) {
+			t.Fatal("receipt not acknowledged")
+		}
+		req, _ := http.NewRequest("POST", master.URL+"/internal/edge/v1/settle", bytes.NewReader(data))
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("X-Omnigate-Node", "sh")
+		response, err := master.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != 204 {
+			t.Fatal(response.StatusCode)
+		}
+		if err = e.pool.QueryRow(context.Background(), "SELECT balance_nano,reserved_nano FROM wallets WHERE user_id=$1", e.carolID).Scan(&balance, &reserved); err != nil || balance != before-12000000 || reserved != 0 {
+			t.Fatalf("replay balance=%d before=%d reserved=%d err=%v", balance, before, reserved, err)
+		}
+		if planMode {
+			var total int64
+			if err = e.pool.QueryRow(t.Context(), "SELECT COALESCE(SUM(quota_charge_nano),0) FROM subscription_charges WHERE model='local'").Scan(&total); err != nil || total != 12000000 {
+				t.Fatalf("replayed quota=%d err=%v", total, err)
+			}
+		}
+	}
+	jev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(raw), "inspect-this") {
+			t.Error("missing full prompt for moderation")
+		}
+		_, _ = io.WriteString(w, `{"answers":{"c0":{"noul":0.98}}}`)
+	}))
+	defer jev.Close()
+	cfg := control.DefaultConfig()
+	cfg.Enabled = true
+	cfg.BaseURL = jev.URL + "/v1"
+	cfg.Categories = []string{"jailbreak | 检查"}
+	cfg.Rules = []control.Rule{{ID: uuid.NewString(), Name: "edge", Enabled: true, ChannelIDs: []string{id}, Models: []string{"local"}, Action: "block"}}
+	token := "jev-test-secret"
+	e.mustDo(e.admin, "PUT", "/api/admin/control/settings", control.SaveInput{Config: cfg, APIKey: &token}, 200)
+	call(e.ck, `{"model":"local","messages":[{"role":"user","content":"inspect-this"}]}`, 403, "error")
+	if fake.hits.Load() != 5 {
+		t.Fatal("Jev block bypassed")
+	}
+}
