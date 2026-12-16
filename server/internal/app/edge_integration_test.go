@@ -26,6 +26,7 @@ func TestEdgeExecution(t *testing.T) {
 	e := setupLimits(t)
 	fake := newFakeUpstream(t)
 	var drop atomic.Bool
+	var upgrades atomic.Int32
 	var last atomic.Pointer[net.Conn]
 	tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if drop.Swap(false) {
@@ -41,6 +42,7 @@ func TestEdgeExecution(t *testing.T) {
 	master := httptest.NewUnstartedServer(e.app.Handler())
 	master.Config.ConnState = func(c net.Conn, state http.ConnState) {
 		if state == http.StateHijacked {
+			upgrades.Add(1)
 			last.Store(&c)
 		}
 	}
@@ -109,6 +111,17 @@ func TestEdgeExecution(t *testing.T) {
 	if attempt["entryNode"] != "sh" || attempt["executionNode"] != "sh" {
 		t.Fatalf("nodes: %v", attempt)
 	}
+	summary := e.mustDo(e.admin, "GET", "/api/stats/summary?entryNode=sh&executionNode=sh&model=local", nil, 200)
+	nodes := summary["byNode"].([]any)
+	if len(nodes) != 1 || nodes[0].(map[string]any)["requests"] != float64(2) {
+		t.Fatal(nodes)
+	}
+	timing := log["timing"].(map[string]any)
+	for _, k := range []string{"uploadMs", "parseMs", "acquireMs", "dispatchMs", "authMs", "routeMs", "admissionMs", "convertMs", "connectMs"} {
+		if timing[k] == nil {
+			t.Fatalf("missing %s: %v", k, timing)
+		}
+	}
 	var balance, reserved int64
 	if err := e.pool.QueryRow(context.Background(), "SELECT balance_nano,reserved_nano FROM wallets WHERE user_id=$1", e.carolID).Scan(&balance, &reserved); err != nil || balance != 9976000000 || reserved != 0 {
 		t.Fatalf("wallet %d held %d err %v", balance, reserved, err)
@@ -128,6 +141,11 @@ func TestEdgeExecution(t *testing.T) {
 	res := gwPost(t, ctx, edge.URL, "/v1/chat/completions", e.ck, `{"model":"local","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
 	if _, err := bufio.NewReader(res.Body).ReadString('\n'); err != nil {
 		t.Fatal(err)
+	}
+	// An unrelated request must finish while the first stream is blocked.
+	call("sk-invalid", chat("local"), 401, "error")
+	if upgrades.Load() != 1 {
+		t.Fatalf("wanted one multiplexed socket, got %d", upgrades.Load())
 	}
 	cancel()
 	_ = res.Body.Close()

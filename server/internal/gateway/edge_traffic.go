@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/hashicorp/yamux"
 )
 
 type edgeRates struct {
@@ -20,13 +22,23 @@ type edgeRates struct {
 	Download int64 `json:"downBps"`
 }
 type edgeTraffic struct {
-	Rates    *edgeRates `json:"rates"`
-	Client   int64      `json:"clientSaved"`
-	Upstream int64      `json:"upstreamSaved"`
-	Stream   int64      `json:"streamSaved"`
-	Started  time.Time  `json:"startedAt"`
+	Links     int        `json:"links"`
+	LinkRTTs  []int64    `json:"linkRtts,omitempty"`
+	LinkUp    int64      `json:"linkUpSaved"`
+	LinkDown  int64      `json:"linkDownSaved"`
+	RTT       int64      `json:"linkRttMs"`
+	Connected bool       `json:"multiplexed"`
+	Streams   int        `json:"activeStreams"`
+	Rates     *edgeRates `json:"rates"`
+	Client    int64      `json:"clientSaved"`
+	Upstream  int64      `json:"upstreamSaved"`
+	Stream    int64      `json:"streamSaved"`
+	Started   time.Time  `json:"startedAt"`
 }
 type edgeMeter struct {
+	links            [2]atomic.Pointer[yamux.Session]
+	rtts             [2]atomic.Int64
+	linkUp, linkDown atomic.Int64
 	compressionStats
 	started time.Time
 	rates   atomic.Pointer[edgeRates]
@@ -98,6 +110,21 @@ func (m *edgeMeter) sample(ctx context.Context) {
 }
 func (m *edgeMeter) report(h http.Header, secret, nonce string) {
 	v := edgeTraffic{Rates: m.rates.Load(), Started: m.started, Client: m.client.Load(), Upstream: m.upstream.Load(), Stream: m.stream.Load()}
+	v.LinkUp, v.LinkDown = m.linkUp.Load(), m.linkDown.Load()
+	for i := range m.links {
+		if s := m.links[i].Load(); s != nil && !s.IsClosed() {
+			v.Connected = true
+			v.Links++
+			v.Streams += s.NumStreams()
+			if d := m.rtts[i].Load(); d > 0 {
+				v.RTT += d
+				v.LinkRTTs = append(v.LinkRTTs, d)
+			}
+		}
+	}
+	if len(v.LinkRTTs) > 0 {
+		v.RTT /= int64(len(v.LinkRTTs))
+	}
 	b, _ := json.Marshal(v)
 	data := base64.RawURLEncoding.EncodeToString(b)
 	h.Set("X-Edge-Traffic", data)

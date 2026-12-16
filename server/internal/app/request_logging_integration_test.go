@@ -142,7 +142,7 @@ func TestGatewayLogsAllRequestsAndSeparatesRejections(t *testing.T) {
 func TestLogKindFilterAndKeyUsage(t *testing.T) {
 	e := setupGateway(t)
 	up := newFakeUpstream(t)
-	e.channel(e.admin, map[string]any{"name": "usage-test", "type": "openai", "baseUrl": up.srv.URL + "/v1", "scope": "global", "models": models("m1", "m2")})
+	cid := e.channel(e.admin, map[string]any{"name": "usage-test", "type": "openai", "baseUrl": up.srv.URL + "/v1", "scope": "global", "models": models("m1", "m2")})
 	kid, key := e.key(e.carol, map[string]any{"name": "usage"})
 	otherID, otherKey := e.key(e.carol, map[string]any{"name": "other"})
 	h := e.app.Handler()
@@ -162,6 +162,40 @@ func TestLogKindFilterAndKeyUsage(t *testing.T) {
 	call("GET", "/v1/models", key, "")
 	if err := e.app.FlushLogs(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	channels := e.mustDo(e.carol, "GET", "/api/logs/channels", nil, 200)
+	if len(channels["items"].([]any)) != 1 {
+		t.Fatal(channels)
+	}
+	filtered := "?channelId=" + cid + "&statusCode=200&stream=no&minDuration=0&minInput=0&keyName=usage"
+	for _, path := range []string{"/api/stats/summary", "/api/logs"} {
+		result := e.mustDo(e.carol, "GET", path+filtered, nil, 200)
+		if path == "/api/stats/summary" {
+			result = result["totals"].(map[string]any)
+		}
+		if _, ok := result["tpsP95"]; !ok {
+			t.Fatal(result)
+		}
+		if _, ok := result["ttftP95Ms"]; !ok {
+			t.Fatal(result)
+		}
+		if path == "/api/logs" && result["total"].(float64) == 0 {
+			t.Fatal(result)
+		}
+		e.mustDo(e.carol, "GET", path+"?requestedEffort=high&executionNode=sh&retry=no", nil, 200)
+	}
+	// Two samples across two pages: TTFT 100/300 ms and 2/10 tok/s.
+	if _, err := e.pool.Exec(t.Context(), `UPDATE request_logs SET stream=TRUE, ttft_ms=CASE WHEN model='m1' THEN 100 ELSE 300 END, duration_ms=CASE WHEN model='m1' THEN 1100 ELSE 500 END WHERE (key_id=$1 AND model='m1') OR (key_id=$2 AND model='m2')`, otherID, kid); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/logs", "/api/stats/summary"} {
+		result := e.mustDo(e.carol, "GET", path+"?stream=yes&pageSize=1", nil, 200)
+		if path == "/api/stats/summary" {
+			result = result["totals"].(map[string]any)
+		}
+		if result["ttftP95Ms"] != float64(290) || result["tpsP95"] != 9.6 {
+			t.Fatalf("percentiles %s: %v", path, result)
+		}
 	}
 	for kind, n := range map[string]float64{"": 6, "all": 6, "model": 4, "other": 2} {
 		out := e.mustDo(e.carol, "GET", "/api/logs?kind="+kind, nil, 200)

@@ -1,27 +1,26 @@
 <script setup lang="ts">
+import RequestFilters from '@/components/RequestFilters.vue'
+import { requestFilters } from '@/lib/requestFilters'
 import type { ColumnSeries } from '@/components/charts/ColumnChart.vue'
-import type { StatsSummary, User } from '@/lib/types'
+import type { StatsSummary } from '@/lib/types'
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { Activity, ArrowDownToLine, ArrowUpFromLine, CircleCheck, Coins, DatabaseZap, Gauge, RefreshCw, Timer, UserRound, Wallet, Waypoints } from '@lucide/vue'
+import { useRoute } from 'vue-router'
+import { Activity, ArrowDownToLine, ArrowUpFromLine, CircleCheck, Coins, DatabaseZap, Gauge, RefreshCw, Timer, Wallet, Waypoints } from '@lucide/vue'
 import ClientBadge from '@/components/ClientBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatTile from '@/components/StatTile.vue'
 import TimeRangePicker from '@/components/TimeRangePicker.vue'
-import UserPicker from '@/components/UserPicker.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Label } from '@/components/ui/label'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useCurrency } from '@/composables/useCurrency'
 import { useRangeQuery } from '@/composables/useRangeQuery'
 import { logsApi } from '@/lib/endpoints'
-import { formatCompact, formatDateTime, formatMs, formatNumber, formatPercent } from '@/lib/format'
-import { isAbortError, queryStr } from '@/lib/query'
+import { formatCompact, formatMs, formatNumber, formatPercent } from '@/lib/format'
+import { isAbortError } from '@/lib/query'
 import { cacheHitRate, errorRate, fillDaily, shortDate } from '@/lib/stats'
 import { affinityHitRate, OUTCOME_LABELS, OUTCOMES } from '@/lib/affinity'
 import { CACHE_RATE_LOW, CACHE_RATE_MIN_PROMPT, CACHE_RATE_WARN, CACHE_TONE_CLASSES, cacheRateTone } from '@/lib/clients'
@@ -34,12 +33,11 @@ const auth = useAuthStore()
 const clients = useClientsStore()
 void clients.ensureLoaded()
 const route = useRoute()
-const router = useRouter()
+
 const { money } = useCurrency()
 
 const seeAll = computed(() => auth.can('stats.all'))
 const range = useRangeQuery('7d', ['24h', '7d', '30d', 'custom'])
-const userId = computed(() => (seeAll.value ? queryStr(route.query.userId) : ''))
 
 const data = ref<StatsSummary | null>(null)
 const loading = ref(false)
@@ -54,7 +52,7 @@ async function load() {
   loadError.value = null
   try {
     const { from, to } = range.resolve()
-    data.value = await logsApi.summary({ from, to, userId: userId.value || undefined }, ctrl.signal)
+    data.value = await logsApi.summary({ from, to, ...requestFilters(route.query, true) }, ctrl.signal)
   }
   catch (err) {
     if (!isAbortError(err))
@@ -65,20 +63,10 @@ async function load() {
       loading.value = false
   }
 }
-watch(() => [range.preset.value, range.customFrom.value, range.customTo.value, userId.value], load, { immediate: true })
+watch(() => route.query, load, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
 
-// User filter
-const userPick = ref<string[]>(userId.value ? [userId.value] : [])
-const userLabel = ref<string | null>(null)
-const userPopover = ref(false)
-watch(userPick, (v) => {
-  void router.replace({ query: { ...route.query, userId: v[0] || undefined } })
-})
-function onUserPicked(u: User | null) {
-  userLabel.value = u?.displayName ?? null
-  userPopover.value = false
-}
+
 
 const totals = computed(() => data.value?.totals ?? null)
 const daily = computed(() => (data.value ? fillDaily(data.value.daily, data.value.from, data.value.to) : []))
@@ -131,7 +119,7 @@ const latencyHint = computed(() => {
       </template>
     </PageHeader>
 
-    <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+    <RequestFilters :resolve="range.resolve" stats>
       <TimeRangePicker
         v-model:preset="range.preset.value"
         :presets="['24h', '7d', '30d', 'custom']"
@@ -139,22 +127,7 @@ const latencyHint = computed(() => {
         :custom-to="range.customToLocal.value"
         @apply="range.applyCustom"
       />
-      <Popover v-if="seeAll" v-model:open="userPopover">
-        <PopoverTrigger as-child>
-          <Button variant="outline" class="justify-start font-normal">
-            <UserRound />
-            <span class="truncate">{{ userId ? (userLabel ?? `${userId.slice(0, 8)}…`) : '全部用户' }}</span>
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="start" class="w-80 gap-2">
-          <Label>按用户统计</Label>
-          <UserPicker v-model="userPick" :multiple="false" @pick="onUserPicked" />
-        </PopoverContent>
-      </Popover>
-      <p v-if="data" class="text-muted-foreground text-xs sm:ml-auto">
-        {{ formatDateTime(data.from) }} – {{ formatDateTime(data.to) }}
-      </p>
-    </div>
+    </RequestFilters>
 
     <ErrorState v-if="loadError" :error="loadError" @retry="load" />
     <template v-else>
@@ -162,7 +135,8 @@ const latencyHint = computed(() => {
         <StatTile label="请求数" :icon="Activity" :value="formatNumber(totals?.requests)" :hint="totals ? `4xx 拒绝 ${formatNumber(totals.rejected ?? 0)} · 5xx 失败 ${formatNumber(totals.errors)}` : undefined" :loading="loading && !totals" />
         <StatTile label="服务失败率" hint="仅统计 5xx，占全部请求的比例" :icon="CircleCheck" :value="totals && totals.requests > 0 ? formatPercent(totals.errors / totals.requests) : '—'" :loading="loading && !totals" />
         <StatTile label="延迟 P95" :icon="Timer" :value="formatMs(totals?.latencyP95Ms)" :hint="latencyHint" :loading="loading && !totals" />
-        <StatTile label="首字节 TTFT P50" :icon="Gauge" :value="formatMs(totals?.ttftP50Ms)" :loading="loading && !totals" />
+        <StatTile label="TTFT P95" :icon="Gauge" :value="formatMs(totals?.ttftP95Ms)" :hint="`P50 ${formatMs(totals?.ttftP50Ms)}`" :loading="loading && !totals" />
+        <StatTile label="TPS P95" :icon="Activity" :value="totals?.tpsP95?.toFixed(1) ?? '—'" hint="tok/s · 非流式按总耗时估算" :loading="loading && !totals" />
         <StatTile label="输入 Tokens" :icon="ArrowDownToLine" :value="formatCompact(totals?.inputTokens)" :title="formatNumber(totals?.inputTokens)" hint="含缓存读写" :loading="loading && !totals" />
         <StatTile label="输出 Tokens" :icon="ArrowUpFromLine" :value="formatCompact(totals?.outputTokens)" :title="formatNumber(totals?.outputTokens)" :loading="loading && !totals" />
         <StatTile label="收费" :icon="Wallet" :value="money(totals?.charge)" :loading="loading && !totals" />
@@ -384,6 +358,12 @@ const latencyHint = computed(() => {
                   <TableHead class="text-right">
                     P95 延迟
                   </TableHead>
+                  <TableHead class="text-right">
+                    TTFT P95
+                  </TableHead>
+                  <TableHead class="text-right">
+                    TPS P95
+                  </TableHead>
                   <TableHead v-if="hasChannelCache" class="text-right" title="缓存读取 Token ÷ 输入 Token（含缓存读写）">
                     缓存命中
                   </TableHead>
@@ -405,6 +385,12 @@ const latencyHint = computed(() => {
                   </TableCell>
                   <TableCell class="text-right tabular-nums">
                     {{ formatMs(c.latencyP95Ms) }}
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums">
+                    {{ formatMs(c.ttftP95Ms) }}
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums">
+                    {{ c.tpsP95?.toFixed(1) ?? '—' }}
                   </TableCell>
                   <TableCell v-if="hasChannelCache" class="text-right tabular-nums" :title="c.cacheReadTokens != null ? `缓存读 ${formatNumber(c.cacheReadTokens)} / 输入 ${formatNumber(c.inputTokens)}` : undefined">
                     {{ cacheHitRate(c) == null ? '—' : formatPercent(cacheHitRate(c)) }}
@@ -485,6 +471,58 @@ const latencyHint = computed(() => {
                 </TableCell>
                 <TableCell class="text-right tabular-nums">
                   {{ money(c.charge) }}
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+      <Card v-if="data?.byNode?.length">
+        <CardHeader>
+          <CardTitle>边缘节点表现</CardTitle>
+          <CardDescription>按最后一次路由尝试统计，经 Edge 进入并在主站执行的请求单独列出。</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>入口节点</TableHead>
+                <TableHead>执行节点</TableHead>
+                <TableHead class="text-right">
+                  请求数
+                </TableHead>
+                <TableHead class="text-right">
+                  4xx 拒绝
+                </TableHead>
+                <TableHead class="text-right">
+                  5xx 失败率
+                </TableHead>
+                <TableHead class="text-right">
+                  TTFT P95
+                </TableHead>
+                <TableHead class="text-right">
+                  TPS P95
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="n in data.byNode" :key="n.entryNode + '/' + n.executionNode">
+                <TableCell>{{ n.entryNode }}</TableCell>
+                <TableCell>{{ n.executionNode ?? '—' }}</TableCell>
+                <TableCell class="text-right">
+                  {{ formatNumber(n.requests) }}
+                </TableCell>
+                <TableCell class="text-right">
+                  {{ formatNumber(n.rejected) }}
+                </TableCell>
+                <TableCell class="text-right">
+                  {{ formatPercent(n.errors / n.requests) }}
+                </TableCell>
+                <TableCell class="text-right">
+                  {{ formatMs(n.ttftP95Ms) }}
+                </TableCell>
+                <TableCell class="text-right">
+                  {{ n.tpsP95?.toFixed(1) ?? '—' }}
                 </TableCell>
               </TableRow>
             </TableBody>

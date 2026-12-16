@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,16 +26,17 @@ const HookTimeout = 50 * time.Millisecond
 
 // Loaded is an immutable plugin version ready to run.
 type Loaded struct {
-	VersionID uuid.UUID
-	PluginID  uuid.UUID
-	Key       string
-	Name      string
-	Version   string
-	Approval  string
-	Builtin   bool
-	Manifest  *Manifest
-	prog      *engine.Program // nil for builtin plugins
-	svc       *Service
+	edgeBundle string
+	VersionID  uuid.UUID
+	PluginID   uuid.UUID
+	Key        string
+	Name       string
+	Version    string
+	Approval   string
+	Builtin    bool
+	Manifest   *Manifest
+	prog       *engine.Program // nil for builtin plugins
+	svc        *Service
 }
 
 // Loaded returns a cached immutable version.
@@ -63,6 +65,9 @@ func (s *Service) Loaded(ctx context.Context, versionID uuid.UUID) (*Loaded, err
 	}
 	l.Builtin, l.svc = source == "builtin", s
 	if bundle != nil && *bundle != "" {
+		if l.Key == "community.opendesign" && l.Approval == "approved" && edgeApproved(*bundle) {
+			l.edgeBundle = *bundle
+		}
 		if l.prog, err = s.engine.Program(hash, *bundle); err != nil {
 			return nil, err
 		}
@@ -789,4 +794,30 @@ func subsetMatch(want, got any, at string) (string, bool) {
 		}
 		return "", true
 	}
+}
+
+// Only audited, pure request hooks can travel to another process. A plugin
+// name or version alone is not sufficient. Unknown revisions stay on Master.
+func edgeApproved(bundle string) bool {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(bundle))) == "2196a1ea16be214b5b78bea10a9964cef09c1b17541224dd01148f0ccd7286b8"
+}
+func (l *Loaded) EdgeBundle() string {
+	if l == nil || !l.HasHooks() || l.SignsRequests() || l.CustomProtocol() || !l.Manifest.HasHook("transformRequest") {
+		return ""
+	}
+	return l.edgeBundle
+}
+
+// EdgeTransform runs the reviewed transform with no storage, network grants,
+// account secrets or billing capabilities. The allowlisted OpenDesign hook
+// only checks the dialect and returns the request unchanged.
+func EdgeTransform(e *engine.Engine, bundle string) (*Loaded, error) {
+	if !edgeApproved(bundle) {
+		return nil, errors.New("unapproved edge hook")
+	}
+	prog, err := e.Program("edge-"+fmt.Sprintf("%x", sha256.Sum256([]byte(bundle))), bundle)
+	if err != nil {
+		return nil, err
+	}
+	return &Loaded{prog: prog, Manifest: &Manifest{Hooks: []string{"transformRequest"}}}, nil
 }

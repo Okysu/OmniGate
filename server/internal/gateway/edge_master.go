@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
+
 	"github.com/google/uuid"
 
 	"omnigate/internal/channel"
 	"omnigate/internal/platform/httpx"
+	"omnigate/internal/plugin"
 	"omnigate/internal/protocol"
 	"omnigate/internal/requestlog"
 )
@@ -68,7 +69,7 @@ type edgeFrame struct {
 	body []byte
 }
 
-func readEdgeFrames(ctx context.Context, conn *websocket.Conn, cancel context.CancelFunc) <-chan edgeFrame {
+func readEdgeFrames(ctx context.Context, conn edgeWire, cancel context.CancelFunc) <-chan edgeFrame {
 	frames := make(chan edgeFrame)
 	go func() {
 		defer close(frames)
@@ -90,6 +91,9 @@ func readEdgeFrames(ctx context.Context, conn *websocket.Conn, cancel context.Ca
 
 type edgeContextKey struct{}
 type edgeMeta struct {
+	ProfilesV1                          bool
+	Known                               []string
+	Upload, Parse                       time.Duration
 	AcceptPrepared                      bool
 	Elapsed                             time.Duration
 	Path, Query, Remote, Effort, Anchor string
@@ -99,6 +103,9 @@ type edgeMeta struct {
 	Text, Media                         int64
 }
 type edgeJob struct {
+	ProfileID                                            string       `json:",omitempty"`
+	Profile                                              *edgeProfile `json:",omitempty"`
+	hook                                                 *plugin.Loaded
 	Prepared                                             bool
 	BodyFollows                                          bool
 	Body                                                 []byte `json:"-"`
@@ -119,20 +126,22 @@ type edgeCommand struct {
 	Job    *edgeJob
 }
 type edgeResult struct {
-	Error                                  *protocol.GatewayError
-	Class, Next                            string
-	Attempt                                requestlog.Attempt
-	Status                                 int
-	ErrorClass, ErrorMessage, Warnings     *string
-	Usage                                  protocol.Usage
-	TTFT                                   *int64
-	Headers, Stream, FirstByte, RetryAfter time.Duration
+	MeasuredPlugin, MeasuredConvert, MeasuredConnect, MeasuredStream bool
+	Plugin, Convert, Connect, BeforeExecute                          time.Duration
+	Error                                                            *protocol.GatewayError
+	Class, Next                                                      string
+	Attempt                                                          requestlog.Attempt
+	Status                                                           int
+	ErrorClass, ErrorMessage, Warnings                               *string
+	Usage                                                            protocol.Usage
+	TTFT                                                             *int64
+	Headers, Stream, FirstByte, RetryAfter                           time.Duration
 }
 type edgeSession struct {
 	ambiguous, receipt, acked bool
 	frames                    <-chan edgeFrame
 	ctx                       context.Context
-	conn                      *websocket.Conn
+	conn                      edgeWire
 	node                      EdgeNode
 	meta                      edgeMeta
 	full                      bool
@@ -157,7 +166,8 @@ func (st *reqState) fullBody() ([]byte, error) {
 	if s == nil || s.full {
 		return st.body, nil
 	}
-	if err := wsjson.Write(s.ctx, s.conn, edgeCommand{Op: "body"}); err != nil {
+	defer st.endStage(stageTransfer, time.Now())
+	if err := sendEdge(s.ctx, s.conn, edgeCommand{Op: "body"}); err != nil {
 		return nil, err
 	}
 	frame := <-s.frames
@@ -189,7 +199,7 @@ func (w *edgeWriter) WriteHeader(code int) {
 		return
 	}
 	w.sent = true
-	_ = wsjson.Write(w.ctx, w.conn, edgeCommand{Op: "headers", Header: w.header, Status: code})
+	_ = sendEdge(w.ctx, w.conn, edgeCommand{Op: "headers", Header: w.header, Status: code})
 }
 func (w *edgeWriter) Write(b []byte) (int, error) {
 	if !w.sent {
@@ -224,42 +234,57 @@ func (g *Gateway) WithEdges(next http.Handler, manager *EdgeManager) http.Handle
 				http.NotFound(w, r)
 				return
 			}
-			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionNoContextTakeover})
+			opts := &websocket.AcceptOptions{CompressionMode: websocket.CompressionNoContextTakeover}
+			if r.Header.Get("Sec-WebSocket-Protocol") == muxProtocol {
+				opts = &websocket.AcceptOptions{Subprotocols: []string{muxProtocol}}
+			}
+			conn, err := websocket.Accept(w, r, opts)
 			if err != nil {
 				return
 			}
 			defer conn.CloseNow()
-			conn.SetReadLimit(256 << 10)
-			ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
-			defer cancel()
-			s := &edgeSession{ctx: ctx, conn: conn, node: node}
-			initial, stop := context.WithTimeout(ctx, 15*time.Second)
-			defer stop()
-			if wsjson.Read(initial, conn, &s.meta) != nil {
-				return
+			if conn.Subprotocol() == muxProtocol {
+				serveMux(r.Context(), conn, manager, node, r.Host, next)
+			} else {
+				serveTurn(r.Context(), conn, node, r.Host, next)
 			}
-			m := s.meta
-			if m.Elapsed < 0 || m.Elapsed > time.Hour || edgeDialect(m.Path) == "" || m.Size < 1 || m.Size > edgeMax || m.Header == nil || m.Text < 0 || m.Media < 0 {
-				return
-			}
-			conn.SetReadLimit(edgeMax)
-			s.frames = readEdgeFrames(ctx, conn, cancel)
-			go keepEdgeAlive(ctx, conn, cancel)
-			turn, err := http.NewRequestWithContext(context.WithValue(ctx, edgeContextKey{}, s), http.MethodPost, m.Path, bytes.NewReader(m.Summary))
-			if err != nil {
-				return
-			}
-			turn.URL.RawQuery = m.Query
-			turn.RemoteAddr = m.Remote
-			turn.Header = m.Header
-			turn.Host = r.Host
-			turn.RequestURI = turn.URL.RequestURI()
-			next.ServeHTTP(&edgeWriter{edgeSession: s, header: make(http.Header)}, turn)
-			_ = wsjson.Write(ctx, conn, edgeCommand{Op: "done", Ack: s.acked})
 			return
 		}
 		http.NotFound(w, r)
 	})
+}
+
+func serveTurn(parent context.Context, conn edgeWire, node EdgeNode, host string, next http.Handler) {
+	conn.SetReadLimit(256 << 10)
+	ctx, cancel := context.WithTimeout(parent, time.Hour)
+	defer cancel()
+	s := &edgeSession{ctx: ctx, conn: conn, node: node}
+	initial, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	kind, raw, err := conn.Read(initial)
+	if err != nil || kind != websocket.MessageText || json.Unmarshal(raw, &s.meta) != nil {
+		return
+	}
+	m := s.meta
+	if m.Elapsed < 0 || m.Elapsed > time.Hour || edgeDialect(m.Path) == "" || m.Size < 1 || m.Size > edgeMax || m.Header == nil || m.Text < 0 || m.Media < 0 {
+		return
+	}
+	conn.SetReadLimit(edgeMax)
+	s.frames = readEdgeFrames(ctx, conn, cancel)
+	if ws, ok := conn.(*websocket.Conn); ok {
+		go keepEdgeAlive(ctx, ws, cancel)
+	}
+	turn, err := http.NewRequestWithContext(context.WithValue(ctx, edgeContextKey{}, s), http.MethodPost, m.Path, bytes.NewReader(m.Summary))
+	if err != nil {
+		return
+	}
+	turn.URL.RawQuery = m.Query
+	turn.RemoteAddr = m.Remote
+	turn.Header = m.Header
+	turn.Host = host
+	turn.RequestURI = turn.URL.RequestURI()
+	next.ServeHTTP(&edgeWriter{edgeSession: s, header: make(http.Header)}, turn)
+	_ = sendEdge(ctx, conn, edgeCommand{Op: "done", Ack: s.acked})
 }
 
 func keepEdgeAlive(ctx context.Context, conn *websocket.Conn, cancel context.CancelFunc) {
@@ -302,6 +327,7 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 	}
 	job := &edgeJob{GzipRequests: rt.Config.GzipRequests, URL: req.URL.String(), Header: req.Header, Channel: rt.ID, Dialect: dialect, Model: model, MaxTokensField: rt.MaxTokensField(), Timeout: rt.Config.TimeoutSeconds, CacheKey: st.affinity.PromptCacheKey(), Compat: st.compat, Strip: st.stripReasoning, Retry: st.retryEffort}
 	job.Prepared = prepared != nil
+	job.syncProfile(s.meta, rt.Plugin.EdgeBundle())
 	job.BodyFollows = job.Prepared && !bytes.Equal(prepared, st.body)
 	job.Ticket, err = g.makeTicket(st)
 	if err != nil {
@@ -312,7 +338,7 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 	att.ExecutionNode = s.node.ID
 	var out edgeResult
 	started := time.Now()
-	err = wsjson.Write(s.ctx, s.conn, edgeCommand{Op: "execute", Job: job, Header: head})
+	err = sendEdge(s.ctx, s.conn, edgeCommand{Op: "execute", Job: job, Header: head})
 	if err == nil && job.BodyFollows {
 		err = s.conn.Write(s.ctx, websocket.MessageBinary, prepared)
 	}
@@ -328,8 +354,17 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 		st.entry.CompatWarnings = out.Warnings
 	}
 	st.sentEffort, st.nextEffort, st.retryAfter = att.UpstreamEffort, out.Next, out.RetryAfter
+	if out.MeasuredPlugin || out.Plugin > 0 {
+		st.timing.add(stagePlugin, out.Plugin)
+	}
+	if out.MeasuredConvert || out.Convert > 0 {
+		st.timing.add(stageConvert, out.Convert)
+	}
+	if out.MeasuredConnect || out.Connect > 0 {
+		st.timing.add(stageConnect, out.Connect)
+	}
 	st.timing.add(stageHeaders, out.Headers)
-	if out.Stream > 0 {
+	if out.MeasuredStream || out.Stream > 0 {
 		st.timing.add(stageStream, out.Stream)
 	}
 	if out.Error != nil {
@@ -347,6 +382,14 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 	st.entry.Usage.ReasoningReported = att.ReasoningReported != nil && *att.ReasoningReported
 	st.written = true
 	st.firstByte = st.timing.now()
+	// Edge measures from metadata send through receiving the final job.
+	// Subtract Master work only once, without comparing wall clocks.
+	if s.meta.ProfilesV1 && out.BeforeExecute >= 0 && out.BeforeExecute <= time.Hour {
+		dispatch := max(0, out.BeforeExecute-started.Sub(st.start))
+		st.timing.add(stageDispatch, dispatch)
+		started = started.Add(dispatch)
+		st.firstByte = st.timing.now()
+	}
 	st.firstByte.at = started.Add(time.Duration(*out.TTFT) * time.Millisecond)
 	ttft := st.firstByte.at.Sub(st.start).Milliseconds()
 	st.entry.TTFTMs = &ttft

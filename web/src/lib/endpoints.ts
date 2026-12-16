@@ -324,9 +324,10 @@ export interface LogsFilter {
 }
 
 export const logsApi = {
+  channels: (query: { from: string, to: string }, signal?: AbortSignal) => api.get<{ items: { value: string, label: string }[] }>('/api/logs/channels', { query, signal }),
   list: (params: LogsFilter & { page: number, pageSize: number }, signal?: AbortSignal) =>
-    api.get<Paginated<RequestLog>>('/api/logs', { query: { ...params }, signal }),
-  summary: (params: { from?: string, to?: string, userId?: string }, signal?: AbortSignal) =>
+    api.get<Paginated<RequestLog> & { ttftP95Ms?: number | null, tpsP95?: number | null }>('/api/logs', { query: { ...params }, signal }),
+  summary: (params: LogsFilter, signal?: AbortSignal) =>
     api.get<StatsSummary>('/api/stats/summary', { query: { ...params }, signal }),
   /** phase13 §1: the known client ids (log filter values, affinity client_include). */
   clients: (signal?: AbortSignal) => api.get<{ items: ClientInfo[] }>('/api/clients', { signal }),

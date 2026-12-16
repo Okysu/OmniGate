@@ -29,7 +29,7 @@
 - 在「渠道 → 编辑 → 高级」按渠道打开「上游请求压缩（Gzip）」，默认关闭。先确认上游接受 gzip 请求体。Chat Completions、Responses 和 Messages 的 JSON 请求达到 1 KiB 且压缩后更小时才压缩。带签名 Hook、已有内容编码或正文摘要的请求跳过。上游拒绝 gzip 时请关闭该渠道开关。
 - 客户端可用 `Content-Encoding: gzip` 上传压缩的 JSON，压缩前后都受请求大小限制。客户端通过 `Accept-Encoding: gzip` 接受压缩的 SSE，网关随事件刷新。上游开关不影响这两项。
 - 「边缘节点」页面可见时每 5 秒刷新。上下行取 Linux 网络命名空间中非回环接口的收发字节差，按采样间隔折算为速率。Docker 默认网络下反映容器流量，使用主机网络时包含主机其他服务。首次采样或无法读取接口时显示「—」。
-- 节省量按 Edge 进程启动以来客户端上传、节点直发上游、客户端 SSE 三段正文的原始字节减 gzip 字节累计。短流可能为负。此值不计入 HTTP 头、TLS 或控制链路压缩，重启后重新累计。
+- 节省量按 Edge 进程启动以来客户端上传、节点直发上游、客户端 SSE 以及复用链路双向二进制正文的原始字节减 gzip 字节累计。短流可能为负。此值不计入 HTTP 头、TLS、复用帧头或未传输的正文，重启后重新累计。
 
 ## 补结算
 
@@ -37,7 +37,7 @@
 - 上游完成且有可计费用量后，节点会先落盘加密授权凭据与用量，再上报。收到主站结算确认才删除。启动时扫描一次，随后每 15 秒扫描超过 30 秒的记录。按请求 ID 去重，使用请求开始时的分组倍率和生效价格。保留价格历史，不要在积压期间删除价格。补单不会再次请求模型。
 - 监控 pending-*.json 数量、最老文件年龄、磁盘空间，以及日志 edge receipt retained、edge receipt persistence failed 和 edge settlement reconciled。回补以资金及套餐流水为准，原请求日志可能仍显示断线。磁盘损坏、用量返回前被杀或写入和上报同时失败仍可能丢单。主站不可用时不接收新的离线调用。
 - 先放行一个测试渠道。后台不选渠道时显示「全部符合条件的渠道」，保存即授权当前和未来符合条件的平台 HTTPS 渠道。指定渠道后只允许白名单内的渠道 ID 和已授权主机。API 使用 `allChannels: true` 并留空 `channelIds` 表示全部，省略授权标记且无渠道会拒绝保存。两种模式都校验实际请求主机与渠道地址一致。带签名 Hook 或自定义协议的插件、私有渠道、模型回退等由东京处理。
-- 只有 `transformRequest` 的插件（如 OpenDesign）可授权给 Edge。主站获取完整正文，完成协议转换和 Hook 后将请求头、路径和变更后的正文交给节点。旧节点不支持时由主站执行。大请求仍有跨境传输开销。OpenDesign 的模型映射请选 Responses。
+- 只有 `transformRequest` 的插件（如 OpenDesign）可授权给 Edge。匹配已审核版本的 OpenDesign 可在新节点完成转换。其他转换插件由主站获取完整正文并执行 Hook，再将请求交给支持此模式的节点。旧节点不支持时由主站执行。大请求仍有跨境传输开销。OpenDesign 的模型映射请选 Responses。
 
 ## Deployment reference
 
@@ -72,6 +72,24 @@ Terminate HTTPS at a local reverse proxy pointing to 127.0.0.1:8080. Disable SSE
 ## Request path and rollout checks
 
 - The accelerated path handles authenticated HTTP POSTs for chat/completions, messages and responses under /v1. The worker opens one WSS turn to the master, sending request metadata, headers, session anchor and reservation estimates. A delegated worker converts the original body, calls the authorized HTTPS upstream and writes JSON or SSE directly to the client. It reports usage to the master over the same connection.
-- A matching Jev rule, custom affinity extraction or model fallback may require fetching the original body. Master-side attempts, including private channels and signing plugins, fetch the body on demand. WebSocket compression is negotiated for the control link. Other /v1 endpoints and browser Origin requests use ordinary proxying. Optimized requests accept identity and gzip bodies. No console is served by the worker.
+- A matching Jev rule, custom affinity extraction or model fallback may require fetching the original body. Master-side attempts, including private channels and signing plugins, fetch the body on demand. New peers negotiate omnigate.yamux.v1 on WebSocket and gzip binary payloads of at least 1 KiB only when smaller. Legacy peers retain single-turn WebSockets. Other /v1 endpoints and browser Origin requests use ordinary proxying. Optimized requests accept identity and gzip bodies. No console is served by the worker.
 - Start with one channel and one test key. Compare the same prompt on both endpoints, then inspect the entry and execution nodes per attempt, request IDs, quota deltas, TTFT and stream completion. Check a blocked request and a non-delegated model. Measure client time separately, since the master log cannot measure final delivery to the client.
 - Pilot limits are 16 simultaneous accelerated requests per worker, 32 MiB input, one hour per turn. Admission requires the master. No autonomous retry occurs after an ambiguous execution. Completed usage reports survive a control disconnect via the persistent outbox. Usage unavailable before a crash cannot be reconstructed. Reconcile upstream usage and reservations before expanding traffic. Drain clients before restarting either side.
+
+## 一个 Edge 对接多个 Master
+
+同一个域名可以按路径分流。示例中 A 的地址为 `https://gate-cn.yby.zone/v1`，B 的地址为 `https://gate-cn.yby.zone/b/v1`。反代必须同时转发 `/v1/*`、`/healthz`、`/b/v1/*`、`/b/healthz`，保留 Host 和完整路径，禁止将 B 的路径前缀剥离。不同域名也可直接省略 prefix。每个站点在各自的 Master 后台登记对应的 Edge Base URL、节点 ID 和独立密钥。
+
+```dotenv
+OMNIGATE_EDGE_HOST=gate-cn.yby.zone
+OMNIGATE_MASTER_URL=https://gate.oky.su
+OMNIGATE_NODE_ID=shanghai-01
+OMNIGATE_EDGE_SECRET=<独立随机密钥A，至少32字符>
+OMNIGATE_EDGE_EXTRA_MASTERS=[{"host":"gate-cn.yby.zone","prefix":"b","master":"https://gate.su.ki","id":"shanghai-01","secret":"<独立随机密钥B，至少32字符>"}]
+```
+
+仅部署一站时保留原配置即可。多站模式按 Host 精确匹配，忽略大小写和端口，未知入口返回 421。两站共用进程、16 个优化请求并发名额和网卡，独立维护连接池、压缩计数及结算。原站继续使用原队列根目录，附加站按 Master 地址和节点 ID 在其下创建独立子目录。切换地址、删除站点或更换密钥前先确认待补结算为零。不要对调主站与附加站。只将互相信任的站点部署在同一进程。
+
+先升级各 Master，再更新 Edge。反代须保留 WebSocket 子协议头。每个站点预热两条长连接，优先在活动流较少的连接上开辟独立请求流。每 10 秒分别测量 RTT。健康探测使用独立 HTTPS 请求，因此节点在线时长连接也可能尚未建立。断开后后台自动重连，必要时由下次请求触发重连，已发出的请求不会自动重放。旧版本单请求连接不提供复用 RTT 和跨站压缩计数。
+
+每次请求仍需 Master 鉴权、选路与额度预留。Edge 报告本机缓存的执行配置版本，Master 只对授权任务下发缺少的配置。上游凭证和结算票据仅跟随本次任务。已审核且编译内容匹配的 OpenDesign 1.1.5 请求转换可在 Edge 运行，其他版本回到主站执行 Hook。余额查询、签名和自定义协议仍在主站。请求日志的跨境调度为节点等待任务的时间减去主站已计时处理的时间，包含排队与传输，和独立心跳 RTT 分开。

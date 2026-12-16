@@ -13,6 +13,13 @@ const (
 	stagePlugin
 	stageHeaders
 	stageStream
+	stageAuth
+	stageRoute
+	stageAdmission
+	stageTransfer
+	stageConvert
+	stageConnect
+	stageDispatch
 	stageCount
 )
 
@@ -44,6 +51,13 @@ func (end timingPoint) since(start timingPoint) *requestlog.FirstByteTiming {
 		return &ms
 	}
 	result := &requestlog.FirstByteTiming{JevMs: duration(stageJev), PluginMs: duration(stagePlugin), HeadersMs: duration(stageHeaders), StreamWaitMs: duration(stageStream)}
+	result.AuthMs = duration(stageAuth)
+	result.RouteMs = duration(stageRoute)
+	result.AdmissionMs = duration(stageAdmission)
+	result.TransferMs = duration(stageTransfer)
+	result.ConvertMs = duration(stageConvert)
+	result.ConnectMs = duration(stageConnect)
+	result.DispatchMs = duration(stageDispatch)
 	result.GatewayMs = max(left, 0)
 	return result
 }

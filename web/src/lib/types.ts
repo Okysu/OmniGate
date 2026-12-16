@@ -666,6 +666,16 @@ export type InboundProtocol
     | 'openai.completions'
 
 export interface FirstByteTiming {
+  uploadMs?: number
+  parseMs?: number
+  acquireMs?: number
+  authMs?: number
+  routeMs?: number
+  admissionMs?: number
+  transferMs?: number
+  dispatchMs?: number
+  convertMs?: number
+  connectMs?: number
   gatewayMs: number
   jevMs?: number
   pluginMs?: number
@@ -765,6 +775,8 @@ export interface RequestLog {
 }
 
 export interface StatsTotals {
+  ttftP95Ms?: number | null
+  tpsP95?: number | null
   requests: number
   success: number
   /** Only HTTP 5xx responses. */
@@ -812,6 +824,8 @@ export interface StatsByModel {
 }
 
 export interface StatsByChannel {
+  ttftP95Ms?: number | null
+  tpsP95?: number | null
   channelId: string | null
   channelName: string | null
   requests: number
@@ -848,6 +862,7 @@ export interface StatsByClient {
 }
 
 export interface StatsSummary {
+  byNode?: { entryNode: string, executionNode: string | null, requests: number, rejected: number, errors: number, ttftP95Ms: number | null, tpsP95: number | null }[]
   from: string
   to: string
   totals: StatsTotals

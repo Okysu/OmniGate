@@ -58,17 +58,43 @@ const MaxTokensLimit = 1_000_000
 
 // ParseInfo extracts RequestInfo from a request body of the given dialect.
 func ParseInfo(dialect string, body []byte) (RequestInfo, error) {
-	var r struct {
-		Model               string         `json:"model"`
-		Stream              bool           `json:"stream"`
-		MaxTokens           *int64         `json:"max_tokens"`
-		MaxCompletionTokens *int64         `json:"max_completion_tokens"`
-		MaxOutputTokens     *int64         `json:"max_output_tokens"`
-		StreamOptions       *StreamOptions `json:"stream_options"`
-	}
+	var r infoFields
 	if err := json.Unmarshal(body, &r); err != nil {
 		return RequestInfo{}, invalid("请求体不是合法的 JSON：%v", err)
 	}
+	return r.info(dialect, body)
+}
+
+type infoFields struct {
+	Model               string         `json:"model"`
+	Stream              bool           `json:"stream"`
+	MaxTokens           *int64         `json:"max_tokens,omitempty"`
+	MaxCompletionTokens *int64         `json:"max_completion_tokens,omitempty"`
+	MaxOutputTokens     *int64         `json:"max_output_tokens,omitempty"`
+	StreamOptions       *StreamOptions `json:"stream_options,omitempty"`
+}
+
+// ParseEdgeInfo validates the envelope and retains routing fields in one pass.
+// In particular the large messages, tools and input arrays are never copied.
+func ParseEdgeInfo(dialect string, body []byte) (RequestInfo, []byte, error) {
+	var fields struct {
+		infoFields
+		Metadata json.RawMessage `json:"metadata,omitempty"`
+		User     json.RawMessage `json:"user,omitempty"`
+		Cache    json.RawMessage `json:"prompt_cache_key,omitempty"`
+	}
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return RequestInfo{}, nil, err
+	}
+	info, err := fields.info(dialect, body)
+	if err != nil {
+		return info, nil, err
+	}
+	summary, err := json.Marshal(fields)
+	return info, summary, err
+}
+
+func (r infoFields) info(dialect string, body []byte) (RequestInfo, error) {
 	if strings.TrimSpace(r.Model) == "" {
 		return RequestInfo{}, invalid("缺少 model 字段")
 	}

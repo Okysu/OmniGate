@@ -27,6 +27,16 @@ import (
 // FirstByteTiming partitions elapsed time up to the TTFT boundary (or failure).
 // A nil stage was not entered; a measured sub-millisecond stage is zero.
 type FirstByteTiming struct {
+	AuthMs       *int64 `json:"authMs,omitempty"`
+	RouteMs      *int64 `json:"routeMs,omitempty"`
+	AdmissionMs  *int64 `json:"admissionMs,omitempty"`
+	TransferMs   *int64 `json:"transferMs,omitempty"`
+	ConvertMs    *int64 `json:"convertMs,omitempty"`
+	ConnectMs    *int64 `json:"connectMs,omitempty"`
+	DispatchMs   *int64 `json:"dispatchMs,omitempty"`
+	UploadMs     *int64 `json:"uploadMs,omitempty"`
+	ParseMs      *int64 `json:"parseMs,omitempty"`
+	AcquireMs    *int64 `json:"acquireMs,omitempty"`
 	GatewayMs    int64  `json:"gatewayMs"`
 	JevMs        *int64 `json:"jevMs,omitempty"`
 	PluginMs     *int64 `json:"pluginMs,omitempty"`

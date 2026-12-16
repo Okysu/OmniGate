@@ -28,6 +28,7 @@ func NewHandler(pool *db.DB) *Handler { return &Handler{pool: pool} }
 
 func (h *Handler) Routes(r chi.Router) {
 	r.With(auth.Require(authz.StatsOwn)).Get("/logs", h.list)
+	r.With(auth.Require(authz.StatsOwn)).Get("/logs/channels", h.logChannels)
 	r.With(auth.Require(authz.StatsOwn)).Get("/stats/summary", h.summary)
 	r.With(auth.Require(authz.StatsOwn)).Get("/clients", h.clients)
 	r.With(auth.Require(authz.StatsOwn)).Get("/stats/keys/{id}/usage", h.keyUsage)
@@ -55,7 +56,7 @@ func (f *filter) sql() string { return " WHERE " + strings.Join(f.where, " AND "
 
 // parseFilter applies time range and visibility. Users without stats.all only
 // see their own requests; userId is honoured only with stats.all.
-func parseFilter(r *http.Request, maxDays int) (*filter, error) {
+func (h *Handler) parseFilter(r *http.Request, maxDays int) (*filter, error) {
 	p := auth.PrincipalFrom(r.Context())
 	q := r.URL.Query()
 	f := &filter{to: time.Now().UTC(), seeAll: p.Can(authz.StatsAll)}
@@ -73,7 +74,12 @@ func parseFilter(r *http.Request, maxDays int) (*filter, error) {
 		return nil, apperr.Validation("时间范围无效（最长 "+strconv.Itoa(maxDays)+" 天）", nil)
 	}
 	f.add("l.started_at >= ?", f.from)
-	f.add("l.started_at < ?", f.to)
+	// On coarse clocks, a just-written log can have exactly the current timestamp.
+	if q.Get("to") == "" {
+		f.add("l.started_at <= ?", f.to)
+	} else {
+		f.add("l.started_at < ?", f.to)
+	}
 	if f.seeAll {
 		if v := q.Get("userId"); v != "" {
 			id, err := uuid.Parse(v)
@@ -85,14 +91,12 @@ func parseFilter(r *http.Request, maxDays int) (*filter, error) {
 	} else {
 		f.add("l.user_id = ?", p.UserID)
 	}
-	for name, col := range map[string]string{"channelId": "l.channel_id", "keyId": "l.key_id"} {
-		if v := q.Get(name); v != "" {
-			id, err := uuid.Parse(v)
-			if err != nil {
-				return nil, apperr.Validation(name+" 不是合法的 UUID", nil)
-			}
-			f.add(col+" = ?", id)
+	if v := q.Get("keyId"); v != "" {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			return nil, apperr.Validation("keyId 不是合法的 UUID", nil)
 		}
+		f.add("l.key_id = ?", id)
 	}
 	if v := q.Get("model"); v != "" {
 		f.add("l.model = ?", v)
@@ -139,7 +143,7 @@ func parseFilter(r *http.Request, maxDays int) (*filter, error) {
 	case "rejected":
 		f.where = append(f.where, "l.status_code BETWEEN 400 AND 499")
 	}
-	return f, nil
+	return f, f.extra(r, h.pool.Dialect())
 }
 
 // modelRequest matches requests that entered the inference pipeline.
@@ -234,7 +238,7 @@ type clientRef struct {
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	f, err := parseFilter(r, 92)
+	f, err := h.parseFilter(r, 92)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -242,7 +246,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	pg := httpx.ParsePage(r)
 	ctx := r.Context()
 	var total int
-	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM request_logs l`+f.sql(), f.args...).Scan(&total); err != nil {
+	var ttft95, tps95 *float64
+	dl := h.pool.Dialect()
+	if err := h.pool.QueryRow(ctx, "SELECT count(*),"+dl.Percentile(.95, ttftExpr)+","+dl.Percentile(.95, tpsExpr)+" FROM request_logs l"+f.sql(), f.args...).Scan(&total, &ttft95, &tps95); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -308,7 +314,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, httpx.List[logView]{Items: items, Total: total, Page: pg.Page, PageSize: pg.PageSize})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "page": pg.Page, "pageSize": pg.PageSize, "ttftP95Ms": ttft95, "tpsP95": tps95})
 }
 
 // numericString converts a NUMERIC sum of nano units (which may exceed int64)
@@ -404,7 +410,7 @@ func cacheHitRate(read, prompt int64) *float64 {
 }
 
 func (h *Handler) summary(w http.ResponseWriter, r *http.Request) {
-	f, err := parseFilter(r, 92)
+	f, err := h.parseFilter(r, 92)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -423,14 +429,14 @@ func (h *Handler) buildSummary(ctx context.Context, f *filter) (map[string]any, 
 	dl := h.pool.Dialect()
 	var reqs, ok, errs, rejected, in, outTok, cacheRead, cacheWrite int64
 	var cost, charge *string
-	var p50, p95, p99, ttft *float64
+	var p50, p95, p99, ttft, ttft95, tps95 *float64
 	err := h.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status_code < 400), count(*) FILTER (WHERE status_code BETWEEN 500 AND 599), count(*) FILTER (WHERE status_code BETWEEN 400 AND 499),
 		coalesce(sum(input_tokens + cache_read_tokens + cache_write_tokens), 0), coalesce(sum(output_tokens), 0),
 		coalesce(sum(cache_read_tokens), 0), coalesce(sum(cache_write_tokens), 0),
 		`+dl.SumText("cost_nano")+`, `+dl.SumText("charge_nano")+`,
 		`+dl.Percentile(0.5, "duration_ms")+`, `+dl.Percentile(0.95, "duration_ms")+`,
-		`+dl.Percentile(0.99, "duration_ms")+`, `+dl.Percentile(0.5, "ttft_ms")+`
-		FROM request_logs l`+where, f.args...).Scan(&reqs, &ok, &errs, &rejected, &in, &outTok, &cacheRead, &cacheWrite, &cost, &charge, &p50, &p95, &p99, &ttft)
+		`+dl.Percentile(0.99, "duration_ms")+`, `+dl.Percentile(0.5, "ttft_ms")+`, `+dl.Percentile(.95, ttftExpr)+`, `+dl.Percentile(.95, tpsExpr)+`
+		FROM request_logs l`+where, f.args...).Scan(&reqs, &ok, &errs, &rejected, &in, &outTok, &cacheRead, &cacheWrite, &cost, &charge, &p50, &p95, &p99, &ttft, &ttft95, &tps95)
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +454,7 @@ func (h *Handler) buildSummary(ctx context.Context, f *filter) (map[string]any, 
 	totals := map[string]any{
 		"requests": reqs, "success": ok, "errors": errs, "rejected": rejected, "successRate": rate, "failureRate": ratio(errs, reqs), "inputTokens": in, "outputTokens": outTok,
 		"cost": nil, "charge": numericString(charge),
-		"latencyP50Ms": round(p50), "latencyP95Ms": round(p95), "latencyP99Ms": round(p99), "ttftP50Ms": round(ttft),
+		"latencyP50Ms": round(p50), "latencyP95Ms": round(p95), "latencyP99Ms": round(p99), "ttftP50Ms": round(ttft), "ttftP95Ms": ttft95, "tpsP95": tps95,
 		// Prompt cache hits (phase12-api.md §5): inputTokens is the prompt.
 		"cacheReadTokens": cacheRead, "cacheWriteTokens": cacheWrite, "cacheHitRate": cacheHitRate(cacheRead, in),
 	}
@@ -497,7 +503,7 @@ func (h *Handler) buildSummary(ctx context.Context, f *filter) (map[string]any, 
 
 	byChannel := []map[string]any{}
 	rows, err = h.pool.Query(ctx, `SELECT channel_id, max(channel_name), count(*), count(*) FILTER (WHERE status_code BETWEEN 500 AND 599), count(*) FILTER (WHERE status_code BETWEEN 400 AND 499),
-		`+dl.Percentile(0.95, "duration_ms")+`, coalesce(sum(input_tokens + cache_read_tokens + cache_write_tokens), 0),
+		`+dl.Percentile(0.95, "duration_ms")+`, `+dl.Percentile(.95, ttftExpr)+`, `+dl.Percentile(.95, tpsExpr)+`, coalesce(sum(input_tokens + cache_read_tokens + cache_write_tokens), 0),
 		coalesce(sum(cache_read_tokens), 0)
 		FROM request_logs l`+where+` GROUP BY channel_id ORDER BY count(*) DESC, max(channel_name), channel_id LIMIT 50`, f.args...)
 	if err != nil {
@@ -508,11 +514,11 @@ func (h *Handler) buildSummary(ctx context.Context, f *filter) (map[string]any, 
 		var name *string
 		var n, e, rejected, prompt, read int64
 		var p *float64
-		if err := rows.Scan(&id, &name, &n, &e, &rejected, &p, &prompt, &read); err != nil {
+		if err := rows.Scan(&id, &name, &n, &e, &rejected, &p, &ttft95, &tps95, &prompt, &read); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		byChannel = append(byChannel, map[string]any{"channelId": id, "channelName": name, "requests": n, "errors": e, "rejected": rejected, "latencyP95Ms": round(p),
+		byChannel = append(byChannel, map[string]any{"channelId": id, "channelName": name, "requests": n, "errors": e, "rejected": rejected, "latencyP95Ms": round(p), "ttftP95Ms": ttft95, "tpsP95": tps95,
 			"inputTokens": prompt, "cacheReadTokens": read, "cacheHitRate": cacheHitRate(read, prompt)})
 	}
 	rows.Close()
@@ -543,6 +549,10 @@ func (h *Handler) buildSummary(ctx context.Context, f *filter) (map[string]any, 
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"from": f.from, "to": f.to, "totals": totals, "daily": daily, "byModel": byModel, "byChannel": byChannel,
+	nodes, err := h.nodeStats(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"byNode": nodes, "from": f.from, "to": f.to, "totals": totals, "daily": daily, "byModel": byModel, "byChannel": byChannel,
 		"affinity": aff, "byClient": clients}, nil
 }

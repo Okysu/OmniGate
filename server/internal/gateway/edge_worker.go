@@ -18,12 +18,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 
 	"omnigate/internal/affinity"
 	"omnigate/internal/channel"
 	"omnigate/internal/platform/httpx"
 	"omnigate/internal/platform/netguard"
+	"omnigate/internal/plugin/engine"
 	"omnigate/internal/protocol"
 	"omnigate/internal/requestlog"
 )
@@ -41,6 +41,10 @@ func edgeDialect(path string) string {
 }
 
 type worker struct {
+	profiles                            profileCache
+	hooks                               *engine.Engine
+	second                              edgePool
+	pool                                edgePool
 	meter                               *edgeMeter
 	node, secret, endpoint, master, dir string
 	gateway                             *Gateway
@@ -60,22 +64,23 @@ func NewEdgeHandler(master, id, secret string, transport http.RoundTripper, upst
 	reg := channel.NewRegistry(nil, slog.Default(), channel.RegistryOptions{Transport: upstream})
 	g := New(nil, reg, nil, nil, nil, nil, slog.Default(), Options{})
 	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: func(p *httputil.ProxyRequest) { p.SetURL(u); p.SetXForwarded() }, FlushInterval: -1}
-	return &worker{meter: &edgeMeter{started: time.Now().UTC()}, master: u.String(), node: id, secret: secret, endpoint: "wss://" + u.Host + edgePath, gateway: g, client: &http.Client{Transport: transport, CheckRedirect: netguard.NoRedirect}, proxy: proxy, slots: make(chan struct{}, 16)}, nil
+	return &worker{hooks: engine.New(engine.Config{}, slog.Default()), meter: &edgeMeter{started: time.Now().UTC()}, master: u.String(), node: id, secret: secret, endpoint: "wss://" + u.Host + edgePath, gateway: g, client: &http.Client{Transport: transport, CheckRedirect: netguard.NoRedirect}, proxy: proxy, slots: make(chan struct{}, 16)}, nil
 }
 
 func RunEdge(ctx context.Context) error {
-	w, err := NewEdgeHandler(os.Getenv("OMNIGATE_MASTER_URL"), os.Getenv("OMNIGATE_NODE_ID"), os.Getenv("OMNIGATE_EDGE_SECRET"), netguard.NewTransport(netguard.Options{}), nil)
-	if err != nil {
-		return err
-	}
 	dir := os.Getenv("OMNIGATE_EDGE_OUTBOX")
 	if dir == "" {
 		dir = "/data/edge-outbox"
 	}
-	if err = w.StartOutbox(ctx, dir); err != nil {
+	sites, err := newEdgeSites(edgeSite{Host: os.Getenv("OMNIGATE_EDGE_HOST"), Master: os.Getenv("OMNIGATE_MASTER_URL"), ID: os.Getenv("OMNIGATE_NODE_ID"), Secret: os.Getenv("OMNIGATE_EDGE_SECRET")}, os.Getenv("OMNIGATE_EDGE_EXTRA_MASTERS"), dir)
+	if err != nil {
 		return err
 	}
-	go w.meter.sample(ctx)
+	defer sites.close()
+	if err = sites.start(ctx); err != nil {
+		return err
+	}
+
 	addr := os.Getenv("OMNIGATE_HTTP_ADDR")
 	if addr == "" {
 		addr = ":8080"
@@ -91,7 +96,7 @@ func RunEdge(ctx context.Context) error {
 		}
 		trusted = append(trusted, p)
 	}
-	srv := http.Server{Addr: addr, Handler: httpx.Base(slog.Default(), trusted)(w), ReadTimeout: 2 * time.Minute, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 64 << 10}
+	srv := http.Server{Addr: addr, Handler: httpx.Base(slog.Default(), trusted)(sites), ReadTimeout: 2 * time.Minute, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 64 << 10}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -171,13 +176,17 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	info, err := protocol.ParseInfo(dialect, body)
+	uploaded := time.Now()
+	info, summary, err := protocol.ParseEdgeInfo(dialect, body)
 	if err != nil {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		w.proxy.ServeHTTP(dst, r)
 		return
 	}
-	meta := summarize(r, dialect, info, body)
+	meta := summarize(r, dialect, info, body, summary)
+	known := w.profiles.snapshot(&meta)
+	meta.Upload = uploaded.Sub(started)
+	meta.Parse = time.Since(uploaded)
 	summaryInfo, parseErr := protocol.ParseInfo(dialect, meta.Summary)
 	summaryInfo.BodyBytes = info.BodyBytes
 	if parseErr != nil || summaryInfo != info || len(meta.Summary) > 96<<10 {
@@ -190,11 +199,8 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 	defer stream.finish()
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 	defer cancel()
-	headers := http.Header{}
-	headers.Set("Authorization", "Bearer "+w.secret)
-	headers.Set("X-Omnigate-Node", w.node)
 	dial, stop := context.WithTimeout(ctx, 12*time.Second)
-	conn, _, err := websocket.Dial(dial, w.endpoint, &websocket.DialOptions{HTTPClient: w.client, HTTPHeader: headers, CompressionMode: websocket.CompressionNoContextTakeover})
+	conn, err := w.openTurn(dial)
 	stop()
 	if err != nil {
 		http.Error(dst, "edge master unavailable", http.StatusBadGateway)
@@ -203,8 +209,9 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 	defer conn.CloseNow()
 	conn.SetReadLimit(65 << 20)
 	meta.AcceptPrepared = true
-	meta.Elapsed = time.Since(started)
-	if wsjson.Write(ctx, conn, meta) != nil {
+	sentAt := time.Now()
+	meta.Elapsed = sentAt.Sub(started)
+	if sendEdge(ctx, conn, meta) != nil {
 		http.Error(dst, "edge handshake failed", http.StatusBadGateway)
 		return
 	}
@@ -267,7 +274,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 			committed = true
 			continue
 		case "execute":
-			if committed || cmd.Job == nil {
+			if committed || cmd.Job == nil || w.profiles.apply(cmd.Job, known, w.hooks) != nil {
 				break
 			}
 			for k, v := range cmd.Header {
@@ -285,7 +292,9 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 			}
 			// Keep the upstream alive while the caller is connected, even if the control socket drops.
 			run, finish := context.WithTimeout(r.Context(), time.Hour)
+			before := time.Since(sentAt)
 			result := w.execute(dst, r.WithContext(run), cmd.Job, dialect, info, body)
+			result.BeforeExecute = before
 			stream.finish()
 			finish()
 			if result.billable() && w.dir != "" && cmd.Job.Ticket != "" {
@@ -304,7 +313,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 			localDone = committed
 			// A client can disconnect immediately after the terminal SSE event.
 			report, end := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			err = wsjson.Write(report, conn, result)
+			err = sendEdge(report, conn, result)
 			end()
 			if err != nil {
 				break
@@ -327,16 +336,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 
 // Retain only routing fields. The original body is available on demand for
 // master execution and policies requiring inspection.
-func summarize(r *http.Request, dialect string, info protocol.RequestInfo, body []byte) edgeMeta {
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(body, &fields)
-	small := map[string]json.RawMessage{}
-	for _, key := range []string{"model", "stream", "max_tokens", "max_completion_tokens", "max_output_tokens", "stream_options", "metadata", "user", "prompt_cache_key"} {
-		if v, ok := fields[key]; ok {
-			small[key] = v
-		}
-	}
-	summary, _ := json.Marshal(small)
+func summarize(r *http.Request, dialect string, info protocol.RequestInfo, body, summary []byte) edgeMeta {
 	text, media := protocol.ReservationInput(body, dialect)
 	headers := r.Header.Clone()
 	for _, k := range []string{"Cookie", "Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Real-IP", "Content-Length", "Connection", "Upgrade", "Proxy-Authorization"} {
@@ -347,8 +347,13 @@ func summarize(r *http.Request, dialect string, info protocol.RequestInfo, body 
 
 func (w *worker) execute(dst http.ResponseWriter, r *http.Request, job *edgeJob, dialect string, info protocol.RequestInfo, body []byte) edgeResult {
 	st := &reqState{compression: &w.meter.compressionStats, job: job, dialect: dialect, start: time.Now(), entry: &requestlog.Entry{}, info: info, body: body, compat: job.Compat, retryEffort: job.Retry, stripReasoning: job.Strip}
-	rt := &channel.Runtime{Channel: channel.Channel{ID: job.Channel, Config: channel.Config{GzipRequests: job.GzipRequests, TimeoutSeconds: job.Timeout, MaxTokensField: job.MaxTokensField}}}
+	rt := &channel.Runtime{Plugin: job.hook, Channel: channel.Channel{ID: job.Channel, Config: channel.Config{GzipRequests: job.GzipRequests, TimeoutSeconds: job.Timeout, MaxTokensField: job.MaxTokensField}}}
 	err, class := w.gateway.attempt(dst, r, st, rt, channel.TierPlatform)
 	e := st.entry
-	return edgeResult{Error: err, Class: class, Next: st.nextEffort, Attempt: e.Attempts[0], Status: e.StatusCode, Warnings: e.CompatWarnings, ErrorClass: e.ErrorClass, ErrorMessage: e.ErrorMessage, Usage: e.Usage, TTFT: e.TTFTMs, Headers: st.timing.stages[stageHeaders], Stream: st.timing.stages[stageStream], FirstByte: st.upstreamTTFB, RetryAfter: st.retryAfter}
+	return edgeResult{
+		MeasuredPlugin:  st.timing.calls[stagePlugin] > 0,
+		MeasuredConvert: st.timing.calls[stageConvert] > 0,
+		MeasuredConnect: st.timing.calls[stageConnect] > 0,
+		MeasuredStream:  st.timing.calls[stageStream] > 0,
+		Plugin:          st.timing.stages[stagePlugin], Convert: st.timing.stages[stageConvert], Connect: st.timing.stages[stageConnect], Error: err, Class: class, Next: st.nextEffort, Attempt: e.Attempts[0], Status: e.StatusCode, Warnings: e.CompatWarnings, ErrorClass: e.ErrorClass, ErrorMessage: e.ErrorMessage, Usage: e.Usage, TTFT: e.TTFTMs, Headers: st.timing.stages[stageHeaders], Stream: st.timing.stages[stageStream], FirstByte: st.upstreamTTFB, RetryAfter: st.retryAfter}
 }

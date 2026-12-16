@@ -20,7 +20,10 @@ import (
 
 func validEdgeBase(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && raw == "https://"+u.Host+"/v1"
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawPath != "" || u.RawQuery != "" || u.Fragment != "" || raw != "https://"+u.Host+u.Path {
+		return false
+	}
+	return u.Path == "/v1" || (strings.HasPrefix(u.Path, "/") && strings.HasSuffix(u.Path, "/v1") && validSitePrefix(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/v1")))
 }
 
 func proof(secret, nonce string) string {

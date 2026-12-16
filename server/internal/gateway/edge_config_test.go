@@ -40,9 +40,12 @@ func TestEdgeOnline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	queued := *worker
+	queued, err := NewEdgeHandler(master.URL, "zj", secret, master.Client().Transport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	queued.dir = dir
-	queueServer := httptest.NewTLSServer(&queued)
+	queueServer := httptest.NewTLSServer(queued)
 	defer queueServer.Close()
 	withQueue := n
 	withQueue.BaseURL = queueServer.URL + "/v1"
@@ -69,10 +72,10 @@ func TestEdgeConfig(t *testing.T) {
 		t.Fatal("insecure master")
 	}
 	body := []byte(`{"model":"m","stream":true,"messages":[{"role":"user","content":"private text"}],"tools":[{"name":"private tool"}]}`)
-	info, _ := protocol.ParseInfo(protocol.OpenAIChat, body)
+	info, summary, _ := protocol.ParseEdgeInfo(protocol.OpenAIChat, body)
 	r := httptest.NewRequest("POST", "/v1/chat/completions", nil)
 	r.Header.Set("X-Forwarded-For", "spoof")
-	m := summarize(r, protocol.OpenAIChat, info, body)
+	m := summarize(r, protocol.OpenAIChat, info, body, summary)
 	if strings.Contains(string(m.Summary), "private") || m.Header.Get("X-Forwarded-For") != "" || m.Size != len(body) {
 		t.Fatal("unexpected metadata")
 	}

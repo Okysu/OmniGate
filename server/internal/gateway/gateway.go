@@ -13,10 +13,12 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -700,7 +702,11 @@ func (g *Gateway) handle(dialect string) http.HandlerFunc {
 }
 
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) *protocol.GatewayError {
+	authStart := time.Now()
 	a, gerr := g.authenticate(r)
+	if r.Context().Value(edgeContextKey{}) != nil {
+		st.endStage(stageAuth, authStart)
+	}
 	if gerr != nil {
 		return gerr
 	}
@@ -832,6 +838,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				continue
 			}
 		}
+		routeStart := time.Now()
 		cands, _ := g.candidates(a.UserID, a.Key.Policy.AllowedChannels, model, st.dialect, mrule)
 		if len(cands) == 0 {
 			if i == 0 {
@@ -858,6 +865,9 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 		}
 		platformAttempts, admitted := 0, false
 		ordered := g.arrange(r.Context(), cands, mrule, st.start, true)
+		if st.edge != nil {
+			st.endStage(stageRoute, routeStart)
+		}
 		if i == 0 {
 			ordered = g.pin(st, ordered) // fallback models are never pinned
 		}
@@ -1223,6 +1233,9 @@ func (g *Gateway) pin(st *reqState, ordered []routeCand) []routeCand {
 // that cannot be priced is rejected. Request state changes only when the
 // model is admitted.
 func (g *Gateway) admit(r *http.Request, st *reqState, model string) *protocol.GatewayError {
+	if st.edge != nil {
+		defer st.endStage(stageAdmission, time.Now())
+	}
 	ctx := r.Context()
 	a := st.auth
 	var sub *uuid.UUID
@@ -1341,6 +1354,9 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	// A transform runs once on Master with the full client body. Older
 	// workers cannot accept prepared requests, so execute those turns here.
 	transform := rt.Plugin != nil && rt.Plugin.HasHooks()
+	if delegate && transform && st.edge.meta.ProfilesV1 && rt.Plugin.EdgeBundle() != "" {
+		transform = false
+	}
 	if delegate && transform && !st.edge.meta.AcceptPrepared {
 		delegate = false
 	}
@@ -1397,7 +1413,11 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	} else if st.multipart == nil && (!delegate || transform) {
 		var warnings []string
 		var err error
+		convertStart := time.Now()
 		body, warnings, err = st.buildBody(rt, upDialect, upstreamModel)
+		if st.edge != nil || st.job != nil {
+			st.endStage(stageConvert, convertStart)
+		}
 		if err != nil {
 			g.reg.Breaker.Release(target)
 			return convertError(err), ""
@@ -1524,7 +1544,16 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	errHeaderTimeout := errors.New("upstream header timeout")
 	stopTimer := rt.HeaderTimer(func() { cancel(errHeaderTimeout) })
 	headerStart := time.Now()
+	var connectionTime atomic.Pointer[time.Time]
+	if st.job != nil {
+		trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { now := time.Now(); connectionTime.Store(&now) }}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+	}
 	resp, err := g.reg.Do(rt, req)
+	if connected := connectionTime.Load(); connected != nil {
+		st.timing.add(stageConnect, connected.Sub(headerStart))
+		headerStart = *connected
+	}
 	st.endStage(stageHeaders, headerStart)
 	stopTimer()
 	if err != nil {
@@ -1894,7 +1923,14 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 	}
 	e.Timing = end.since(timingPoint{at: st.start})
 	if st.edge != nil {
-		e.Timing.GatewayMs += st.edge.meta.Elapsed.Milliseconds()
+		m := st.edge.meta
+		if m.ProfilesV1 && m.Upload >= 0 && m.Upload <= m.Elapsed && m.Parse >= 0 && m.Parse <= m.Elapsed-m.Upload {
+			upload, parse := m.Upload.Milliseconds(), m.Parse.Milliseconds()
+			acquire := m.Elapsed.Milliseconds() - upload - parse
+			e.Timing.UploadMs, e.Timing.ParseMs, e.Timing.AcquireMs = &upload, &parse, &acquire
+		} else {
+			e.Timing.GatewayMs += m.Elapsed.Milliseconds()
+		}
 	}
 	if gerr != nil {
 		c, m := gerr.Class, gerr.Message

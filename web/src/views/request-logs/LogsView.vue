@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import RequestFilters from '@/components/RequestFilters.vue'
+import { filterKeys, requestFilters } from '@/lib/requestFilters'
 import type { ColumnId } from './logColumns'
 import { availableColumns, visibleColumns, inputTokens, cacheLabel, tpsLabel } from './logColumns'
 import { Checkbox } from '@/components/ui/checkbox'
 import FirstByteBreakdown from './FirstByteBreakdown.vue'
-import type { FallbackAttempt, GatewayKey, RequestLog, User } from '@/lib/types'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { FallbackAttempt, RequestLog } from '@/lib/types'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronDown, ChevronRight, Columns3, RefreshCw, Radio, ScrollText, UserRound, X } from '@lucide/vue'
+import { ChevronDown, ChevronRight, Columns3, RefreshCw, Radio, ScrollText } from '@lucide/vue'
 import { useIntervalFn, useStorage } from '@vueuse/core'
 import ClientBadge from '@/components/ClientBadge.vue'
 import CopyButton from '@/components/CopyButton.vue'
@@ -14,38 +16,34 @@ import DataPagination from '@/components/DataPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/PageHeader.vue'
-import SuggestInput from '@/components/SuggestInput.vue'
 import TimeRangePicker from '@/components/TimeRangePicker.vue'
-import UserPicker from '@/components/UserPicker.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useCurrency } from '@/composables/useCurrency'
 import { useRangeQuery } from '@/composables/useRangeQuery'
-import { keysApi, logsApi, modelsApi } from '@/lib/endpoints'
+import { logsApi } from '@/lib/endpoints'
 import { formatAudioSeconds, isAudioInbound } from '@/lib/audio'
 import { formatDateTime, formatMs, formatNumber } from '@/lib/format'
 import { logMultiplier } from '@/lib/groups'
 import PriceTierLogBadge from '@/components/pricing/PriceTierLogBadge.vue'
 import { tierLabel } from '@/lib/priceTiers'
 import { ERROR_CLASS_HINTS, INBOUND_LABELS } from '@/lib/labels'
-import { isOutcome, OUTCOME_CLASSES, OUTCOME_HINTS, OUTCOME_LABELS, OUTCOMES } from '@/lib/affinity'
+import { isOutcome, OUTCOME_CLASSES, OUTCOME_HINTS, OUTCOME_LABELS } from '@/lib/affinity'
 import { isAbortError, queryInt, queryStr } from '@/lib/query'
 import { useAuthStore } from '@/stores/auth'
-import { useClientsStore } from '@/stores/clients'
 
 const PAGE_SIZE = 50
-const ALL = 'all'
+
 
 const auth = useAuthStore()
-const clients = useClientsStore()
+
 const route = useRoute()
 const router = useRouter()
 const { money } = useCurrency()
@@ -126,36 +124,10 @@ function isOwn(l: RequestLog): boolean {
 const range = useRangeQuery('24h', ['1h', '24h', '7d', 'custom'])
 
 const page = computed(() => queryInt(route.query.page, 1))
-const model = computed(() => queryStr(route.query.model))
-const status = computed(() => queryStr(route.query.status) || ALL)
-/** Request kind; model requests by default, so model lists and unknown endpoints stay out of the way. */
-type Kind = 'model' | 'other' | 'all'
-const KIND_DEFAULT = 'model'
-const kind = computed<Kind>(() => {
-  const v = queryStr(route.query.kind)
-  return v === 'other' || v === 'all' ? v : KIND_DEFAULT
-})
-const keyId = computed(() => queryStr(route.query.keyId) || ALL)
-const userId = computed(() => (seeAll.value ? queryStr(route.query.userId) : ''))
-/** phase12 §4: session affinity outcome filter ('any' = an affinity rule applied). */
-const affinity = computed(() => {
-  const v = queryStr(route.query.affinity)
-  return v === 'any' || isOutcome(v) ? v : ALL
-})
-/** phase13 §3: detected client id (validated by the server; the known list is GET /api/clients). */
-const client = computed(() => queryStr(route.query.client) || ALL)
-const modelInput = ref(model.value)
-watch(model, v => (modelInput.value = v))
-
+const hasFilters = computed(() => filterKeys.some(k => queryStr(route.query[k])))
+const metrics = ref<{ ttftP95Ms?: number | null, tpsP95?: number | null }>({})
 function setQuery(next: Record<string, string | number | undefined>) {
-  const q: Record<string, unknown> = { ...route.query }
-  for (const [k, v] of Object.entries(next))
-    q[k] = v === undefined || v === '' || (v === ALL && k !== 'kind') || (k === 'page' && v === 1) || (k === 'kind' && v === KIND_DEFAULT) ? undefined : String(v)
-  void router.replace({ query: q as Record<string, string> })
-}
-function applyModelFilter() {
-  if (modelInput.value.trim() !== model.value)
-    setQuery({ model: modelInput.value.trim(), page: undefined })
+  void router.replace({ query: { ...route.query, ...next } })
 }
 
 const items = ref<RequestLog[]>([])
@@ -177,14 +149,9 @@ async function load(opts: { silent?: boolean } = {}) {
       pageSize: PAGE_SIZE,
       from,
       to,
-      model: model.value || undefined,
-      status: status.value === ALL ? undefined : status.value as 'success' | 'rejected' | 'error',
-      kind: kind.value,
-      keyId: keyId.value === ALL ? undefined : keyId.value,
-      userId: userId.value || undefined,
-      affinity: affinity.value === ALL ? undefined : affinity.value,
-      client: client.value === ALL ? undefined : client.value,
+      ...requestFilters(route.query),
     }, ctrl.signal)
+    metrics.value = { ttftP95Ms: res.ttftP95Ms, tpsP95: res.tpsP95 }
     items.value = res.items
     total.value = res.total
     loadError.value = null
@@ -209,39 +176,6 @@ const { pause, resume } = useIntervalFn(() => {
     void load({ silent: true })
 }, 10_000, { immediate: false })
 watch(autoRefresh, v => (v ? resume() : pause()))
-
-// ---------- filter options ----------
-const modelOptions = ref<string[]>([])
-const keys = ref<GatewayKey[]>([])
-onMounted(async () => {
-  void clients.ensureLoaded()
-  const [m, k] = await Promise.allSettled([modelsApi.list(), auth.can('keys.own') ? keysApi.list() : Promise.resolve({ items: [] as GatewayKey[] })])
-  if (m.status === 'fulfilled')
-    modelOptions.value = m.value.items.map(e => e.model)
-  if (k.status === 'fulfilled')
-    keys.value = k.value.items
-})
-
-// User filter (stats.all)
-const userPick = ref<string[]>(userId.value ? [userId.value] : [])
-const userLabel = ref<string | null>(null)
-const userPopover = ref(false)
-watch(userId, (v) => {
-  if (!v) {
-    userPick.value = []
-    userLabel.value = null
-  }
-})
-function onUserPicked(u: User | null) {
-  userLabel.value = u?.displayName ?? null
-  userPopover.value = false
-}
-watch(userPick, v => setQuery({ userId: v[0], page: undefined }))
-
-const hasFilters = computed(() => !!model.value || status.value !== ALL || kind.value !== KIND_DEFAULT || keyId.value !== ALL || !!userId.value || affinity.value !== ALL || client.value !== ALL)
-function clearFilters() {
-  setQuery({ model: undefined, status: undefined, kind: undefined, keyId: undefined, userId: undefined, affinity: undefined, client: undefined, page: undefined })
-}
 
 // ---------- rows ----------
 const expanded = ref<Set<string>>(new Set())
@@ -319,120 +253,18 @@ function toggleColumn(id: ColumnId) {
 
     <Card>
       <CardContent class="space-y-4">
-        <div class="flex flex-col gap-2 xl:flex-row xl:flex-wrap xl:items-center">
+        <RequestFilters :resolve="range.resolve">
           <TimeRangePicker
             v-model:preset="range.preset.value"
             :custom-from="range.customFromLocal.value"
             :custom-to="range.customToLocal.value"
             @apply="range.applyCustom"
           />
-          <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-            <form class="col-span-2 flex gap-2 sm:col-span-1" @submit.prevent="applyModelFilter">
-              <SuggestInput v-model="modelInput" :options="modelOptions" placeholder="模型" mono clearable class="w-full sm:w-44" aria-label="按模型过滤" @select="applyModelFilter" @clear="applyModelFilter" @change="applyModelFilter" />
-            </form>
-            <Select :model-value="kind" @update:model-value="(v) => setQuery({ kind: String(v), page: undefined })">
-              <SelectTrigger class="w-full sm:w-32" aria-label="按请求类型过滤" data-testid="kind-filter">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="model">
-                  模型请求
-                </SelectItem>
-                <SelectItem value="other" title="模型列表、账户查询、未知接口、协议层拒绝等">
-                  其他请求
-                </SelectItem>
-                <SelectItem value="all">
-                  全部请求
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Select :model-value="status" @update:model-value="(v) => setQuery({ status: String(v), page: undefined })">
-              <SelectTrigger class="w-full sm:w-32" aria-label="按状态过滤">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="ALL">
-                  全部状态
-                </SelectItem>
-                <SelectItem value="success">
-                  成功
-                </SelectItem>
-                <SelectItem value="rejected">
-                  请求拒绝（4xx）
-                </SelectItem>
-                <SelectItem value="error">
-                  服务失败（5xx）
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Select :model-value="keyId" @update:model-value="(v) => setQuery({ keyId: String(v), page: undefined })">
-              <SelectTrigger class="w-full sm:w-40" aria-label="按 API Key 过滤">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="ALL">
-                  全部 Key
-                </SelectItem>
-                <SelectItem v-for="k in keys" :key="k.id" :value="k.id">
-                  {{ k.name }}
-                </SelectItem>
-                <SelectItem v-if="keyId !== ALL && !keys.some(k => k.id === keyId)" :value="keyId">
-                  {{ keyId.slice(0, 8) }}…
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Select :model-value="affinity" @update:model-value="(v) => setQuery({ affinity: String(v), page: undefined })">
-              <SelectTrigger class="w-full sm:w-36" aria-label="按会话亲和过滤" data-testid="affinity-filter">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="ALL">
-                  全部会话
-                </SelectItem>
-                <SelectItem value="any">
-                  会话亲和生效
-                </SelectItem>
-                <SelectItem v-for="o in OUTCOMES" :key="o" :value="o">
-                  亲和：{{ OUTCOME_LABELS[o] }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Select :model-value="client" @update:model-value="(v) => setQuery({ client: String(v), page: undefined })">
-              <SelectTrigger class="w-full sm:w-40" aria-label="按客户端过滤" data-testid="client-filter">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="ALL">
-                  全部客户端
-                </SelectItem>
-                <SelectGroup v-for="g in clients.groups" :key="g.kind">
-                  <SelectLabel>{{ g.label }}</SelectLabel>
-                  <SelectItem v-for="c in g.items" :key="c.id" :value="c.id">
-                    {{ c.name }}
-                  </SelectItem>
-                </SelectGroup>
-                <SelectItem v-if="client !== ALL && !clients.byId.has(client)" :value="client">
-                  {{ client }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Popover v-if="seeAll" v-model:open="userPopover">
-              <PopoverTrigger as-child>
-                <Button variant="outline" class="w-full justify-start font-normal sm:w-auto">
-                  <UserRound />
-                  <span class="truncate">{{ userId ? (userLabel ?? `${userId.slice(0, 8)}…`) : '全部用户' }}</span>
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="start" class="w-80 gap-2">
-                <Label>按用户过滤</Label>
-                <UserPicker v-model="userPick" :multiple="false" @pick="onUserPicked" />
-              </PopoverContent>
-            </Popover>
-            <Button v-if="hasFilters" variant="ghost" size="sm" class="self-center" @click="clearFilters">
-              <X />
-              清除过滤
-            </Button>
-          </div>
+        </RequestFilters>
+        <div v-if="!loadError && !loading" class="flex flex-wrap gap-4 text-sm tabular-nums text-muted-foreground">
+          <span>{{ formatNumber(total) }} 条请求</span>
+          <span>TTFT P95 {{ formatMs(metrics.ttftP95Ms) }}</span>
+          <span title="流式扣除首字节时间，非流式按总耗时估算">TPS P95 {{ metrics.tpsP95?.toFixed(1) ?? '—' }} tok/s</span>
         </div>
 
         <ErrorState v-if="loadError" :error="loadError" @retry="load()" />

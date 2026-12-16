@@ -15,6 +15,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { api, errorMessage } from '@/lib/api'
 
 interface Traffic {
+  links?: number
+  linkRtts?: number[]
+  multiplexed?: boolean
+  linkRttMs?: number
+  activeStreams?: number
+  linkUpSaved?: number
+  linkDownSaved?: number
   rates: { upBps: number, downBps: number } | null
   startedAt: string
   clientSaved: number
@@ -34,7 +41,7 @@ function speed(value: number) {
   return value >= 125000 ? `${(value / 125000).toFixed(2)} Mbps` : `${(value / 125).toFixed(1)} Kbps`
 }
 function total(t: Traffic) {
-  return t.clientSaved + t.upstreamSaved + t.streamSaved
+  return t.clientSaved + t.upstreamSaved + t.streamSaved + (t.linkUpSaved ?? 0) + (t.linkDownSaved ?? 0)
 }
 interface Edge {
   id: string
@@ -162,6 +169,7 @@ function confirmRemove(row: Edge) {
             <TableHead>接入</TableHead>
             <TableHead>在线状态</TableHead>
             <TableHead>探测延迟</TableHead>
+            <TableHead>主站链路 RTT</TableHead>
             <TableHead>上行 / 下行</TableHead>
             <TableHead>压缩净节省</TableHead>
             <TableHead>待补结算</TableHead>
@@ -190,6 +198,15 @@ function confirmRemove(row: Edge) {
               {{ row.status.latencyMs == null ? '—' : `${row.status.latencyMs} ms` }}
             </TableCell>
             <TableCell class="tabular-nums">
+              <template v-if="row.status.traffic?.multiplexed">
+                <div>{{ row.status.traffic.linkRtts?.length ? row.status.traffic.linkRtts.join(' / ') + ' ms' : row.status.traffic.linkRttMs ? `${row.status.traffic.linkRttMs} ms` : '测量中' }}</div>
+                <div class="text-muted-foreground">
+                  {{ row.status.traffic.links ?? 1 }} 条连接 · {{ row.status.traffic.activeStreams }} 个流
+                </div>
+              </template>
+              <span v-else>{{ row.status.traffic?.multiplexed === false ? '未连接' : '—' }}</span>
+            </TableCell>
+            <TableCell class="tabular-nums">
               <template v-if="row.status.traffic?.rates">
                 <div>↑ {{ speed(row.status.traffic.rates.upBps) }}</div>
                 <div class="text-muted-foreground">
@@ -204,6 +221,10 @@ function confirmRemove(row: Edge) {
                   {{ bytes(total(row.status.traffic)) }}
                 </summary>
                 <div class="mt-1 space-y-1 text-xs text-muted-foreground">
+                  <template v-if="row.status.traffic.linkUpSaved != null">
+                    <div>Edge → 主站 {{ bytes(row.status.traffic.linkUpSaved) }}</div>
+                    <div>主站 → Edge {{ bytes(row.status.traffic.linkDownSaved ?? 0) }}</div>
+                  </template>
                   <div>客户端请求 {{ bytes(row.status.traffic.clientSaved) }}</div>
                   <div>上游请求 {{ bytes(row.status.traffic.upstreamSaved) }}</div>
                   <div>流式响应 {{ bytes(row.status.traffic.streamSaved) }}</div>
@@ -229,7 +250,7 @@ function confirmRemove(row: Edge) {
             </TableCell>
           </TableRow>
           <TableRow v-if="!data.items.length">
-            <TableCell colspan="9" class="h-28 text-center text-muted-foreground">
+            <TableCell colspan="10" class="h-28 text-center text-muted-foreground">
               {{ loading ? '正在探测节点…' : '暂无边缘节点' }}
             </TableCell>
           </TableRow>
@@ -237,7 +258,7 @@ function confirmRemove(row: Edge) {
       </Table>
     </div>
     <p class="text-xs text-muted-foreground">
-      速率为 Edge 容器网卡最近 5 秒平均值，含内网流量。展开净节省可查看本次启动以来各段 Gzip 正文差额，负值表示压缩后增大。
+      主站链路启动时预热，RTT 为每 10 秒测得的长连接往返耗时。网速为整个容器最近 5 秒平均值，含其他站点及内网流量。展开净节省可查看本次启动以来本站各段 Gzip 正文差额（不含协议开销），负值表示压缩后增大。
     </p>
     <p class="text-xs text-muted-foreground">
       停用会隐藏 API 入口并停止新委派，已有补单仍可上报。旧版节点未上报队列时显示“未知”。
@@ -253,7 +274,7 @@ function confirmRemove(row: Edge) {
             <Input id="node-id" v-model.trim="form.id" :disabled="!!current" placeholder="shanghai-01" required />
           </FormField>
           <FormField label="API Base URL" for="node-url">
-            <Input id="node-url" v-model.trim="form.baseUrl" type="url" placeholder="https://gate-cn.example.com/v1" required />
+            <Input id="node-url" v-model.trim="form.baseUrl" type="url" placeholder="https://gate-cn.example.com/b/v1" required />
           </FormField>
           <FormField label="节点密钥" for="node-secret" hint="与 OMNIGATE_EDGE_SECRET 一致。生成后请先复制，保存后无法查看。">
             <div class="flex gap-2">
@@ -264,7 +285,7 @@ function confirmRemove(row: Edge) {
               <CopyButton v-if="form.secret" :value="form.secret" label="复制密钥" />
             </div>
           </FormField>
-          <FormField label="授权渠道" hint="仅支持平台 HTTPS 渠道。普通请求转换由主站完成，再交给 Edge 直连。带签名 Hook 或自定义协议的插件仍在主站执行。">
+          <FormField label="授权渠道" hint="仅支持平台 HTTPS 渠道。Edge 可直接转换普通请求和已审核版本的 OpenDesign 请求。带签名 Hook 或自定义协议的插件仍在主站执行。">
             <MultiSelect v-model="form.channelIds" :options="options" :max-visible-tags="5" placeholder="搜索渠道名称或域名" :empty-label="`全部符合条件的渠道（${options.length}）`" />
           </FormField>
           <p v-if="!form.channelIds.length" class="text-sm text-amber-600">
