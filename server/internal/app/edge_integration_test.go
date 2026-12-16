@@ -51,8 +51,20 @@ func TestEdgeExecution(t *testing.T) {
 	const path = "/api/admin/edges"
 	e.mustDo(e.bob, "GET", path, nil, 403)
 	cfgNode := map[string]any{"id": "sh", "secret": secret, "channelIds": []string{id}, "enabled": true, "baseUrl": "https://127.0.0.1:48111/v1", "version": 0}
+	cfgNode["transport"] = "quic"
+	e.mustDo(e.admin, "POST", path, cfgNode, 422)
+	cfgNode["udpPort"] = 65536
+	e.mustDo(e.admin, "POST", path, cfgNode, 422)
+	cfgNode["udpPort"] = 4433
+	cfgNode["transport"] = "unknown"
+	e.mustDo(e.admin, "POST", path, cfgNode, 422)
+	cfgNode["transport"] = "auto"
 	e.mustDo(e.admin, "POST", path, cfgNode, 200)
 	list := e.mustDo(e.admin, "GET", path, nil, 200)
+	node := list["items"].([]any)[0].(map[string]any)
+	if node["transport"] != "auto" || node["udpPort"] != float64(4433) {
+		t.Fatal("transport was not persisted")
+	}
 	raw, _ := json.Marshal(list)
 	if bytes.Contains(raw, []byte(secret)) || len(list["items"].([]any)) != 1 {
 		t.Fatal("node missing or secret exposed")
@@ -279,6 +291,24 @@ func TestEdgeExecution(t *testing.T) {
 	}
 	e.channel(e.admin, map[string]any{"name": "later", "type": "openai", "baseUrl": tls.URL + "/v1", "scope": "global", "models": models("later")})
 	e.mustDo(e.admin, "POST", "/api/admin/prices", map[string]any{"model": "later", "kind": "sell", "inputPerM": "1", "outputPerM": "2"}, 201)
+	// The channel registry reloads asynchronously. Wait for discovery, never
+	// retry the actual inference request under test.
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		req.Header.Set("Authorization", "Bearer "+e.ck)
+		rec := httptest.NewRecorder()
+		master.Config.Handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("model discovery: %d %s", rec.Code, rec.Body)
+		}
+		if strings.Contains(rec.Body.String(), `"id":"later"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("new channel not visible: %s", rec.Body)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	call(e.ck, chat("later"), 200, "hello")
 	log = e.lastLog(e.admin, "model=later")
 	if log["fallbackPath"].([]any)[0].(map[string]any)["executionNode"] != "sh" {

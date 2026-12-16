@@ -73,6 +73,9 @@ func (w *worker) post(ctx context.Context, method string, data []byte) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+w.secret)
 	req.Header.Set("X-Omnigate-Node", w.node)
+	if method == "HEAD" && w.cert != "" {
+		req.Header.Set("X-Edge-Certificate", w.cert)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := w.client.Do(req)
 	if err != nil {
@@ -83,7 +86,26 @@ func (w *worker) post(ctx context.Context, method string, data []byte) error {
 	if res.StatusCode != 204 {
 		return fmt.Errorf("master status %d", res.StatusCode)
 	}
+	if method == "HEAD" {
+		mode := res.Header.Get("X-Edge-Transport")
+		w.meter.mode.Store(&mode)
+		if res.Header.Get("X-Edge-QUIC") != "enabled" {
+			w.meter.quic.Swap(nil).drain()
+		}
+	}
 	return nil
+}
+func (w *worker) heartbeat(ctx context.Context) {
+	for ctx.Err() == nil {
+		check, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_ = w.post(check, "HEAD", nil)
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(15 * time.Second):
+		}
+	}
 }
 func (w *worker) replay(ctx context.Context, cutoff time.Time) {
 	files, err := os.ReadDir(w.dir)

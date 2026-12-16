@@ -22,20 +22,26 @@ type edgeRates struct {
 	Download int64 `json:"downBps"`
 }
 type edgeTraffic struct {
-	Links     int        `json:"links"`
-	LinkRTTs  []int64    `json:"linkRtts,omitempty"`
-	LinkUp    int64      `json:"linkUpSaved"`
-	LinkDown  int64      `json:"linkDownSaved"`
-	RTT       int64      `json:"linkRttMs"`
-	Connected bool       `json:"multiplexed"`
-	Streams   int        `json:"activeStreams"`
-	Rates     *edgeRates `json:"rates"`
-	Client    int64      `json:"clientSaved"`
-	Upstream  int64      `json:"upstreamSaved"`
-	Stream    int64      `json:"streamSaved"`
-	Started   time.Time  `json:"startedAt"`
+	QUIC       *quicMetrics `json:"quic,omitempty"`
+	Transport  string       `json:"transport,omitempty"`
+	HTTP2Links int          `json:"http2Links"`
+	Links      int          `json:"links"`
+	LinkRTTs   []int64      `json:"linkRtts,omitempty"`
+	LinkUp     int64        `json:"linkUpSaved"`
+	LinkDown   int64        `json:"linkDownSaved"`
+	RTT        int64        `json:"linkRttMs"`
+	Connected  bool         `json:"multiplexed"`
+	Streams    int          `json:"activeStreams"`
+	Rates      *edgeRates   `json:"rates"`
+	Client     int64        `json:"clientSaved"`
+	Upstream   int64        `json:"upstreamSaved"`
+	Stream     int64        `json:"streamSaved"`
+	Started    time.Time    `json:"startedAt"`
 }
 type edgeMeter struct {
+	mode             atomic.Pointer[string]
+	quic             atomic.Pointer[quicLink]
+	h2               [2]atomic.Bool
 	links            [2]atomic.Pointer[yamux.Session]
 	rtts             [2]atomic.Int64
 	linkUp, linkDown atomic.Int64
@@ -115,6 +121,9 @@ func (m *edgeMeter) report(h http.Header, secret, nonce string) {
 		if s := m.links[i].Load(); s != nil && !s.IsClosed() {
 			v.Connected = true
 			v.Links++
+			if m.h2[i].Load() {
+				v.HTTP2Links++
+			}
 			v.Streams += s.NumStreams()
 			if d := m.rtts[i].Load(); d > 0 {
 				v.RTT += d
@@ -124,6 +133,11 @@ func (m *edgeMeter) report(h http.Header, secret, nonce string) {
 	}
 	if len(v.LinkRTTs) > 0 {
 		v.RTT /= int64(len(v.LinkRTTs))
+	}
+	v.Transport = m.transport()
+	if l := m.quic.Load(); l != nil && l.conn.Context().Err() == nil {
+		v.QUIC = l.stats()
+		v.Connected = true
 	}
 	b, _ := json.Marshal(v)
 	data := base64.RawURLEncoding.EncodeToString(b)

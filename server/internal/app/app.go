@@ -266,6 +266,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 func (a *App) Start(ctx context.Context) {
 	for _, f := range append([]func(){
 		func() { a.registry.Run(ctx) },
+		func() { a.edges.RunQUIC(ctx) },
 		func() { a.logs.Run(ctx) },
 		func() { requestlog.RunPartitionMaintenance(ctx, a.pool, a.log) },
 		func() { a.billing.RunSweeper(ctx, time.Minute) },

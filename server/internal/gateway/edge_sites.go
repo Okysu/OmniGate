@@ -58,6 +58,7 @@ func newEdgeSites(primary edgeSite, extra, root string) (edgeSites, error) {
 			return nil, errors.New("duplicate edge host, secret or master")
 		}
 		secrets[c.Secret], masters[w.master] = true, true
+		w.preferH2 = true
 		w.slots = slots
 		// Keep the original queue in place during single -> multi upgrades.
 		w.dir = root
@@ -112,6 +113,7 @@ func (s edgeSites) start(ctx context.Context) error {
 		}
 		go w.meter.sample(ctx)
 		go w.hooks.RunWatchdog(ctx)
+		go w.heartbeat(ctx)
 		w.warm(ctx)
 	}
 	return nil

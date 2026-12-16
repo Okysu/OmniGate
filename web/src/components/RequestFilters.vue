@@ -2,7 +2,7 @@
 import type { GatewayKey, User } from '@/lib/types'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { SlidersHorizontal, UserRound, X } from '@lucide/vue'
+import { RotateCcw, SlidersHorizontal, UserRound } from '@lucide/vue'
 import MultiSelect from '@/components/MultiSelect.vue'
 import { Input } from '@/components/ui/input'
 import { advancedKeys, choices, fields, filterKeys } from '@/lib/requestFilters'
@@ -116,141 +116,208 @@ function applyField(key: string, e: Event) {
 </script>
 
 <template>
-  <div class="flex min-w-0 flex-wrap items-center gap-2">
-    <slot />
-    <div class="w-full sm:w-56">
-      <MultiSelect :model-value="selectedChannels" :options="channels" :max-visible-tags="1" placeholder="搜索渠道名称或 ID" empty-label="全部渠道" @update:model-value="v => setQuery({ channelId: v.join(','), page: undefined })" />
-      <div v-if="channelError" class="text-xs text-destructive">
-        渠道列表加载失败
+  <div class="@container min-w-0">
+    <div class="filters grid grid-cols-2 items-start gap-2" :class="{ admin: seeAll }">
+      <div class="range min-w-0">
+        <slot />
+      </div>
+      <div class="min-w-0">
+        <MultiSelect :model-value="selectedChannels" :options="channels" compact placeholder="搜索渠道名称或 ID" empty-label="全部渠道" @update:model-value="v => setQuery({ channelId: v.join(','), page: undefined })" />
+        <div v-if="channelError" class="text-xs text-destructive">
+          渠道列表加载失败
+        </div>
+      </div>
+      <form class="model min-w-0" @submit.prevent="applyModelFilter">
+        <SuggestInput v-model="modelInput" :options="modelOptions" placeholder="全部模型" clearable class="w-full" aria-label="按模型过滤" @select="applyModelFilter" @clear="applyModelFilter" @change="applyModelFilter" />
+      </form>
+      <Select :model-value="kind" @update:model-value="(v) => setQuery({ kind: String(v), page: undefined })">
+        <SelectTrigger class="w-full min-w-0" aria-label="按请求类型过滤" data-testid="kind-filter">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="model">
+            模型请求
+          </SelectItem>
+          <SelectItem value="other" title="模型列表、账户查询、未知接口、协议层拒绝等">
+            其他请求
+          </SelectItem>
+          <SelectItem value="all">
+            全部请求
+          </SelectItem>
+        </SelectContent>
+      </Select>
+      <Select :model-value="status" @update:model-value="(v) => setQuery({ status: String(v), page: undefined })">
+        <SelectTrigger class="w-full min-w-0" aria-label="按状态过滤">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem :value="ALL">
+            全部状态
+          </SelectItem>
+          <SelectItem value="success">
+            成功
+          </SelectItem>
+          <SelectItem value="rejected">
+            请求拒绝（4xx）
+          </SelectItem>
+          <SelectItem value="error">
+            服务失败（5xx）
+          </SelectItem>
+        </SelectContent>
+      </Select>
+      <Popover v-if="seeAll" v-model:open="userPopover">
+        <PopoverTrigger as-child>
+          <Button variant="outline" class="w-full min-w-0 justify-start font-normal">
+            <UserRound />
+            <span class="truncate">{{ userId ? (userLabel ?? `${userId.slice(0, 8)}…`) : '全部用户' }}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" class="w-80 max-w-[calc(100vw-2rem)] gap-2">
+          <Label>按用户过滤</Label>
+          <UserPicker v-model="userPick" :multiple="false" @pick="onUserPicked" />
+        </PopoverContent>
+      </Popover>
+
+      <div class="actions flex gap-2">
+        <Button variant="outline" class="flex-1 aria-expanded:bg-muted" :aria-expanded="more" @click="more = !more">
+          <SlidersHorizontal />更多筛选{{ count ? ` (${count})` : '' }}
+        </Button>
+        <Button :disabled="!hasFilters" variant="ghost" size="icon" aria-label="清除筛选" title="清除筛选" @click="clearFilters">
+          <RotateCcw />
+        </Button>
       </div>
     </div>
-    <form class="col-span-2 flex gap-2 sm:col-span-1" @submit.prevent="applyModelFilter">
-      <SuggestInput v-model="modelInput" :options="modelOptions" placeholder="模型" mono clearable class="w-full sm:w-44" aria-label="按模型过滤" @select="applyModelFilter" @clear="applyModelFilter" @change="applyModelFilter" />
-    </form>
-    <Select :model-value="kind" @update:model-value="(v) => setQuery({ kind: String(v), page: undefined })">
-      <SelectTrigger class="w-full sm:w-32" aria-label="按请求类型过滤" data-testid="kind-filter">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="model">
-          模型请求
-        </SelectItem>
-        <SelectItem value="other" title="模型列表、账户查询、未知接口、协议层拒绝等">
-          其他请求
-        </SelectItem>
-        <SelectItem value="all">
-          全部请求
-        </SelectItem>
-      </SelectContent>
-    </Select>
-    <Select :model-value="status" @update:model-value="(v) => setQuery({ status: String(v), page: undefined })">
-      <SelectTrigger class="w-full sm:w-32" aria-label="按状态过滤">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem :value="ALL">
-          全部状态
-        </SelectItem>
-        <SelectItem value="success">
-          成功
-        </SelectItem>
-        <SelectItem value="rejected">
-          请求拒绝（4xx）
-        </SelectItem>
-        <SelectItem value="error">
-          服务失败（5xx）
-        </SelectItem>
-      </SelectContent>
-    </Select>
-    <Popover v-if="seeAll" v-model:open="userPopover">
-      <PopoverTrigger as-child>
-        <Button variant="outline" class="w-full justify-start font-normal sm:w-auto">
-          <UserRound />
-          <span class="truncate">{{ userId ? (userLabel ?? `${userId.slice(0, 8)}…`) : '全部用户' }}</span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" class="w-80 gap-2">
-        <Label>按用户过滤</Label>
-        <UserPicker v-model="userPick" :multiple="false" @pick="onUserPicked" />
-      </PopoverContent>
-    </Popover>
-
-    <Button variant="outline" :aria-expanded="more" @click="more = !more">
-      <SlidersHorizontal />更多筛选{{ count ? ` (${count})` : '' }}
-    </Button>
-    <Button v-if="hasFilters" variant="ghost" size="sm" @click="clearFilters">
-      <X />清除筛选
-    </Button>
-  </div>
-  <div v-if="more" class="grid grid-cols-1 gap-2 rounded-lg border bg-muted/20 p-3 sm:grid-cols-3 xl:grid-cols-5">
-    <Select :model-value="keyId" @update:model-value="(v) => setQuery({ keyId: String(v), page: undefined })">
-      <SelectTrigger class="w-full" aria-label="按 API Key 过滤">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem :value="ALL">
-          全部 Key
-        </SelectItem>
-        <SelectItem v-for="k in keys" :key="k.id" :value="k.id">
-          {{ k.name }}
-        </SelectItem>
-        <SelectItem v-if="keyId !== ALL && !keys.some(k => k.id === keyId)" :value="keyId">
-          {{ keyId.slice(0, 8) }}…
-        </SelectItem>
-      </SelectContent>
-    </Select>
-    <Select :model-value="affinity" @update:model-value="(v) => setQuery({ affinity: String(v), page: undefined })">
-      <SelectTrigger class="w-full" aria-label="按会话亲和过滤" data-testid="affinity-filter">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem :value="ALL">
-          全部会话
-        </SelectItem>
-        <SelectItem value="any">
-          会话亲和生效
-        </SelectItem>
-        <SelectItem v-for="o in OUTCOMES" :key="o" :value="o">
-          亲和：{{ OUTCOME_LABELS[o] }}
-        </SelectItem>
-      </SelectContent>
-    </Select>
-    <Select :model-value="client" @update:model-value="(v) => setQuery({ client: String(v), page: undefined })">
-      <SelectTrigger class="w-full" aria-label="按客户端过滤" data-testid="client-filter">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem :value="ALL">
-          全部客户端
-        </SelectItem>
-        <SelectGroup v-for="g in clients.groups" :key="g.kind">
-          <SelectLabel>{{ g.label }}</SelectLabel>
-          <SelectItem v-for="c in g.items" :key="c.id" :value="c.id">
-            {{ c.name }}
+    <div v-if="more" class="mt-3 grid grid-cols-1 gap-2 border-t pt-3 @sm:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-5">
+      <Select :model-value="keyId" @update:model-value="(v) => setQuery({ keyId: String(v), page: undefined })">
+        <SelectTrigger class="w-full" aria-label="按 API Key 过滤">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem :value="ALL">
+            全部 Key
           </SelectItem>
-        </SelectGroup>
-        <SelectItem v-if="client !== ALL && !clients.byId.has(client)" :value="client">
-          {{ client }}
-        </SelectItem>
-      </SelectContent>
-    </Select>
+          <SelectItem v-for="k in keys" :key="k.id" :value="k.id">
+            {{ k.name }}
+          </SelectItem>
+          <SelectItem v-if="keyId !== ALL && !keys.some(k => k.id === keyId)" :value="keyId">
+            {{ keyId.slice(0, 8) }}…
+          </SelectItem>
+        </SelectContent>
+      </Select>
+      <Select :model-value="affinity" @update:model-value="(v) => setQuery({ affinity: String(v), page: undefined })">
+        <SelectTrigger class="w-full" aria-label="按会话亲和过滤" data-testid="affinity-filter">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem :value="ALL">
+            全部会话
+          </SelectItem>
+          <SelectItem value="any">
+            会话亲和生效
+          </SelectItem>
+          <SelectItem v-for="o in OUTCOMES" :key="o" :value="o">
+            亲和：{{ OUTCOME_LABELS[o] }}
+          </SelectItem>
+        </SelectContent>
+      </Select>
+      <Select :model-value="client" @update:model-value="(v) => setQuery({ client: String(v), page: undefined })">
+        <SelectTrigger class="w-full" aria-label="按客户端过滤" data-testid="client-filter">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem :value="ALL">
+            全部客户端
+          </SelectItem>
+          <SelectGroup v-for="g in clients.groups" :key="g.kind">
+            <SelectLabel>{{ g.label }}</SelectLabel>
+            <SelectItem v-for="c in g.items" :key="c.id" :value="c.id">
+              {{ c.name }}
+            </SelectItem>
+          </SelectGroup>
+          <SelectItem v-if="client !== ALL && !clients.byId.has(client)" :value="client">
+            {{ client }}
+          </SelectItem>
+        </SelectContent>
+      </Select>
 
-    <Select v-for="([label, options], key) in choices" :key="key" :model-value="queryStr(route.query[key]) || ALL" @update:model-value="v => setQuery({ [key]: String(v), page: undefined })">
-      <SelectTrigger class="w-full" :aria-label="label">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem :value="ALL">
-          全部{{ label }}
-        </SelectItem>
-        <SelectItem v-for="(text, value) in options" :key="value" :value="value">
-          {{ text }}
-        </SelectItem>
-      </SelectContent>
-    </Select>
-    <label v-for="(label, key) in fields" :key="key" class="grid gap-1 text-xs text-muted-foreground">
-      {{ label }}
-      <Input :type="key.startsWith('min') || key === 'statusCode' ? 'number' : 'text'" min="0" :model-value="queryStr(route.query[key])" class="text-foreground" @change="applyField(key, $event)" @keydown.enter="applyField(key, $event)" />
-    </label>
+      <Select v-for="([label, options], key) in choices" :key="key" :model-value="queryStr(route.query[key]) || ALL" @update:model-value="v => setQuery({ [key]: String(v), page: undefined })">
+        <SelectTrigger class="w-full" :aria-label="label">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem :value="ALL">
+            全部{{ label }}
+          </SelectItem>
+          <SelectItem v-for="(text, value) in options" :key="value" :value="value">
+            {{ text }}
+          </SelectItem>
+        </SelectContent>
+      </Select>
+      <div class="col-span-full grid grid-cols-subgrid gap-x-2 gap-y-3 border-t pt-3 mt-1">
+        <label v-for="(label, key) in fields" :key="key" class="grid gap-1 text-xs text-muted-foreground">
+          {{ label }}
+          <Input :type="key.startsWith('min') || key === 'statusCode' ? 'number' : 'text'" min="0" :model-value="queryStr(route.query[key])" class="text-foreground" @change="applyField(key, $event)" @keydown.enter="applyField(key, $event)" />
+        </label>
+      </div>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.filters :deep([data-slot="select-trigger"]),
+.filters :deep([data-slot="input-group"]) {
+  border-color: var(--border);
+  background: var(--card);
+}
+.range:not(:has(input)) :deep([data-slot="select-trigger"]) {
+  width: 100%;
+}
+.range:has(input),
+.filters .actions {
+  grid-column: 1 / -1;
+}
+@container (width < 30rem) {
+  .filters {
+    grid-template-columns: minmax(0, 7.5rem) minmax(0, 1fr);
+  }
+  .range :deep(:has(> input[type="datetime-local"])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+  }
+}
+.filters :deep([data-slot="select-value"]) {
+  min-width: 0;
+  display: block;
+  text-overflow: ellipsis;
+}
+@container (min-width: 36rem) and (width < 57rem) {
+  .filters {
+    grid-template-columns: 7.5rem minmax(0, 1.65fr) minmax(0, 1fr) minmax(10.5rem, 1.3fr);
+  }
+  .filters.admin .actions {
+    grid-column: auto;
+  }
+  .filters .model,
+  .filters:not(.admin) .actions {
+    grid-column: span 2;
+  }
+}
+@container (min-width: 57rem) {
+  .filters {
+    grid-template-columns: 7.5rem minmax(0, 1.4fr) minmax(0, 1fr) 8rem 8rem auto;
+  }
+  .filters.admin {
+    grid-template-columns: 7rem minmax(0, 1.5fr) minmax(0, 1.2fr) 7rem 7.5rem minmax(0, 1fr) auto;
+  }
+  .filters .actions {
+    grid-column: auto;
+  }
+  .filters:has(input[type="datetime-local"]) {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.2fr) 7rem 8rem auto;
+  }
+  .filters.admin:has(input[type="datetime-local"]) {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.2fr) 7rem 8rem minmax(0, 1fr) auto;
+  }
+}
+</style>

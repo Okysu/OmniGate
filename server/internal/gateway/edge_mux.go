@@ -7,9 +7,9 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -38,13 +38,17 @@ func sendEdge(ctx context.Context, c edgeWire, v any) error {
 // Each yamux stream carries one turn. Lengths bound both the encoded and
 // decoded message. Compress binary payloads only, never command credentials.
 type muxWire struct {
-	net.Conn
+	Conn interface {
+		io.ReadWriteCloser
+		SetReadDeadline(time.Time) error
+		SetWriteDeadline(time.Time) error
+	}
 	limit int64
 	meter *edgeMeter // counters live on the worker only
 }
 
 func (c *muxWire) SetReadLimit(n int64) { c.limit = n }
-func (c *muxWire) CloseNow() error      { return c.Close() }
+func (c *muxWire) CloseNow() error      { return c.Conn.Close() }
 func (c *muxWire) Write(ctx context.Context, k websocket.MessageType, b []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -71,10 +75,10 @@ func (c *muxWire) Write(ctx context.Context, k websocket.MessageType, b []byte) 
 	}
 	binary.BigEndian.PutUint32(h[1:], uint32(len(b)))
 	deadline, _ := ctx.Deadline()
-	if err := c.SetWriteDeadline(deadline); err != nil {
+	if err := c.Conn.SetWriteDeadline(deadline); err != nil {
 		return err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = c.Conn.Close() })
 	defer stop()
 	if len(b) < 1024 && raw == len(b) {
 		_, err := c.Conn.Write(append(h[:], b...))
@@ -92,10 +96,10 @@ func (c *muxWire) Write(ctx context.Context, k websocket.MessageType, b []byte) 
 }
 func (c *muxWire) Read(ctx context.Context) (websocket.MessageType, []byte, error) {
 	deadline, _ := ctx.Deadline()
-	if err := c.SetReadDeadline(deadline); err != nil {
+	if err := c.Conn.SetReadDeadline(deadline); err != nil {
 		return 0, nil, err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = c.SetReadDeadline(time.Now()) })
+	stop := context.AfterFunc(ctx, func() { _ = c.Conn.SetReadDeadline(time.Now()) })
 	defer stop()
 	var h [5]byte
 	if _, err := io.ReadFull(c.Conn, h[:]); err != nil {
@@ -154,6 +158,19 @@ func (p *edgePool) close() {
 
 // Choose a live connection with fewer active streams. Never replay a turn after sending metadata.
 func (w *worker) openTurn(ctx context.Context) (edgeWire, error) {
+	mode := w.meter.transport()
+	if mode != "h2" && mode != "ws" {
+		if l := w.meter.quic.Load(); l != nil && l.conn.Context().Err() == nil {
+			l.active.Add(1)
+			if stream, err := l.conn.OpenStream(); err == nil {
+				return &muxWire{Conn: &quicTurn{Stream: stream, link: l}, meter: w.meter}, nil
+			}
+			l.active.Add(-1)
+		}
+		if mode == "quic" {
+			return nil, errors.New("QUIC unavailable")
+		}
+	}
 	p := &w.pool
 	a, b := w.meter.links[0].Load(), w.meter.links[1].Load()
 	if b != nil && !b.IsClosed() && (a == nil || a.IsClosed() || b.NumStreams() < a.NumStreams()) {
@@ -203,10 +220,63 @@ func (w *worker) acquireTurn(ctx context.Context, p *edgePool, warm bool) (edgeW
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	mode := w.meter.transport()
+	if mode == "quic" {
+		if warm {
+			return nil, nil
+		}
+		return nil, errors.New("QUIC required")
+	}
+	idx := 0
+	if p == &w.second {
+		idx = 1
+	}
+	if p.session != nil && !p.session.IsClosed() && ((mode == "ws" && w.meter.h2[idx].Load()) || (mode == "h2" && !w.meter.h2[idx].Load())) {
+		old := p.session
+		p.session = nil
+		w.meter.links[idx].CompareAndSwap(old, nil)
+		go func() {
+			for old.NumStreams() > 0 && !old.IsClosed() {
+				time.Sleep(time.Second)
+			}
+			_ = old.Close()
+		}()
+	}
 	if p.session == nil || p.session.IsClosed() {
 		headers := http.Header{}
 		headers.Set("Authorization", "Bearer "+w.secret)
 		headers.Set("X-Omnigate-Node", w.node)
+		if mode == "h2" || (mode != "ws" && warm && w.preferH2) {
+			// A proxy may buffer the probe. Let foreground requests dial WS
+			// immediately rather than queueing behind the probe timeout.
+			if warm {
+				p.mu.Unlock()
+			}
+			link, probeErr := w.dialDuplex(ctx, headers)
+			if warm {
+				p.mu.Lock()
+			}
+			if ctx.Err() != nil || (p.session != nil && !p.session.IsClosed()) {
+				if link != nil {
+					_ = link.Close()
+				}
+				return nil, ctx.Err()
+			}
+			if probeErr != nil && mode == "h2" {
+				return nil, probeErr
+			}
+			if probeErr == nil {
+				w.trackLink(p, link, true)
+				if warm {
+					return nil, nil
+				}
+				stream, err := link.OpenStream()
+				if err != nil {
+					return nil, err
+				}
+				return &muxWire{Conn: stream, meter: w.meter}, nil
+			}
+		}
 		conn, _, err := websocket.Dial(ctx, w.endpoint, &websocket.DialOptions{HTTPClient: w.client, HTTPHeader: headers, Subprotocols: []string{muxProtocol}, CompressionMode: websocket.CompressionNoContextTakeover})
 		if err != nil {
 			return nil, err
@@ -221,14 +291,7 @@ func (w *worker) acquireTurn(ctx context.Context, p *edgePool, warm bool) (edgeW
 			_ = conn.CloseNow()
 			return nil, err
 		}
-		p.session = s
-		idx := 0
-		if p == &w.second {
-			idx = 1
-		}
-		w.meter.links[idx].Store(s)
-		w.meter.rtts[idx].Store(0)
-		go w.monitorLink(s, idx)
+		w.trackLink(p, s, false)
 	}
 	if warm {
 		return nil, nil
@@ -262,7 +325,10 @@ func (w *worker) monitorLink(s *yamux.Session, idx int) {
 }
 
 func serveMux(ctx context.Context, conn *websocket.Conn, manager *EdgeManager, node EdgeNode, host string, next http.Handler) {
-	session, err := yamux.Server(websocket.NetConn(ctx, conn, websocket.MessageBinary), muxConfig())
+	serveLink(ctx, websocket.NetConn(ctx, conn, websocket.MessageBinary), manager, node, host, next)
+}
+func serveLink(ctx context.Context, conn io.ReadWriteCloser, manager *EdgeManager, node EdgeNode, host string, next http.Handler) {
+	session, err := yamux.Server(conn, muxConfig())
 	if err != nil {
 		return
 	}
@@ -301,4 +367,16 @@ func serveMux(ctx context.Context, conn *websocket.Conn, manager *EdgeManager, n
 			_ = session.Close()
 		}()
 	}
+}
+
+func (w *worker) trackLink(p *edgePool, s *yamux.Session, h2 bool) {
+	p.session = s
+	idx := 0
+	if p == &w.second {
+		idx = 1
+	}
+	w.meter.h2[idx].Store(h2)
+	w.meter.links[idx].Store(s)
+	w.meter.rtts[idx].Store(0)
+	go w.monitorLink(s, idx)
 }

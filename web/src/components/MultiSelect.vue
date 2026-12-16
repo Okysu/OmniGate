@@ -24,6 +24,8 @@ const props = withDefaults(defineProps<{
   loading?: boolean
   disabled?: boolean
   maxVisibleTags?: number
+  /** Keep filter toolbars one line tall. */
+  compact?: boolean
   id?: string
 }>(), {
   placeholder: '搜索…',
@@ -41,6 +43,7 @@ const query = ref('')
 
 const labelOf = computed(() => new Map(props.options.map(o => [o.value, o.label])))
 const selected = computed(() => new Set(model.value))
+const selectedLabels = computed(() => model.value.map(v => labelOf.value.get(v) ?? v))
 const expanded = ref(false)
 const visibleTags = computed(() => expanded.value || props.maxVisibleTags == null ? model.value : model.value.slice(0, props.maxVisibleTags))
 
@@ -77,14 +80,24 @@ function remove(value: string) {
 </script>
 
 <template>
-  <div class="space-y-2">
+  <div :class="compact ? 'relative min-w-0' : 'space-y-2'">
     <Popover v-model:open="open">
       <PopoverTrigger as-child>
-        <Button :id="id" type="button" variant="outline" class="w-full justify-between font-normal" :disabled="disabled">
-          <span :class="model.length ? '' : 'text-muted-foreground'">
+        <Button
+          :id="id" type="button" variant="outline" class="w-full justify-between font-normal" :disabled="disabled"
+          :class="compact && ['gap-1.5 pr-2 pl-2.5', model.length && 'pr-9']"
+          :title="compact && model.length ? selectedLabels.join('、') : undefined"
+        >
+          <template v-if="compact">
+            <span class="min-w-0 flex-1 truncate text-left">{{ selectedLabels[0] ?? emptyLabel }}</span>
+            <Badge v-if="model.length > 1" variant="secondary" class="h-5 px-1.5 tabular-nums">
+              +{{ model.length - 1 }}
+            </Badge>
+          </template>
+          <span v-else :class="model.length ? '' : 'text-muted-foreground'">
             {{ model.length ? `已选 ${model.length} 项` : emptyLabel }}
           </span>
-          <ChevronDown class="text-muted-foreground" />
+          <ChevronDown v-if="!compact || !model.length" class="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" class="w-(--reka-popover-trigger-width) min-w-64 gap-2 p-2">
@@ -134,7 +147,14 @@ function remove(value: string) {
         </div>
       </PopoverContent>
     </Popover>
-    <div v-if="model.length" class="flex flex-wrap gap-1.5">
+    <button
+      v-if="compact && model.length" type="button" :disabled="disabled"
+      class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-sm"
+      :aria-label="`清空选择（${emptyLabel}）`" @click="model = []"
+    >
+      <X class="size-4" />
+    </button>
+    <div v-if="!compact && model.length" class="flex flex-wrap gap-1.5">
       <Badge v-for="v in visibleTags" :key="v" variant="secondary" class="h-6 max-w-full gap-1 pr-1">
         <span class="truncate">{{ labelOf.get(v) ?? v }}</span>
         <button type="button" class="hover:bg-foreground/10 rounded-sm p-0.5" :aria-label="`移除 ${labelOf.get(v) ?? v}`" :disabled="disabled" @click="remove(v)">

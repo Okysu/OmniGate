@@ -6,6 +6,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import FormField from '@/components/FormField.vue'
 import MultiSelect from '@/components/MultiSelect.vue'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import PageHeader from '@/components/PageHeader.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -15,7 +16,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { api, errorMessage } from '@/lib/api'
 
 interface Traffic {
+  quic?: { rttMs: number, activeStreams: number, packetsLost: number, packetsSent: number, retransmittedBytes: number }
+  transport?: string
   links?: number
+  http2Links?: number
   linkRtts?: number[]
   multiplexed?: boolean
   linkRttMs?: number
@@ -44,6 +48,8 @@ function total(t: Traffic) {
   return t.clientSaved + t.upstreamSaved + t.streamSaved + (t.linkUpSaved ?? 0) + (t.linkDownSaved ?? 0)
 }
 interface Edge {
+  transport?: string
+  udpPort?: number
   id: string
   enabled: boolean
   managed: boolean
@@ -67,7 +73,7 @@ const error = ref('')
 const open = ref(false)
 const removing = ref(false)
 const current = ref<Edge>()
-const form = ref({ id: '', baseUrl: '', channelIds: [] as string[], secret: '', enabled: true, version: 0 })
+const form = ref({ id: '', baseUrl: '', transport: 'auto', udpPort: '', channelIds: [] as string[], secret: '', enabled: true, version: 0 })
 const changed = computed(() => form.value.channelIds.filter(id => current.value?.channels?.[id] && current.value.channels[id] !== data.value.channels.find(c => c.id === id)?.host))
 let timer: number | undefined
 let generation = 0
@@ -106,6 +112,8 @@ function edit(row?: Edge) {
   current.value = row
   form.value = {
     id: row?.id ?? '',
+    transport: row?.transport || 'auto',
+    udpPort: row?.udpPort ? String(row.udpPort) : '',
     baseUrl: row?.baseUrl ?? '',
     enabled: row?.enabled ?? true,
     secret: '',
@@ -118,7 +126,7 @@ function generate() {
   form.value.secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('')
 }
 async function save(remove = false) {
-  const payload = { ...form.value, allChannels: form.value.channelIds.length === 0 }
+  const payload = { ...form.value, udpPort: Number(form.value.udpPort), allChannels: form.value.channelIds.length === 0 }
   saving.value = true
   try {
     if (remove && current.value)
@@ -198,10 +206,21 @@ function confirmRemove(row: Edge) {
               {{ row.status.latencyMs == null ? '—' : `${row.status.latencyMs} ms` }}
             </TableCell>
             <TableCell class="tabular-nums">
-              <template v-if="row.status.traffic?.multiplexed">
+              <template v-if="row.status.traffic?.quic">
+                <div>QUIC · {{ row.status.traffic.quic.rttMs }} ms · {{ row.status.traffic.quic.activeStreams }} 个流</div>
+                <div class="text-muted-foreground text-xs" title="当前连接发送端统计，重传量按重复的流数据字节估算">
+                  丢包 {{ (100 * row.status.traffic.quic.packetsLost / Math.max(1, row.status.traffic.quic.packetsSent)).toFixed(2) }}% · 重传 {{ bytes(row.status.traffic.quic.retransmittedBytes) }}
+                </div>
+              </template>
+              <span v-else-if="row.status.traffic?.transport === 'quic'" class="text-destructive">QUIC 未连接</span>
+              <template v-else-if="row.status.traffic?.multiplexed">
                 <div>{{ row.status.traffic.linkRtts?.length ? row.status.traffic.linkRtts.join(' / ') + ' ms' : row.status.traffic.linkRttMs ? `${row.status.traffic.linkRttMs} ms` : '测量中' }}</div>
                 <div class="text-muted-foreground">
-                  {{ row.status.traffic.links ?? 1 }} 条连接 · {{ row.status.traffic.activeStreams }} 个流
+                  <span v-if="row.status.traffic.http2Links">HTTP/2 × {{ row.status.traffic.http2Links }}</span>
+                  <span v-if="(row.status.traffic.links ?? 1) > (row.status.traffic.http2Links ?? 0)">
+                    WS × {{ (row.status.traffic.links ?? 1) - (row.status.traffic.http2Links ?? 0) }}
+                  </span>
+                  · {{ row.status.traffic.activeStreams }} 个流
                 </div>
               </template>
               <span v-else>{{ row.status.traffic?.multiplexed === false ? '未连接' : '—' }}</span>
@@ -258,7 +277,7 @@ function confirmRemove(row: Edge) {
       </Table>
     </div>
     <p class="text-xs text-muted-foreground">
-      主站链路启动时预热，RTT 为每 10 秒测得的长连接往返耗时。网速为整个容器最近 5 秒平均值，含其他站点及内网流量。展开净节省可查看本次启动以来本站各段 Gzip 正文差额（不含协议开销），负值表示压缩后增大。
+      QUIC 显示平滑 RTT，HTTP/2 和 WS 每 10 秒测量一次。网速为整个容器最近 5 秒平均值，含其他站点及内网流量。展开净节省可查看本次启动以来本站各段 Gzip 正文差额（不含协议开销），负值表示压缩后增大。
     </p>
     <p class="text-xs text-muted-foreground">
       停用会隐藏 API 入口并停止新委派，已有补单仍可上报。旧版节点未上报队列时显示“未知”。
@@ -276,6 +295,35 @@ function confirmRemove(row: Edge) {
           <FormField label="API Base URL" for="node-url">
             <Input id="node-url" v-model.trim="form.baseUrl" type="url" placeholder="https://gate-cn.example.com/b/v1" required />
           </FormField>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <FormField label="传输协议" for="node-transport">
+              <Select v-model="form.transport">
+                <SelectTrigger id="node-transport" class="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">
+                    自动
+                  </SelectItem>
+                  <SelectItem value="quic">
+                    仅 QUIC
+                  </SelectItem>
+                  <SelectItem value="h2">
+                    仅 HTTP/2
+                  </SelectItem>
+                  <SelectItem value="ws">
+                    仅 WebSocket
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </FormField>
+            <FormField v-if="['auto', 'quic'].includes(form.transport)" label="Edge 公网 UDP 端口" for="node-udp">
+              <Input id="node-udp" v-model="form.udpPort" type="number" min="1" max="65535" :required="form.transport === 'quic'" placeholder="留空关闭 QUIC" />
+            </FormField>
+          </div>
+          <p class="text-xs text-muted-foreground">
+            {{ form.transport === 'auto' ? '填入 UDP 端口后优先使用 QUIC，连接不可用时回退到 HTTP/2 或 WebSocket。' : '固定协议不可用时请求将失败。建议先用自动模式验证连接。' }}
+          </p>
           <FormField label="节点密钥" for="node-secret" hint="与 OMNIGATE_EDGE_SECRET 一致。生成后请先复制，保存后无法查看。">
             <div class="flex gap-2">
               <Input id="node-secret" v-model="form.secret" type="password" autocomplete="new-password" :required="!current" :placeholder="current ? '留空保留原密钥' : '至少 32 位'" />

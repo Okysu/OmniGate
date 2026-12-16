@@ -37,6 +37,7 @@ type edgeSnapshot struct {
 }
 
 type EdgeManager struct {
+	offers   chan reverseOffer
 	pool     *db.DB
 	box      *secretbox.Keyring
 	audit    *audit.Recorder
@@ -48,7 +49,7 @@ type EdgeManager struct {
 }
 
 func NewEdgeManager(pool *db.DB, box *secretbox.Keyring, rec *audit.Recorder, reg *channel.Registry, defaults []EdgeNode) *EdgeManager {
-	return &EdgeManager{pool: pool, box: box, audit: rec, reg: reg, defaults: defaults}
+	return &EdgeManager{offers: make(chan reverseOffer, 32), pool: pool, box: box, audit: rec, reg: reg, defaults: defaults}
 }
 
 func (s *EdgeManager) load(ctx context.Context, q db.Querier) (*edgeSnapshot, error) {
@@ -135,12 +136,14 @@ func (s *EdgeManager) list(w http.ResponseWriter, r *http.Request) {
 	items := []map[string]any{}
 	for i, n := range v.nodes {
 		_, managed := v.overrides[n.ID]
-		items = append(items, map[string]any{"id": n.ID, "baseUrl": n.BaseURL, "channels": n.Channels, "allChannels": n.AllChannels, "enabled": !n.Disabled, "managed": managed, "status": statuses[i]})
+		items = append(items, map[string]any{"id": n.ID, "baseUrl": n.BaseURL, "channels": n.Channels, "allChannels": n.AllChannels, "enabled": !n.Disabled, "transport": n.Transport, "udpPort": n.UDPPort, "managed": managed, "status": statuses[i]})
 	}
 	httpx.WriteJSON(w, 200, map[string]any{"items": items, "version": v.version, "channels": channels})
 }
 
 type edgeInput struct {
+	Transport           string
+	UDPPort             int
 	AllChannels         bool
 	ID, BaseURL, Secret string
 	ChannelIDs          []uuid.UUID
@@ -196,7 +199,10 @@ func (s *EdgeManager) change(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			action = "edge.create"
-			n := &EdgeNode{AllChannels: in.AllChannels, ID: in.ID, BaseURL: strings.TrimSuffix(strings.TrimSpace(in.BaseURL), "/"), Secret: in.Secret, Disabled: !in.Enabled, Channels: map[uuid.UUID]string{}}
+			if !validTransport(in.Transport, in.UDPPort) {
+				return apperr.Validation("请选择有效的传输模式和 UDP 端口", nil)
+			}
+			n := &EdgeNode{Transport: in.Transport, UDPPort: in.UDPPort, AllChannels: in.AllChannels, ID: in.ID, BaseURL: strings.TrimSuffix(strings.TrimSpace(in.BaseURL), "/"), Secret: in.Secret, Disabled: !in.Enabled, Channels: map[uuid.UUID]string{}}
 			if old != nil {
 				action = "edge.update"
 				if n.Secret == "" {
@@ -254,7 +260,7 @@ func (s *EdgeManager) change(w http.ResponseWriter, r *http.Request) {
 		if tag.RowsAffected() != 1 {
 			return apperr.VersionConflict()
 		}
-		return s.audit.Record(ctx, tx, audit.Entry{ActorID: &p.UserID, ActorName: &p.Name, Action: action, ResourceType: "edge", Metadata: map[string]any{"node": in.ID, "channels": in.ChannelIDs, "allChannels": in.AllChannels, "enabled": in.Enabled, "secretChanged": in.Secret != "", "version": v.version + 1}})
+		return s.audit.Record(ctx, tx, audit.Entry{ActorID: &p.UserID, ActorName: &p.Name, Action: action, ResourceType: "edge", Metadata: map[string]any{"node": in.ID, "transport": in.Transport, "udpPort": in.UDPPort, "channels": in.ChannelIDs, "allChannels": in.AllChannels, "enabled": in.Enabled, "secretChanged": in.Secret != "", "version": v.version + 1}})
 	})
 	if err != nil {
 		httpx.WriteError(w, r, err)

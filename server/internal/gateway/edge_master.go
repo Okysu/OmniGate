@@ -31,6 +31,8 @@ var nodeName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,48}$")
 // AllChannels is an explicit grant. A missing or empty legacy map alone never
 // authorizes credentials. Both modes still check platform ownership and HTTPS.
 type EdgeNode struct {
+	Transport   string
+	UDPPort     int
 	AllChannels bool
 	Disabled    bool
 	BaseURL     string
@@ -50,7 +52,7 @@ func ParseEdgeNodes(raw string) ([]EdgeNode, error) {
 	}
 	names, secrets := map[string]bool{}, map[string]bool{}
 	for _, n := range nodes {
-		if (n.BaseURL != "" && !validEdgeBase(n.BaseURL)) || !nodeName.MatchString(n.ID) || n.ID == "master" || names[n.ID] || len(n.Secret) < 32 || secrets[n.Secret] || (n.AllChannels && len(n.Channels) != 0) || (!n.AllChannels && len(n.Channels) == 0) {
+		if !validTransport(n.Transport, n.UDPPort) || (n.usesQUIC() && n.BaseURL == "") || (n.BaseURL != "" && !validEdgeBase(n.BaseURL)) || !nodeName.MatchString(n.ID) || n.ID == "master" || names[n.ID] || len(n.Secret) < 32 || secrets[n.Secret] || (n.AllChannels && len(n.Channels) != 0) || (!n.AllChannels && len(n.Channels) == 0) {
 			return nil, invalid
 		}
 		names[n.ID], secrets[n.Secret] = true, true
@@ -231,11 +233,22 @@ func (g *Gateway) WithEdges(next http.Handler, manager *EdgeManager) http.Handle
 				continue
 			}
 			if r.URL.Path == receiptPath {
+				if r.Method == http.MethodHead && !node.Disabled {
+					w.Header().Set("X-Edge-Transport", node.Transport)
+					if node.usesQUIC() {
+						w.Header().Set("X-Edge-QUIC", "enabled")
+					}
+					manager.offerQUIC(r, node, next)
+				}
 				g.receiveReceipt(w, r, node)
 				return
 			}
 			if node.Disabled {
 				http.NotFound(w, r)
+				return
+			}
+			if r.Method == http.MethodPost && r.Header.Get("Content-Type") == duplexType {
+				serveDuplex(w, r, manager, node, next)
 				return
 			}
 			opts := &websocket.AcceptOptions{CompressionMode: websocket.CompressionNoContextTakeover}

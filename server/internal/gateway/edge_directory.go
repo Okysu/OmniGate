@@ -74,6 +74,9 @@ func probe(ctx context.Context, c *http.Client, n EdgeNode) edgeStatus {
 	ms := time.Since(result.CheckedAt).Milliseconds()
 	result.Online = true
 	result.Traffic = readTraffic(res.Header, n.Secret, nonce)
+	if n.Transport == "quic" && (result.Traffic == nil || result.Traffic.QUIC == nil) {
+		result.Online = false
+	}
 	result.Latency = &ms
 	raw := res.Header.Get("X-Edge-Pending")
 	if count, err := strconv.Atoi(raw); err == nil && count >= 0 && hmac.Equal([]byte(res.Header.Get("X-Edge-Queue-Proof")), []byte(proof(n.Secret, "queue:"+nonce+":"+raw))) {

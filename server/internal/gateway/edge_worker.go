@@ -41,6 +41,8 @@ func edgeDialect(path string) string {
 }
 
 type worker struct {
+	cert                                string
+	preferH2                            bool
 	profiles                            profileCache
 	hooks                               *engine.Engine
 	second                              edgePool
@@ -75,6 +77,13 @@ func RunEdge(ctx context.Context) error {
 	sites, err := newEdgeSites(edgeSite{Host: os.Getenv("OMNIGATE_EDGE_HOST"), Master: os.Getenv("OMNIGATE_MASTER_URL"), ID: os.Getenv("OMNIGATE_NODE_ID"), Secret: os.Getenv("OMNIGATE_EDGE_SECRET")}, os.Getenv("OMNIGATE_EDGE_EXTRA_MASTERS"), dir)
 	if err != nil {
 		return err
+	}
+	if udp := os.Getenv("OMNIGATE_EDGE_QUIC_ADDR"); udp != "" {
+		l, err := sites.listenQUIC(ctx, udp)
+		if err != nil {
+			return err
+		}
+		defer l.Close()
 	}
 	defer sites.close()
 	if err = sites.start(ctx); err != nil {
