@@ -403,7 +403,116 @@ func TestControlSnapshotsAndReviewOverrides(t *testing.T) {
 	if code, _, raw := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, chatBody)); code != 200 {
 		t.Fatalf("gateway=%d %s", code, raw)
 	}
+	if err := e.app.FlushLogs(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if next := list()[0].(map[string]any); next["snapshotId"] == snapshotID {
 		t.Fatal("snapshot reused outside the configured time window")
+	}
+}
+
+func TestControlWindowEscalationReviewBan(t *testing.T) {
+	e := setupGateway(t)
+	ctx := context.Background()
+	up := newFakeUpstream(t)
+	ch := e.channel(e.admin, map[string]any{"name": "受控渠道", "type": "openai", "scope": "global", "baseUrl": up.srv.URL + "/v1", "models": models("m1")})
+	uid := e.userID(e.carol)
+	_, key := e.key(e.carol, map[string]any{"name": "escalation"})
+	jev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"answers":{"c0":{"noul":0.98}}}`)
+	}))
+	defer jev.Close()
+	var verdict atomic.Value
+	verdict.Store(`{\"violation\":false,\"category\":\"none\",\"confidence\":0.9,\"reason\":\"普通角色扮演\"}`)
+	var reviewCalls atomic.Int64
+	var lastSystem, lastUser atomic.Value
+	reviewer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reviewCalls.Add(1)
+		var req struct {
+			Messages []struct{ Content string } `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.Messages) == 2 {
+			lastSystem.Store(req.Messages[0].Content)
+			lastUser.Store(req.Messages[1].Content)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"id":"r","object":"chat.completion","model":"reviewer","choices":[{"index":0,"message":{"role":"assistant","content":"%s"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`, verdict.Load())
+	}))
+	defer reviewer.Close()
+	e.channel(e.admin, map[string]any{"name": "复审渠道", "type": "openai", "scope": "global", "baseUrl": reviewer.URL + "/v1", "models": models("reviewer")})
+
+	cfg := control.DefaultConfig()
+	cfg.Enabled = true
+	cfg.BaseURL = jev.URL
+	cfg.Categories = []string{"jailbreak"}
+	rule := control.Rule{ID: uuid.NewString(), Name: "累计复审", Enabled: true, ChannelIDs: []string{ch}, Action: "review_ban", NotifyUser: true,
+		WindowSeconds: 3600, WindowHits: 2, ReviewThreshold: .8}
+	cfg.Rules = []control.Rule{rule}
+	secret := "test"
+	e.mustDo(e.admin, http.MethodPut, "/api/admin/control/settings", control.SaveInput{Config: cfg, APIKey: &secret}, 422) // no review models
+	cfg.Rules[0].ReviewModels = []string{"reviewer"}
+	cfg.StoreExcerpt = false
+	e.mustDo(e.admin, http.MethodPut, "/api/admin/control/settings", control.SaveInput{Config: cfg, APIKey: &secret}, 422) // excerpts required
+	cfg.StoreExcerpt = true
+	saved := e.mustDo(e.admin, http.MethodPut, "/api/admin/control/settings", control.SaveInput{Config: cfg, APIKey: &secret}, 200)
+	if !strings.Contains(fmt.Sprint(saved["defaultReviewPrompt"]), "角色扮演") {
+		t.Fatalf("default prompt missing: %v", saved["defaultReviewPrompt"])
+	}
+
+	send := func() map[string]any {
+		t.Helper()
+		if code, _, raw := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, chatBody)); code != 200 {
+			t.Fatalf("gateway=%d %s", code, raw)
+		}
+		if err := e.app.FlushLogs(ctx); err != nil {
+			t.Fatal(err)
+		}
+		ev := e.mustDo(e.admin, http.MethodGet, "/api/admin/control/events?userId="+uid, nil, 200)["items"].([]any)[0].(map[string]any)
+		return ev
+	}
+	status := func() any { return e.user(uid)["user"].(map[string]any)["status"] }
+	esc := func(ev map[string]any) map[string]any { return ev["escalation"].(map[string]any) }
+
+	ev := send()
+	if esc(ev)["stage"] != "counting" || esc(ev)["hits"] != float64(1) || reviewCalls.Load() != 0 || status() != "active" || ev["actionState"] != "completed" {
+		t.Fatalf("first hit should only count: %v", ev)
+	}
+	ev = send()
+	if esc(ev)["stage"] != "reviewed" || esc(ev)["banned"] != false || esc(ev)["hits"] != float64(2) || reviewCalls.Load() != 1 || status() != "active" {
+		t.Fatalf("false positive must not ban: %v", ev)
+	}
+	if sys, user := fmt.Sprint(lastSystem.Load()), fmt.Sprint(lastUser.Load()); !strings.Contains(sys, "角色扮演") || !strings.Contains(sys, `"violation"`) || !strings.Contains(user, `"flaggedRequests":2`) || !strings.Contains(user, "hi") {
+		t.Fatalf("review input system=%q user=%q", sys, user)
+	}
+	ev = send()
+	if esc(ev)["stage"] != "counting" || esc(ev)["hits"] != float64(1) || reviewCalls.Load() != 1 {
+		t.Fatalf("counter must reset after a review: %v", ev)
+	}
+	verdict.Store(`{\"violation\":true,\"category\":\"jailbreak\",\"confidence\":0.95,\"reason\":\"持续要求无视规则\"}`)
+	ev = send()
+	if esc(ev)["stage"] != "reviewed" || esc(ev)["banned"] != true || reviewCalls.Load() != 2 || status() != "disabled" || ev["actionError"] != "" {
+		t.Fatalf("confirmed violation must ban: %v", ev)
+	}
+	var notices int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE user_id=$1 AND type='admin.message'`, uid).Scan(&notices); err != nil || notices != 1 {
+		t.Fatalf("ban notice=%d %v", notices, err)
+	}
+
+	// The test endpoint runs Jev and the reviewer without touching records.
+	before := e.mustDo(e.admin, http.MethodGet, "/api/admin/control/events", nil, 200)["total"]
+	e.mustDo(e.admin, http.MethodPost, "/api/admin/control/escalation/test", map[string]any{"models": []string{"reviewer"}, "samples": []string{}}, 422)
+	e.mustDo(e.carol, http.MethodPost, "/api/admin/control/escalation/test", map[string]any{"models": []string{"reviewer"}, "samples": []string{"x"}}, 401)
+	out := e.mustDo(e.admin, http.MethodPost, "/api/admin/control/escalation/test", map[string]any{"models": []string{"reviewer"}, "samples": []string{"样本一", "样本二"}, "runJev": true, "prompt": "自定义复审说明"}, 200)
+	if out["wouldBan"] != true || out["jevHits"] != float64(2) || out["model"] != "reviewer" || !strings.HasPrefix(fmt.Sprint(lastSystem.Load()), "自定义复审说明") || !strings.Contains(fmt.Sprint(lastUser.Load()), "样本二") {
+		t.Fatalf("test result=%v", out)
+	}
+	verdict.Store(`not json`)
+	out = e.mustDo(e.admin, http.MethodPost, "/api/admin/control/escalation/test", map[string]any{"models": []string{"reviewer", "missing"}, "samples": []string{"x"}}, 200)
+	if out["error"] == nil || out["wouldBan"] != nil {
+		t.Fatalf("invalid verdict accepted: %v", out)
+	}
+	if after := e.mustDo(e.admin, http.MethodGet, "/api/admin/control/events", nil, 200)["total"]; after != before {
+		t.Fatalf("test wrote records %v -> %v", before, after)
 	}
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ControlEvent, ControlRule, ControlSettings, ControlSnapshot } from '@/lib/control'
+import type { ControlEscalation, ControlEvent, ControlRule, ControlSettings, ControlSnapshot } from '@/lib/control'
 import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import PageHeader from '@/components/PageHeader.vue'
@@ -17,11 +17,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { errorMessage } from '@/lib/api'
-import { controlApi, controlLines, controlPercent } from '@/lib/control'
+import { controlApi, controlLines, controlPercent, controlVerdictLabels } from '@/lib/control'
 import { channelsApi } from '@/lib/endpoints'
+import ControlEscalationTest from './ControlEscalationTest.vue'
 import ControlReviewDialog from './ControlReviewDialog.vue'
 
-const settings = ref<ControlSettings>({ enabled: false, baseUrl: 'https://api.typesafe.ai/v1', model: 'jev-latest', threshold: 0.7, categories: [], failClosed: false, storeExcerpt: true, excerptChars: 1000, storeSnapshots: true, snapshotWindowSeconds: 300, keep: 1000, minChars: 1, timeoutMs: 10000, rules: [], version: 0, apiKeySet: false })
+const settings = ref<ControlSettings>({ enabled: false, baseUrl: 'https://api.typesafe.ai/v1', model: 'jev-latest', threshold: 0.7, categories: [], failClosed: false, storeExcerpt: true, excerptChars: 1000, storeSnapshots: true, snapshotWindowSeconds: 300, keep: 1000, minChars: 1, timeoutMs: 10000, rules: [], reviewPrompt: '', version: 0, apiKeySet: false, defaultReviewPrompt: '' })
+const reviewModelOptions = ref<{ value: string, label: string }[]>([])
+// An empty stored prompt means the built-in default; show it for editing.
+const reviewPromptText = computed({
+  get: () => settings.value.reviewPrompt || settings.value.defaultReviewPrompt,
+  set: (v: string) => { settings.value.reviewPrompt = v.trim() === settings.value.defaultReviewPrompt.trim() ? '' : v },
+})
 const loaded = ref(false)
 const apiKey = ref('')
 const saving = ref(false)
@@ -48,10 +55,29 @@ const deleteTarget = ref<string | null>(null)
 const deleting = ref(false)
 const deleteError = ref('')
 const detailOpen = computed({ get: () => selected.value !== null, set: (v: boolean) => { if (!v) selected.value = null } })
-const actions: Record<ControlRule['action'], string> = { audit: '仅审计', block: '拦截请求', notify: '通知用户', ban: '自动封禁账号' }
+const actions: Record<ControlRule['action'], string> = { audit: '仅审计', block: '拦截请求', notify: '通知用户', ban: '自动封禁账号', review_ban: '累计复审封禁' }
+const escalationStages: Record<ControlEscalation['stage'], string> = { counting: '计数中', reviewed: '已复审', error: '复审失败', skipped: '已跳过' }
+function escalationText(e: ControlEscalation) {
+  if (e.stage === 'counting') return `窗口内 ${e.hits}/${e.required} 次，未达复审条件`
+  if (e.stage === 'reviewed' && e.verdict) {
+    const outcome = e.banned ? '确认违规并封禁' : e.verdict.violation ? '违规但置信度不足，未封禁' : '判定误判，未封禁'
+    return `${outcome} · ${controlVerdictLabels[e.verdict.category]} · 置信度 ${controlPercent(e.verdict.confidence)}`
+  }
+  return `${escalationStages[e.stage]}${e.error ? `：${e.error}` : ''}`
+}
+function onAction(rule: ControlRule, value: unknown) {
+  rule.action = value as ControlRule['action']
+  if (rule.action === 'review_ban') {
+    rule.windowSeconds ||= 3600
+    rule.windowHits ||= 3
+    rule.reviewThreshold ||= 0.8
+    rule.reviewModels ??= []
+  }
+}
 async function load() {
   try {
-    const [s, channels] = await Promise.all([controlApi.settings(), channelsApi.list({ page: 1, pageSize: 200 })])
+    const [s, channels, reviewModels] = await Promise.all([controlApi.settings(), channelsApi.list({ page: 1, pageSize: 200 }), controlApi.reviewModels().catch(() => ({ models: [] as string[] }))])
+    reviewModelOptions.value = reviewModels.models.map(m => ({ value: m, label: m }))
     settings.value = s
     loaded.value = true
     channelOptions.value = channels.items.map(c => ({ value: c.id, label: c.name }))
@@ -63,7 +89,7 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
-    const { apiKeySet: _apiKeySet, ...body } = settings.value
+    const { apiKeySet: _apiKeySet, defaultReviewPrompt: _defaultReviewPrompt, ...body } = settings.value
     settings.value = await controlApi.save({ ...body, ...(apiKey.value.trim() ? { apiKey: apiKey.value.trim() } : {}) })
     apiKey.value = ''
     toast.success('管控配置已保存')
@@ -217,6 +243,21 @@ onMounted(() => { void load(); void loadEvents() })
             </FormField>
           </CardContent>
         </Card>
+        <Card>
+          <CardHeader class="flex-row items-center justify-between">
+            <CardTitle>累计复审提示词</CardTitle>
+            <Button variant="ghost" size="sm" :disabled="!settings.reviewPrompt" @click="settings.reviewPrompt = ''">
+              恢复默认
+            </Button>
+          </CardHeader>
+          <CardContent class="space-y-2">
+            <p class="text-muted-foreground text-sm">
+              用于「累计复审封禁」规则：窗口内达到次数后，平台模型依据这些请求摘要判断是否确属网络攻击、模型蒸馏或越狱。系统会自动追加 JSON 输出格式要求。默认提示词已明确排除角色扮演、广告营销等正常用途。
+            </p>
+            <Textarea id="control-review-prompt" v-model="reviewPromptText" rows="12" aria-label="累计复审提示词" />
+          </CardContent>
+        </Card>
+        <ControlEscalationTest :prompt="settings.reviewPrompt" :model-options="reviewModelOptions" />
         <div class="flex items-center justify-between">
           <h2 class="text-lg font-semibold">
             管控规则
@@ -253,7 +294,7 @@ onMounted(() => { void load(); void loadEvents() })
               <Textarea :id="`control-models-${rule.id}`" :model-value="rule.models.join('\n')" rows="3" @update:model-value="v => rule.models = controlLines(String(v))" />
             </FormField>
             <FormField label="命中后的动作">
-              <Select v-model="rule.action">
+              <Select :model-value="rule.action" @update:model-value="v => onAction(rule, v)">
                 <SelectTrigger class="w-full">
                   <SelectValue />
                 </SelectTrigger><SelectContent>
@@ -272,6 +313,23 @@ onMounted(() => { void load(); void loadEvents() })
             <p v-if="rule.action === 'ban'" class="text-muted-foreground text-sm">
               当前请求放行，命中后停用账号，使其所有 Key 的后续请求失效；无自动解封期限，可由管理员复核后恢复。系统管理员账号不会被自动停用。
             </p>
+            <template v-if="rule.action === 'review_ban'">
+              <FormField :for="`control-window-${rule.id}`" label="统计窗口（分钟）" hint="同一用户在该规则下的 Jev 命中按窗口累计；每次复审后重新计数。">
+                <Input :id="`control-window-${rule.id}`" :model-value="(rule.windowSeconds ?? 0) / 60" type="number" min="1" max="43200" @update:model-value="v => rule.windowSeconds = Math.round(Number(v) * 60)" />
+              </FormField>
+              <FormField :for="`control-hits-${rule.id}`" label="触发复审的命中次数" hint="1—50。人工复核为未命中的记录不计入。">
+                <Input :id="`control-hits-${rule.id}`" v-model.number="rule.windowHits" type="number" min="1" max="50" />
+              </FormField>
+              <FormField label="复审模型" hint="平台全局渠道中的文本模型，按顺序尝试。">
+                <MultiSelect :model-value="rule.reviewModels ?? []" :options="reviewModelOptions" empty-label="选择平台模型" @update:model-value="v => rule.reviewModels = v" />
+              </FormField>
+              <FormField :for="`control-review-threshold-${rule.id}`" label="封禁置信度（0—1）" hint="模型判定违规且置信度不低于该值才封禁。">
+                <Input :id="`control-review-threshold-${rule.id}`" v-model.number="rule.reviewThreshold" type="number" min="0.01" max="1" step="0.05" />
+              </FormField>
+              <p class="text-muted-foreground text-sm sm:col-span-2">
+                Jev 命中只计数并放行请求；窗口内达到次数后，把这些请求的摘要交给复审模型。仅当模型确认属于网络攻击、模型蒸馏或越狱时停用账号，并按上方开关通知；模型判定误判或调用失败均不封禁。需开启「保存文本摘要」。
+              </p>
+            </template>
           </CardContent>
         </Card>
       </TabsContent>
@@ -306,7 +364,9 @@ onMounted(() => { void load(); void loadEvents() })
                       {{ event.effectiveHit ? '复核命中' : '复核未命中' }}
                     </div>
                   </TableCell><TableCell>
-                    {{ actions[event.action] }}<div v-if="event.actionState === 'pending'" class="text-muted-foreground text-xs">
+                    {{ actions[event.action] }}<div v-if="event.escalation" class="text-muted-foreground text-xs" :class="event.escalation.banned ? 'text-destructive' : ''">
+                      {{ escalationStages[event.escalation.stage] }}{{ event.escalation.stage === 'counting' ? ` ${event.escalation.hits}/${event.escalation.required}` : event.escalation.banned ? ' · 已封禁' : '' }}
+                    </div><div v-if="event.actionState === 'pending'" class="text-muted-foreground text-xs">
                       等待处理 / 待复核
                     </div><div v-if="event.actionError" class="text-destructive text-xs">
                       处理未完成
@@ -357,6 +417,17 @@ onMounted(() => { void load(); void loadEvents() })
         <p class="text-sm">
           Jev 阈值 {{ controlPercent(selected.threshold) }}<span v-if="selected.reviewedAt"> · 已应用复核 {{ controlPercent(selected.reviewProbability) }} · 复核阈值 {{ controlPercent(selected.reviewThreshold) }} · {{ selected.effectiveHit ? '命中' : '未命中' }}</span>
         </p>
+        <div v-if="selected.escalation" class="space-y-1 rounded-md border p-3 text-sm">
+          <p class="font-medium">
+            累计复审：{{ escalationText(selected.escalation) }}
+          </p>
+          <p class="text-muted-foreground">
+            窗口 {{ Math.round(selected.escalation.windowSeconds / 60) }} 分钟 · 命中 {{ selected.escalation.hits }}/{{ selected.escalation.required }}{{ selected.escalation.model ? ` · 模型 ${selected.escalation.model}` : '' }}
+          </p>
+          <p v-if="selected.escalation.verdict?.reason">
+            {{ selected.escalation.verdict.reason }}
+          </p>
+        </div>
         <p class="bg-muted rounded-md p-3 text-sm whitespace-pre-wrap break-words">
           {{ selected.excerpt || '未保存文本摘要' }}
         </p>

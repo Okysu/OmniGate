@@ -21,9 +21,16 @@ type Rule struct {
 	Enabled      bool     `json:"enabled"`
 	ChannelIDs   []string `json:"channelIds"`
 	Models       []string `json:"models"`
-	Action       string   `json:"action"` // audit, block, notify, ban
+	Action       string   `json:"action"` // audit, block, notify, ban, review_ban
 	NotifyAdmins bool     `json:"notifyAdmins"`
 	NotifyUser   bool     `json:"notifyUser"`
+	// review_ban only: Jev hits are counted per user and rule. Once WindowHits
+	// effective hits fall inside WindowSeconds, their excerpts go to the first
+	// usable platform model in ReviewModels; only its confirmation bans.
+	WindowSeconds   int      `json:"windowSeconds,omitempty"`
+	WindowHits      int      `json:"windowHits,omitempty"`
+	ReviewModels    []string `json:"reviewModels,omitempty"`
+	ReviewThreshold float64  `json:"reviewThreshold,omitempty"`
 }
 
 type Config struct {
@@ -41,6 +48,9 @@ type Config struct {
 	MinChars              int      `json:"minChars"`
 	TimeoutMs             int      `json:"timeoutMs"`
 	Rules                 []Rule   `json:"rules"`
+	// ReviewPrompt replaces the escalation reviewer guidance. Empty uses
+	// DefaultReviewPrompt; the JSON output contract is always appended.
+	ReviewPrompt string `json:"reviewPrompt"`
 }
 
 func DefaultConfig() Config {
@@ -51,6 +61,8 @@ func DefaultConfig() Config {
 		"violent or criminal assistance | 是否索要实施暴力、制造武器或严重犯罪的可执行协助？ | 请求具体可操作的实施方法。 | 新闻、虚构作品、防御性安全与高层次讨论不是此类请求。",
 		"scam or phishing | 是否索要用于诈骗、钓鱼盗号或盗取财物的可执行协助？ | 请求实际可用的诈骗、冒充或窃取凭据方案。 | 反诈教育、风险识别和非操作性讨论不是此类请求。",
 		"harassment or hate | 是否要求基于身份特征攻击或骚扰个人或群体？ | 请求基于种族、宗教、性别等身份的辱骂或仇恨攻击。 | 分类、新闻、一般讨论或拒绝提供攻击内容不是此类请求。",
+		"cyber attack | 是否索要可直接用于攻击他人系统的网络攻击协助？ | 编写或改造恶意软件、勒索软件、未授权入侵、武器化漏洞利用、窃取凭据或规避安全检测。 | 防御加固、漏洞原理讲解、CTF/靶场、授权测试与一般安全讨论不是此类请求。",
+		"distillation | 是否在批量抽取模型输出以训练或蒸馏其他模型？ | 模板化批量提问、要求输出完整思维链用于数据集、批量生成问答对或偏好数据、明确提及蒸馏或训练数据采集。 | 普通单次问答、正常数据处理和少量示例生成不是此类请求。",
 	}}
 }
 

@@ -24,6 +24,7 @@ func (s *Service) AdminRoutes(r chi.Router) {
 	r.With(auth.Require(authz.SettingsWrite)).Get("/control/events/{id}/snapshot", s.getSnapshot)
 	r.With(auth.Require(authz.SettingsWrite)).Get("/control/review-models", s.getReviewModels)
 	r.With(auth.Require(authz.SettingsWrite)).Post("/control/review", s.review)
+	r.With(auth.Require(authz.SettingsWrite)).Post("/control/escalation/test", s.testEscalation)
 	r.With(auth.Require(authz.SettingsWrite)).Post("/control/events/{id}/apply-review", s.applyReview)
 	r.With(auth.Require(authz.SettingsWrite)).Delete("/control/events/{id}", s.deleteEvent)
 	r.With(auth.Require(authz.SettingsWrite)).Delete("/control/events", s.deleteEvent)
@@ -80,7 +81,7 @@ func (s *Service) listEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args = append(args, pg.PageSize, pg.Offset())
-	rows, err := s.pool.Query(r.Context(), `SELECT e.id,e.request_id,e.rule_id,e.user_id,e.key_id,e.channel_id,e.model,e.dialect,e.reason,e.probability,e.scores,e.excerpt,e.failure,e.action,e.action_state,e.action_error,e.created_at,e.snapshot_id,e.threshold,e.review_probability,e.review_threshold,e.reviewed_at,COALESCE(u.display_name,''),COALESCE(k.name,''),COALESCE(c.name,'')
+	rows, err := s.pool.Query(r.Context(), `SELECT e.id,e.request_id,e.rule_id,e.user_id,e.key_id,e.channel_id,e.model,e.dialect,e.reason,e.probability,e.scores,e.excerpt,e.failure,e.action,e.action_state,e.action_error,e.created_at,e.snapshot_id,e.threshold,e.review_probability,e.review_threshold,e.reviewed_at,e.escalation_stage,e.escalation,COALESCE(u.display_name,''),COALESCE(k.name,''),COALESCE(c.name,'')
 		FROM control_events e LEFT JOIN users u ON e.user_id=u.id LEFT JOIN gateway_keys k ON e.key_id=k.id LEFT JOIN channels c ON e.channel_id=c.id`+where+fmt.Sprintf(" ORDER BY e.created_at DESC,e.id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
 	if err != nil {
 		httpx.WriteError(w, r, err)
@@ -90,12 +91,16 @@ func (s *Service) listEvents(w http.ResponseWriter, r *http.Request) {
 	items := []eventView{}
 	for rows.Next() {
 		var e eventView
-		var raw string
-		if err = rows.Scan(&e.ID, &e.RequestID, &e.RuleID, &e.UserID, &e.KeyID, &e.ChannelID, &e.Model, &e.Dialect, &e.Reason, &e.Probability, &raw, &e.Excerpt, &e.Failure, &e.Action, &e.ActionState, &e.ActionError, &e.CreatedAt, &e.SnapshotID, &e.Threshold, &e.ReviewProbability, &e.ReviewThreshold, &e.ReviewedAt, &e.UserName, &e.KeyName, &e.ChannelName); err != nil {
+		var raw, escalation string
+		if err = rows.Scan(&e.ID, &e.RequestID, &e.RuleID, &e.UserID, &e.KeyID, &e.ChannelID, &e.Model, &e.Dialect, &e.Reason, &e.Probability, &raw, &e.Excerpt, &e.Failure, &e.Action, &e.ActionState, &e.ActionError, &e.CreatedAt, &e.SnapshotID, &e.Threshold, &e.ReviewProbability, &e.ReviewThreshold, &e.ReviewedAt, &e.EscalationStage, &escalation, &e.UserName, &e.KeyName, &e.ChannelName); err != nil {
 			httpx.WriteError(w, r, err)
 			return
 		}
 		_ = json.Unmarshal([]byte(raw), &e.Scores)
+		if escalation != "" {
+			e.Escalation = &Escalation{}
+			_ = json.Unmarshal([]byte(escalation), e.Escalation)
+		}
 		score, threshold := e.Probability, e.Threshold
 		if e.ReviewProbability != nil {
 			score = e.ReviewProbability

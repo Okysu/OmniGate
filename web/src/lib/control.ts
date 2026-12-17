@@ -7,10 +7,44 @@ export interface ControlRule {
   enabled: boolean
   channelIds: string[]
   models: string[]
-  action: 'audit' | 'block' | 'notify' | 'ban'
+  action: 'audit' | 'block' | 'notify' | 'ban' | 'review_ban'
   notifyAdmins: boolean
   notifyUser: boolean
+  windowSeconds?: number
+  windowHits?: number
+  reviewModels?: string[]
+  reviewThreshold?: number
 }
+export interface ControlVerdict {
+  violation: boolean
+  category: 'cyber' | 'distillation' | 'jailbreak' | 'none'
+  confidence: number
+  reason: string
+}
+export interface ControlEscalation {
+  stage: 'counting' | 'reviewed' | 'error' | 'skipped'
+  hits: number
+  required: number
+  windowSeconds: number
+  model?: string
+  verdict?: ControlVerdict
+  threshold?: number
+  banned: boolean
+  error?: string
+}
+export interface ControlEscalationTest {
+  jev: { reason: string, probability: number | null, scores: { label: string, probability: number }[] | null, error?: string }[]
+  jevHits: number
+  evidence: string
+  system: string
+  threshold: number
+  model: string
+  raw: string
+  verdict?: ControlVerdict
+  wouldBan?: boolean
+  error?: string
+}
+export const controlVerdictLabels: Record<ControlVerdict['category'], string> = { cyber: '网络攻击', distillation: '模型蒸馏', jailbreak: '越狱', none: '无' }
 export interface ControlSettings {
   enabled: boolean
   baseUrl: string
@@ -26,8 +60,10 @@ export interface ControlSettings {
   minChars: number
   timeoutMs: number
   rules: ControlRule[]
+  reviewPrompt: string
   version: number
   apiKeySet: boolean
+  defaultReviewPrompt: string
 }
 export interface ControlEvent {
   id: string
@@ -55,6 +91,8 @@ export interface ControlEvent {
   action: ControlRule['action']
   actionError: string
   actionState: 'pending' | 'completed' | 'failed'
+  escalationStage: '' | ControlEscalation['stage']
+  escalation: ControlEscalation | null
   createdAt: string
 }
 export interface ControlSnapshot {
@@ -78,12 +116,13 @@ export interface ControlReview {
 export function controlPercent(value: number | null) { return value === null ? '—' : `${(value * 100).toFixed(1)}%` }
 export const controlApi = {
   settings: () => api.get<ControlSettings>('/api/admin/control/settings'),
-  save: (body: Omit<ControlSettings, 'apiKeySet'> & { apiKey?: string }) => api.put<ControlSettings>('/api/admin/control/settings', body),
+  save: (body: Omit<ControlSettings, 'apiKeySet' | 'defaultReviewPrompt'> & { apiKey?: string }) => api.put<ControlSettings>('/api/admin/control/settings', body),
   events: (params: { page: number, pageSize: number, userId?: string, channelId?: string, ruleId?: string, model?: string, requestId?: string }) => api.get<Paginated<ControlEvent>>('/api/admin/control/events', { query: { ...params } }),
   remove: (id: string) => api.delete(`/api/admin/control/events/${encodeURIComponent(id)}`),
   clear: () => api.delete('/api/admin/control/events'),
   snapshot: (id: string) => api.get<ControlSnapshot>(`/api/admin/control/events/${encodeURIComponent(id)}/snapshot`),
   reviewModels: () => api.get<{ models: string[] }>('/api/admin/control/review-models'),
+  testEscalation: (body: { models: string[], prompt: string, samples: string[], runJev: boolean, threshold: number }) => api.post<ControlEscalationTest>('/api/admin/control/escalation/test', body),
   review: (eventId: string, model: string) => api.post<ControlReview>('/api/admin/control/review', { eventId, model }),
   applyReview: (id: string, token: string, threshold?: number) => api.post<Pick<ControlEvent, 'reviewProbability' | 'reviewThreshold' | 'effectiveHit' | 'reviewedAt'>>(`/api/admin/control/events/${encodeURIComponent(id)}/apply-review`, { token, threshold }),
 }

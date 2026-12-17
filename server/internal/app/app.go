@@ -208,6 +208,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 		Usage: r7.limits, Journal: jrn, Affinity: r5.affinity, Account: accountSource{bill: bill, subs: subs}, Control: ctl, CreditHosting: bill.CreditHosting})
 	ctl.ReviewModels = gw.ControlReviewModels
 	ctl.OnReview = gw.ControlReview
+	ctl.Complete = gw.ControlComplete
 	handleJournal(jrn, gw, logs)
 	r5.routesH = routing.NewHandler(r5.routes, users, gw)
 	var web http.Handler

@@ -7,7 +7,7 @@ import (
 )
 
 func TestPolicySemantics(t *testing.T) {
-	if len(categories(DefaultConfig().Categories)) != 6 || len(categories([]string{})) != 0 {
+	if len(categories(DefaultConfig().Categories)) != 8 || len(categories([]string{})) != 0 {
 		t.Fatal("default/empty categories")
 	}
 	lines := []string{}

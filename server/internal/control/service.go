@@ -28,6 +28,8 @@ type Settings struct {
 	Config
 	Version   int  `json:"version"`
 	APIKeySet bool `json:"apiKeySet"`
+	// DefaultReviewPrompt is read-only: the guidance used when ReviewPrompt is empty.
+	DefaultReviewPrompt string `json:"defaultReviewPrompt"`
 }
 type SaveInput struct {
 	Config
@@ -49,41 +51,45 @@ type Input struct {
 	Body                     []byte
 }
 type Event struct {
-	Threshold         float64    `json:"threshold"`
-	ReviewProbability *float64   `json:"reviewProbability"`
-	ReviewThreshold   *float64   `json:"reviewThreshold"`
-	ReviewedAt        *time.Time `json:"reviewedAt"`
-	SnapshotID        *uuid.UUID `json:"snapshotId"`
-	ID                uuid.UUID  `json:"id"`
-	RequestID         string     `json:"requestId"`
-	RuleID            string     `json:"ruleId"`
-	UserID            uuid.UUID  `json:"userId"`
-	KeyID             uuid.UUID  `json:"keyId"`
-	ChannelID         uuid.UUID  `json:"channelId"`
-	Model             string     `json:"model"`
-	Dialect           string     `json:"dialect"`
-	Reason            string     `json:"reason"`
-	Probability       *float64   `json:"probability"`
-	Scores            []Score    `json:"scores"`
-	Excerpt           string     `json:"excerpt"`
-	Failure           bool       `json:"failure"`
-	Action            string     `json:"action"`
-	ActionError       string     `json:"actionError"`
-	ActionState       string     `json:"actionState"`
-	CreatedAt         time.Time  `json:"createdAt"`
+	Threshold         float64     `json:"threshold"`
+	ReviewProbability *float64    `json:"reviewProbability"`
+	ReviewThreshold   *float64    `json:"reviewThreshold"`
+	ReviewedAt        *time.Time  `json:"reviewedAt"`
+	SnapshotID        *uuid.UUID  `json:"snapshotId"`
+	ID                uuid.UUID   `json:"id"`
+	RequestID         string      `json:"requestId"`
+	RuleID            string      `json:"ruleId"`
+	UserID            uuid.UUID   `json:"userId"`
+	KeyID             uuid.UUID   `json:"keyId"`
+	ChannelID         uuid.UUID   `json:"channelId"`
+	Model             string      `json:"model"`
+	Dialect           string      `json:"dialect"`
+	Reason            string      `json:"reason"`
+	Probability       *float64    `json:"probability"`
+	Scores            []Score     `json:"scores"`
+	Excerpt           string      `json:"excerpt"`
+	Failure           bool        `json:"failure"`
+	Action            string      `json:"action"`
+	ActionError       string      `json:"actionError"`
+	ActionState       string      `json:"actionState"`
+	EscalationStage   string      `json:"escalationStage"`
+	Escalation        *Escalation `json:"escalation"`
+	CreatedAt         time.Time   `json:"createdAt"`
 }
 type Service struct {
 	ReviewModels func() []string
 	OnReview     func(context.Context, string, string) (string, error)
-	reviewSlots  chan struct{}
-	background   backgroundChecks
-	pool         *db.DB
-	box          *secretbox.Keyring
-	audit        *audit.Recorder
-	client       *http.Client
-	mu           sync.Mutex
-	cached       snapshot
-	expires      time.Time
+	// Complete sends one system + user message to a platform model and returns its text.
+	Complete    func(ctx context.Context, model, system, user string) (string, error)
+	reviewSlots chan struct{}
+	background  backgroundChecks
+	pool        *db.DB
+	box         *secretbox.Keyring
+	audit       *audit.Recorder
+	client      *http.Client
+	mu          sync.Mutex
+	cached      snapshot
+	expires     time.Time
 	// OnHit applies native platform actions after a committed, deduplicated hit.
 	// Classifier failures never invoke it. Rule editors are attributed in audit.
 	OnHit func(context.Context, uuid.UUID, Rule, Event) error
@@ -122,6 +128,7 @@ func (s *Service) load(ctx context.Context) (snapshot, error) {
 		}
 	}
 	p.APIKeySet = p.Secret != ""
+	p.DefaultReviewPrompt = DefaultReviewPrompt
 	s.cached = p
 	s.expires = time.Now().Add(5 * time.Second)
 	return p, nil
@@ -143,6 +150,9 @@ func (s *Service) validate(ctx context.Context, c Config) error {
 	if strings.TrimSpace(c.Model) == "" || len(c.Model) > 200 || math.IsNaN(c.Threshold) || c.Threshold < 0 || c.Threshold > 1 || c.TimeoutMs < 1000 || c.TimeoutMs > 30000 || c.MinChars < 0 || c.MinChars > 500 || c.Keep < 1 || c.Keep > 10000 || len(c.Categories) > 32 || len(c.Rules) > 100 {
 		return bad("请检查模型、阈值、分类、超时、最短文本及保留条数")
 	}
+	if len([]rune(c.ReviewPrompt)) > 8000 {
+		return bad("复审提示词不能超过 8000 字")
+	}
 	for _, line := range c.Categories {
 		if len([]rune(line)) > 4000 {
 			return bad("分类描述不能超过 4000 字")
@@ -151,10 +161,18 @@ func (s *Service) validate(ctx context.Context, c Config) error {
 	seen := map[string]bool{}
 	for _, r := range c.Rules {
 		id, err := uuid.Parse(r.ID)
-		if err != nil || id == uuid.Nil || seen[r.ID] || strings.TrimSpace(r.Name) == "" || len([]rune(r.Name)) > 100 || !slices.Contains([]string{"audit", "block", "notify", "ban"}, r.Action) || len(r.ChannelIDs) > 200 || len(r.Models) > 200 {
+		if err != nil || id == uuid.Nil || seen[r.ID] || strings.TrimSpace(r.Name) == "" || len([]rune(r.Name)) > 100 || !slices.Contains([]string{"audit", "block", "notify", "ban", "review_ban"}, r.Action) || len(r.ChannelIDs) > 200 || len(r.Models) > 200 {
 			return bad("管控规则的 ID、名称、动作或匹配范围无效")
 		}
 		seen[r.ID] = true
+		if r.Action == "review_ban" {
+			if !validEscalationRule(r) {
+				return bad("累计复审规则需设置窗口 60 秒—30 天、次数 1—50、复审置信度 0—1，并选择 1—5 个复审模型")
+			}
+			if !c.StoreExcerpt {
+				return bad("累计复审封禁需开启「保存文本摘要」，复审模型依据摘要判断")
+			}
+		}
 		for _, m := range r.Models {
 			if m == "" || len(m) > 200 {
 				return bad("模型匹配表达式无效")
@@ -345,7 +363,11 @@ func (s *Service) evaluate(ctx context.Context, p snapshot, rule *Rule, in Input
 	data, _ := json.Marshal(scores)
 	// Persist before automation. A storage failure must never silently apply a
 	// destructive action with no attributable evidence.
-	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	timeout := 20 * time.Second
+	if rule.Action == "review_ban" {
+		timeout = 150 * time.Second // includes the platform model review
+	}
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	var inserted bool
 	err := db.InTx(work, s.pool, func(tx db.Tx) error {
@@ -366,7 +388,24 @@ func (s *Service) evaluate(ctx context.Context, p snapshot, rule *Rule, in Input
 	}
 	if inserted {
 		state := "completed"
-		if !e.Failure && s.OnHit != nil {
+		if !e.Failure && rule.Action == "review_ban" {
+			// Jev only counts. The platform model decides once the window is full.
+			esc, escErr := s.escalate(work, p, rule, e)
+			switch {
+			case escErr != nil:
+				e.ActionError, state = clip("累计复审失败："+escErr.Error(), 500), "failed"
+			case esc.Stage == "error":
+				e.ActionError, state = clip("复审模型未给出有效结论："+esc.Error, 500), "failed"
+			case esc.Banned && s.OnHit != nil:
+				ban := *rule
+				ban.Action = "ban"
+				hit := e
+				hit.Reason = fmt.Sprintf("%s（%d 秒内累计 %d 次，复审确认：%s）", e.Reason, esc.WindowSeconds, esc.Hits, verdictCategories[esc.Verdict.Category])
+				if actionErr := s.OnHit(work, p.ActorID, ban, hit); actionErr != nil {
+					e.ActionError, state = clip(actionErr.Error(), 500), "failed"
+				}
+			}
+		} else if !e.Failure && s.OnHit != nil {
 			if actionErr := s.OnHit(work, p.ActorID, *rule, e); actionErr != nil {
 				e.ActionError = clip(actionErr.Error(), 500)
 				state = "failed"
