@@ -78,7 +78,10 @@ func TestEdgeExecution(t *testing.T) {
 	cfgNode["version"] = 1
 	cfgNode["enabled"] = false
 	e.mustDo(e.admin, "PUT", path+"/sh", cfgNode, 200)
-	handler, err := gateway.NewEdgeHandler(master.URL, "sh", secret, master.Client().Transport, tls.Client().Transport)
+	transport := tls.Client().Transport.(*http.Transport).Clone()
+	transport.DialContext = loopback.DialContext
+	defer transport.CloseIdleConnections()
+	handler, err := gateway.NewEdgeHandler(master.URL, "sh", secret, master.Client().Transport, transport)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +286,7 @@ func TestEdgeExecution(t *testing.T) {
 	cfgNode["channelIds"] = []string{}
 	cfgNode["allChannels"] = false
 	e.mustDo(e.admin, "PUT", path+"/sh", cfgNode, 422)
-	cfgNode["allChannels"] = true
+	delete(cfgNode, "allChannels") // no restriction means all
 	e.mustDo(e.admin, "PUT", path+"/sh", cfgNode, 200)
 	list = e.mustDo(e.admin, "GET", path, nil, 200)
 	if list["items"].([]any)[0].(map[string]any)["allChannels"] != true {
@@ -316,11 +319,58 @@ func TestEdgeExecution(t *testing.T) {
 	}
 	checkOwner("later")
 	checkMaster("private-owner", "private")
-	call(e.ck, chat("m1"), 200, "")
-	log = e.lastLog(e.admin, "model=m1")
-	if log["fallbackPath"].([]any)[0].(map[string]any)["executionNode"] != "master" {
-		t.Fatal("ineligible channel delegated")
+	plain := httptest.NewServer(http.HandlerFunc(fake.serve))
+	defer plain.Close()
+	e.channel(e.admin, map[string]any{"name": "plain", "type": "openai", "baseUrl": plain.URL + "/v1", "scope": "global", "models": models("plain")})
+	checkOwner("plain")
+	personal := e.channel(e.admin, map[string]any{"name": "personal", "type": "openai", "baseUrl": plain.URL + "/v1", "scope": "private", "config": map[string]any{"edgeEnabled": true}, "models": models("personal")})
+	checkOwner("personal")
+	options := e.mustDo(e.admin, "GET", "/api/personal-edge-options?channelId="+personal, nil, 200)
+	if len(options["items"].([]any)) != 1 {
+		t.Fatal(options)
 	}
-	e.mustDo(e.admin, "DELETE", path+"/sh?version=4", nil, 200)
+	options = e.mustDo(e.carol, "GET", "/api/personal-edge-options?channelId="+personal, nil, 200)
+	if len(options["items"].([]any)) != 0 {
+		t.Fatal("another owner's grant exposed")
+	}
+	userChannel := e.channel(e.carol, map[string]any{"name": "personal-user", "type": "openai", "baseUrl": pub(plain.URL) + "/v1", "scope": "private", "models": models("personal-user")})
+	userPath := "/api/channels/" + userChannel
+	ch := e.mustDo(e.carol, "GET", userPath, nil, 200)
+	patch := map[string]any{"version": ch["version"], "config": map[string]any{"edgeEnabled": true}}
+	e.mustDo(e.admin, "PATCH", userPath, patch, 422)
+	e.mustDo(e.carol, "PATCH", userPath, patch, 200)
+	checkPersonal := func(node string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			call(e.ck, chat("personal-user"), 200, "hello")
+			entry := e.lastLog(e.admin, "model=personal-user")
+			if entry["charge"] != "0" || entry["quotaCharge"] != "0" || entry["channelTier"] != "own" {
+				t.Fatal(entry)
+			}
+			if entry["fallbackPath"].([]any)[0].(map[string]any)["executionNode"] == node {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal(entry)
+			}
+		}
+	}
+	checkPersonal("sh")
+	ch = e.mustDo(e.carol, "GET", userPath, nil, 200)
+	e.mustDo(e.carol, "PATCH", userPath, map[string]any{"version": ch["version"], "config": map[string]any{"edgeEnabled": false}}, 200)
+	checkPersonal("master")
+	cfgNode["version"] = 4
+	cfgNode["channelIds"] = []string{id}
+	cfgNode["allChannels"] = false
+	e.mustDo(e.admin, "PUT", path+"/sh", cfgNode, 200)
+	call(ownerKey, chat("personal"), 200, "hello")
+	log = e.lastLog(e.admin, "model=personal")
+	if log["fallbackPath"].([]any)[0].(map[string]any)["executionNode"] != "master" {
+		t.Fatal("removed grant still active")
+	}
+	e.mustDo(e.carol, "POST", "/api/channels", map[string]any{"name": "unauthorized", "type": "openai", "baseUrl": "https://example.com/v1", "apiKey": "sk-test-edge-123456", "scope": "private", "config": map[string]any{"edgeEnabled": true}, "models": models("unauthorized")}, 422)
+
+	e.mustDo(e.admin, "DELETE", path+"/sh?version=5", nil, 200)
 	call(e.ck, chat("local"), 502, "")
 }

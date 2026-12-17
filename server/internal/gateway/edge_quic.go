@@ -64,6 +64,7 @@ func linkProof(c *quic.Conn, secret string) ([]byte, error) {
 }
 
 type quicLink struct {
+	hints  bodyHints
 	conn   *quic.Conn
 	active atomic.Int64
 }

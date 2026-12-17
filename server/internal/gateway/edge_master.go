@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ const edgeMax = 32 << 20
 var nodeName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,48}$")
 
 // AllChannels is an explicit grant. A missing or empty legacy map alone never
-// authorizes credentials. Both modes still check platform ownership and HTTPS.
+// authorizes credentials. Private channels also require their owner to opt in.
 type EdgeNode struct {
 	Transport   string
 	UDPPort     int
@@ -46,7 +47,7 @@ func ParseEdgeNodes(raw string) ([]EdgeNode, error) {
 		return nil, nil
 	}
 	var nodes []EdgeNode
-	invalid := errors.New("invalid OMNIGATE_EDGE_NODES: expected unique IDs, secrets (32+ characters) and channel UUID to HTTPS host mappings")
+	invalid := errors.New("invalid OMNIGATE_EDGE_NODES: expected unique IDs, secrets (32+ characters) and channel UUID to host mappings")
 	if json.Unmarshal([]byte(raw), &nodes) != nil {
 		return nil, invalid
 	}
@@ -57,7 +58,7 @@ func ParseEdgeNodes(raw string) ([]EdgeNode, error) {
 		}
 		names[n.ID], secrets[n.Secret] = true, true
 		for id, h := range n.Channels {
-			if id == uuid.Nil || h == "" || strings.ContainsAny(h, "/@?#* ") {
+			if id == uuid.Nil || h == "" || strings.ContainsAny(strings.TrimPrefix(h, "http://"), "/@?#* ") {
 				return nil, invalid
 			}
 		}
@@ -94,6 +95,7 @@ func readEdgeFrames(ctx context.Context, conn edgeWire, cancel context.CancelFun
 
 type edgeContextKey struct{}
 type edgeMeta struct {
+	BodyFollows                         bool `json:",omitempty"`
 	ProfilesV1                          bool
 	Known                               []string
 	Upload, Parse                       time.Duration
@@ -122,11 +124,12 @@ type edgeJob struct {
 	Channel                                              uuid.UUID
 }
 type edgeCommand struct {
-	Ack    bool
-	Op     string
-	Header http.Header
-	Status int
-	Job    *edgeJob
+	WantBody bool `json:",omitempty"`
+	Ack      bool
+	Op       string
+	Header   http.Header
+	Status   int
+	Job      *edgeJob
 }
 type edgeResult struct {
 	MeasuredPlugin, MeasuredConvert, MeasuredConnect, MeasuredStream bool
@@ -147,34 +150,47 @@ type edgeSession struct {
 	conn                      edgeWire
 	node                      EdgeNode
 	meta                      edgeMeta
-	full                      bool
+	full, wanted              bool
 }
 
 func (s *edgeSession) local(rt *channel.Runtime, tier channel.Tier) bool {
-	// The owner of a platform global channel uses it for free. Keep the
-	// same host and node checks, without exposing personal channels.
+	if rt.Scope == authz.ScopePrivate {
+		return tier == channel.TierOwn && s.authorizedHost(rt) != ""
+	}
 	return (tier == channel.TierPlatform || (tier == channel.TierOwn && rt.Scope == authz.ScopeGlobal)) &&
 		s.authorizedHost(rt) != ""
 }
 
 func (s *edgeSession) authorizedHost(rt *channel.Runtime) string {
 	h := edgeHost(rt)
-	if !s.node.AllChannels && h != s.node.Channels[rt.ID] {
+	if h == "" || (!s.node.AllChannels && h != s.node.Channels[rt.ID]) {
 		return ""
 	}
-	return h
+	if rt.Scope == authz.ScopePrivate && !rt.Config.EdgeEnabled {
+		return ""
+	}
+	return strings.TrimPrefix(h, "http://")
 }
 func edgeFailure() *protocol.GatewayError {
 	return protocol.NewError(protocol.ErrUpstreamUnavailable, "edge connection failed")
 }
 func (st *reqState) fullBody() ([]byte, error) {
+	if st.edge != nil {
+		st.edge.wanted = true
+	}
+	return st.receiveBody()
+}
+
+func (st *reqState) receiveBody() ([]byte, error) {
 	s := st.edge
 	if s == nil || s.full {
 		return st.body, nil
 	}
 	defer st.endStage(stageTransfer, time.Now())
-	if err := sendEdge(s.ctx, s.conn, edgeCommand{Op: "body"}); err != nil {
-		return nil, err
+	if !s.meta.BodyFollows {
+		if err := sendEdge(s.ctx, s.conn, edgeCommand{Op: "body"}); err != nil {
+			return nil, err
+		}
 	}
 	frame := <-s.frames
 	b := frame.body
@@ -301,7 +317,7 @@ func serveTurn(parent context.Context, conn edgeWire, node EdgeNode, host string
 	turn.Host = host
 	turn.RequestURI = turn.URL.RequestURI()
 	next.ServeHTTP(&edgeWriter{edgeSession: s, header: make(http.Header)}, turn)
-	_ = sendEdge(ctx, conn, edgeCommand{Op: "done", Ack: s.acked})
+	_ = sendEdge(ctx, conn, edgeCommand{Op: "done", Ack: s.acked, WantBody: s.full && s.wanted})
 }
 
 func keepEdgeAlive(ctx context.Context, conn *websocket.Conn, cancel context.CancelFunc) {
@@ -339,7 +355,8 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 		payload = []byte("{}") // set JSON headers for worker-side conversion
 	}
 	req, err := rt.NewRequest(r.Context(), dialect, payload, r.Header, g.opts.UserAgent, ov)
-	if err != nil || req.URL.Scheme != "https" || req.URL.Host == "" || req.URL.Host != s.authorizedHost(rt) {
+	base, parseErr := url.Parse(rt.BaseURL)
+	if err != nil || parseErr != nil || req.URL.User != nil || req.URL.Scheme != base.Scheme || req.URL.Host == "" || req.URL.Host != s.authorizedHost(rt) {
 		return fail(edgeFailure(), "", false)
 	}
 	job := &edgeJob{GzipRequests: rt.Config.GzipRequests, URL: req.URL.String(), Header: req.Header, Channel: rt.ID, Dialect: dialect, Model: model, MaxTokensField: rt.MaxTokensField(), Timeout: rt.Config.TimeoutSeconds, CacheKey: st.affinity.PromptCacheKey(), Compat: st.compat, Strip: st.stripReasoning, Retry: st.retryEffort}

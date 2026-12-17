@@ -29,11 +29,12 @@ import (
 
 // Service implements channel use cases with authorization.
 type Service struct {
-	store     *Store
-	reg       *Registry
-	audit     *audit.Recorder
-	plugins   *plugin.Service
-	userAgent string
+	PersonalNodes func(context.Context, *Runtime) ([]string, error)
+	store         *Store
+	reg           *Registry
+	audit         *audit.Recorder
+	plugins       *plugin.Service
+	userAgent     string
 
 	// OnBalance, when set, receives every fresh upstream balance reading
 	// (capability results whose output kind is "balance").
@@ -180,6 +181,11 @@ func (s *Service) Create(ctx context.Context, p *authz.Principal, in Input, meta
 	if err := in.apply(c, true); err != nil {
 		return nil, err
 	}
+	if c.Config.EdgeEnabled {
+		if err := s.validateEdge(ctx, c, l); err != nil {
+			return nil, err
+		}
+	}
 	secrets, _, err := s.applyPlugin(ctx, c, in, l, true)
 	if err != nil {
 		return nil, err
@@ -222,6 +228,14 @@ func (s *Service) Update(ctx context.Context, p *authz.Principal, id uuid.UUID, 
 	}
 	if err := in.apply(c, false); err != nil {
 		return nil, err
+	}
+	if p.UserID != c.Owner.ID && c.Config.EdgeEnabled && (!before.Config.EdgeEnabled || c.BaseURL != before.BaseURL) {
+		return nil, apperr.Validation("仅渠道所有者可授权私有渠道使用边缘节点", nil)
+	}
+	if c.Config.EdgeEnabled && (!before.Config.EdgeEnabled || c.BaseURL != before.BaseURL || in.PluginVersionID != nil) {
+		if err := s.validateEdge(ctx, c, l); err != nil {
+			return nil, err
+		}
 	}
 	secrets, change, err := s.applyPlugin(ctx, c, in, l, false)
 	if err != nil {
@@ -293,6 +307,19 @@ func (s *Service) record(ctx context.Context, tx db.Tx, p *authz.Principal, meta
 		ActorID: &p.UserID, ActorName: &p.Name, Action: action, ResourceType: "channel", ResourceID: &id,
 		IPPrefix: meta.IPPrefix, RequestID: meta.RequestID, Metadata: md,
 	})
+}
+
+func (s *Service) validateEdge(ctx context.Context, c *Channel, l *plugin.Loaded) error {
+	if s.PersonalNodes != nil {
+		ids, err := s.PersonalNodes(ctx, &Runtime{Channel: *c, Plugin: l})
+		if err != nil {
+			return err
+		}
+		if len(ids) > 0 {
+			return nil
+		}
+	}
+	return apperr.Validation("暂无允许此私有渠道直连的边缘节点", nil)
 }
 
 func diffFields(a, b *Channel) []string {

@@ -175,7 +175,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 		http.Error(dst, "edge busy", http.StatusServiceUnavailable)
 		return
 	}
-	body, err := readJSONBody(dst, r, edgeMax, &w.meter.compressionStats)
+	body, compressed, err := readEdgeUpload(dst, r, &w.meter.compressionStats)
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
@@ -217,10 +217,12 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(65 << 20)
+	hints, key := uploadHint(conn, r, info.Model)
+	meta.BodyFollows = len(body) <= 4<<20 && hints.wants(key)
 	meta.AcceptPrepared = true
 	sentAt := time.Now()
 	meta.Elapsed = sentAt.Sub(started)
-	if sendEdge(ctx, conn, meta) != nil {
+	if sendEdge(ctx, conn, meta) != nil || (meta.BodyFollows && sendUpload(ctx, conn, body, compressed) != nil) {
 		http.Error(dst, "edge handshake failed", http.StatusBadGateway)
 		return
 	}
@@ -268,7 +270,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 		}
 		switch cmd.Op {
 		case "body":
-			if committed || conn.Write(ctx, websocket.MessageBinary, body) != nil {
+			if committed || meta.BodyFollows || sendUpload(ctx, conn, body, compressed) != nil {
 				break
 			}
 			continue
@@ -329,6 +331,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		case "done":
+			hints.record(key, cmd.WantBody)
 			if cmd.Ack && pending != "" {
 				w.remove(pending)
 			}

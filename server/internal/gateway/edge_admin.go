@@ -109,15 +109,70 @@ func (s *EdgeManager) AdminRoutes(r chi.Router) {
 	r.With(auth.Require(authz.SettingsWrite)).Delete("/edges/{id}", s.change)
 }
 
-func edgeHost(rt *channel.Runtime) string {
-	if !rt.PlatformOwned() || rt.Plugin != nil && (rt.Plugin.SignsRequests() || rt.Plugin.CustomProtocol()) {
-		return ""
+func edgeTarget(rt *channel.Runtime) *url.URL {
+	if rt.Plugin != nil && (rt.Plugin.SignsRequests() || rt.Plugin.CustomProtocol()) {
+		return nil
 	}
 	u, err := url.Parse(rt.BaseURL)
-	if err != nil || u.Scheme != "https" || u.User != nil {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Hostname() == "" {
+		return nil
+	}
+	return u
+}
+
+// Pin the scheme as well as the host. Legacy bare host grants are HTTPS.
+func edgeHost(rt *channel.Runtime) string {
+	if rt.Scope != authz.ScopePrivate && !rt.PlatformOwned() {
 		return ""
 	}
+	u := edgeTarget(rt)
+	if u == nil {
+		return ""
+	}
+	if u.Scheme == "http" {
+		return "http://" + u.Host
+	}
 	return u.Host
+}
+
+func (s *EdgeManager) PersonalNodes(ctx context.Context, rt *channel.Runtime) ([]string, error) {
+	v, err := s.snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	var host string
+	if rt != nil {
+		host = edgeHost(rt)
+		if rt.Scope != authz.ScopePrivate || host == "" {
+			return ids, nil
+		}
+	}
+	for _, n := range v.nodes {
+		if !n.Disabled && (n.AllChannels || (rt != nil && n.Channels[rt.ID] == host)) {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids, nil
+}
+
+func (s *EdgeManager) PersonalOptions(w http.ResponseWriter, r *http.Request) {
+	var rt *channel.Runtime
+	if raw := r.URL.Query().Get("channelId"); raw != "" {
+		id, err := uuid.Parse(raw)
+		c, ok := s.reg.Get(id)
+		if err != nil || !ok || c.Owner.ID != auth.PrincipalFrom(r.Context()).UserID || c.Scope != authz.ScopePrivate {
+			httpx.WriteJSON(w, 200, map[string]any{"items": []string{}})
+			return
+		}
+		rt = c
+	}
+	ids, err := s.PersonalNodes(r.Context(), rt)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"items": ids})
 }
 
 func (s *EdgeManager) list(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +184,7 @@ func (s *EdgeManager) list(w http.ResponseWriter, r *http.Request) {
 	channels := []map[string]string{}
 	for _, rt := range s.reg.All() {
 		if h := edgeHost(rt); h != "" {
-			channels = append(channels, map[string]string{"id": rt.ID.String(), "name": rt.Name, "host": h})
+			channels = append(channels, map[string]string{"id": rt.ID.String(), "name": rt.Name, "host": h, "scope": string(rt.Scope), "owner": rt.Owner.DisplayName})
 		}
 	}
 	statuses := v.statuses(r.URL.Query().Get("refresh") == "1")
@@ -144,7 +199,7 @@ func (s *EdgeManager) list(w http.ResponseWriter, r *http.Request) {
 type edgeInput struct {
 	Transport           string
 	UDPPort             int
-	AllChannels         bool
+	AllChannels         *bool
 	ID, BaseURL, Secret string
 	ChannelIDs          []uuid.UUID
 	Enabled             bool
@@ -202,7 +257,11 @@ func (s *EdgeManager) change(w http.ResponseWriter, r *http.Request) {
 			if !validTransport(in.Transport, in.UDPPort) {
 				return apperr.Validation("请选择有效的传输模式和 UDP 端口", nil)
 			}
-			n := &EdgeNode{Transport: in.Transport, UDPPort: in.UDPPort, AllChannels: in.AllChannels, ID: in.ID, BaseURL: strings.TrimSuffix(strings.TrimSpace(in.BaseURL), "/"), Secret: in.Secret, Disabled: !in.Enabled, Channels: map[uuid.UUID]string{}}
+			all := len(in.ChannelIDs) == 0
+			if in.AllChannels != nil {
+				all = *in.AllChannels
+			}
+			n := &EdgeNode{Transport: in.Transport, UDPPort: in.UDPPort, AllChannels: all, ID: in.ID, BaseURL: strings.TrimSuffix(strings.TrimSpace(in.BaseURL), "/"), Secret: in.Secret, Disabled: !in.Enabled, Channels: map[uuid.UUID]string{}}
 			if old != nil {
 				action = "edge.update"
 				if n.Secret == "" {
@@ -223,13 +282,13 @@ func (s *EdgeManager) change(w http.ResponseWriter, r *http.Request) {
 					return apperr.Validation("节点地址或密钥重复", nil)
 				}
 			}
-			if in.AllChannels && len(in.ChannelIDs) > 0 {
+			if n.AllChannels && len(in.ChannelIDs) > 0 {
 				return apperr.Validation("全部渠道和指定渠道不能同时设置", nil)
 			}
 			for _, id := range in.ChannelIDs {
 				rt, ok := s.reg.Get(id)
 				if !ok || edgeHost(rt) == "" {
-					return apperr.Validation("请选择支持 Edge 的平台 HTTPS 渠道", nil)
+					return apperr.Validation("请选择支持 Edge 的渠道", nil)
 				}
 				n.Channels[id] = edgeHost(rt)
 			}
@@ -260,7 +319,7 @@ func (s *EdgeManager) change(w http.ResponseWriter, r *http.Request) {
 		if tag.RowsAffected() != 1 {
 			return apperr.VersionConflict()
 		}
-		return s.audit.Record(ctx, tx, audit.Entry{ActorID: &p.UserID, ActorName: &p.Name, Action: action, ResourceType: "edge", Metadata: map[string]any{"node": in.ID, "transport": in.Transport, "udpPort": in.UDPPort, "channels": in.ChannelIDs, "allChannels": in.AllChannels, "enabled": in.Enabled, "secretChanged": in.Secret != "", "version": v.version + 1}})
+		return s.audit.Record(ctx, tx, audit.Entry{ActorID: &p.UserID, ActorName: &p.Name, Action: action, ResourceType: "edge", Metadata: map[string]any{"node": in.ID, "transport": in.Transport, "udpPort": in.UDPPort, "channels": in.ChannelIDs, "allChannels": len(in.ChannelIDs) == 0 && action != "edge.delete", "enabled": in.Enabled, "secretChanged": in.Secret != "", "version": v.version + 1}})
 	})
 	if err != nil {
 		httpx.WriteError(w, r, err)

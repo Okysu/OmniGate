@@ -60,12 +60,12 @@ interface Edge {
 }
 interface Directory {
   items: Edge[]
-  channels: { id: string, name: string, host: string }[]
+  channels: { id: string, name: string, host: string, scope?: string, owner?: string }[]
   version: number
 }
 const path = '/api/admin/edges'
 const data = ref<Directory>({ items: [], channels: [], version: 0 })
-const options = computed(() => data.value.channels.map(c => ({ label: c.name, value: c.id, hint: c.host })))
+const options = computed(() => data.value.channels.map(c => ({ label: c.name, value: c.id, hint: c.scope === 'private' ? `私有 · ${c.owner} · ${c.host}` : c.host })))
 const names = computed(() => new Map(data.value.channels.map(c => [c.id, c.name])))
 const loading = ref(false)
 const saving = ref(false)
@@ -333,11 +333,14 @@ function confirmRemove(row: Edge) {
               <CopyButton v-if="form.secret" :value="form.secret" label="复制密钥" />
             </div>
           </FormField>
-          <FormField label="授权渠道" hint="仅支持平台 HTTPS 渠道。Edge 可直接转换普通请求和已审核版本的 OpenDesign 请求。带签名 Hook 或自定义协议的插件仍在主站执行。">
+          <FormField label="授权渠道" hint="留空允许全部符合条件的渠道，选择后仅允许所选渠道。私有渠道还需所有者开启直连。签名 Hook 和自定义协议仍由主站执行。">
             <MultiSelect v-model="form.channelIds" :options="options" :max-visible-tags="5" placeholder="搜索渠道名称或域名" :empty-label="`全部符合条件的渠道（${options.length}）`" />
           </FormField>
           <p v-if="!form.channelIds.length" class="text-sm text-amber-600">
-            未指定渠道。保存后，节点可接收当前和今后所有符合条件的平台渠道的上游凭据。选择渠道可限制授权范围。
+            包括今后新增的渠道。节点可接触请求正文和上游凭据。
+          </p>
+          <p v-if="data.channels.some(c => c.host.startsWith('http://') && (!form.channelIds.length || form.channelIds.includes(c.id)))" class="text-sm text-amber-600">
+            已包含 HTTP 渠道，节点到上游的请求正文和凭据将明文传输。
           </p>
           <p v-if="changed.length" class="text-sm text-amber-600">
             原授权的渠道已失效或上游地址有变化，请核对后重新选择。

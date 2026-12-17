@@ -783,6 +783,11 @@ func (g *Gateway) readRequest(w http.ResponseWriter, r *http.Request, st *reqSta
 		info.BodyBytes = st.edge.meta.Size
 	}
 	st.info = info
+	if st.edge != nil && st.edge.meta.BodyFollows {
+		if _, err := st.receiveBody(); err != nil {
+			return edgeFailure()
+		}
+	}
 	return nil
 }
 

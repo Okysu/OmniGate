@@ -10,6 +10,14 @@ it('preserves per-channel gzip opt-in and lets operators disable it', () => {
   expect(buildChannelPayload(f, channel).config?.gzipRequests).toBeUndefined()
 })
 
+it('keeps Edge off by default and never carries private consent into shared channels', () => {
+  expect(emptyChannelForm().edgeEnabled).toBe(false)
+  const f = formFromChannel({ ...channel, scope: 'private', config: { edgeEnabled: true } })
+  expect(buildChannelPayload(f, channel).config?.edgeEnabled).toBe(true)
+  f.scope = 'shared'
+  expect(buildChannelPayload(f, channel).config?.edgeEnabled).toBeUndefined()
+})
+
 const channel: Channel = {
   id: 'c1',
   name: 'Main',

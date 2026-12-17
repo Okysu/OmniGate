@@ -23,6 +23,7 @@ export interface ChannelFormState {
   /** phase14: the upstream serves legacy /completions (FIM via `suffix`). */
   supportsCompletions: boolean
   /** 0 = backend default (60 s). */
+  edgeEnabled: boolean
   gzipRequests: boolean
   timeoutSeconds: number
   /** Exempt from the circuit breaker. */
@@ -51,6 +52,7 @@ export function emptyChannelForm(): ChannelFormState {
     headers: [],
     supportsResponses: false,
     supportsCompletions: false,
+    edgeEnabled: false,
     gzipRequests: false,
     timeoutSeconds: 0,
     alwaysOn: false,
@@ -108,6 +110,7 @@ export function formFromChannel(c: Channel): ChannelFormState {
     headers: headersToRows(c.config.headers),
     supportsResponses: c.config.supportsResponses ?? false,
     supportsCompletions: c.config.supportsCompletions ?? false,
+    edgeEnabled: c.config.edgeEnabled ?? false,
     gzipRequests: c.config.gzipRequests ?? false,
     timeoutSeconds: c.config.timeoutSeconds ?? 0,
     alwaysOn: c.config.alwaysOn ?? false,
@@ -166,6 +169,8 @@ export function buildChannelPayload(form: ChannelFormState, original?: Channel):
   // > 0 seconds; -1 = no limit (image generation, large uploads); 0 = the default 60 s.
   if (form.timeoutSeconds > 0 || form.timeoutSeconds === -1)
     config.timeoutSeconds = Math.floor(form.timeoutSeconds)
+  if (form.scope === 'private' && form.edgeEnabled)
+    config.edgeEnabled = true
   if (form.gzipRequests)
     config.gzipRequests = true
   if (form.alwaysOn)

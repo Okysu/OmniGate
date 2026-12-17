@@ -40,6 +40,7 @@ type ModelMap struct {
 }
 
 type Config struct {
+	EdgeEnabled       bool              `json:"edgeEnabled,omitempty"`
 	GzipRequests      bool              `json:"gzipRequests,omitempty"`
 	Headers           map[string]string `json:"headers,omitempty"`
 	SupportsResponses bool              `json:"supportsResponses,omitempty"`
@@ -444,6 +445,9 @@ func (in *Input) apply(c *Channel, create bool) error {
 			details["config.authHeader"] = "只能是 auto、x-api-key、bearer 或 both"
 		}
 		c.Config = cfg
+	}
+	if c.Scope != authz.ScopePrivate {
+		c.Config.EdgeEnabled = false
 	}
 	if in.Alerts != nil {
 		c.Alerts = Alerts{}

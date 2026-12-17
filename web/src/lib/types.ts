@@ -295,6 +295,7 @@ export interface ModelMapping {
 }
 
 export interface ChannelConfig {
+  edgeEnabled?: boolean
   headers?: Record<string, string>
   supportsResponses?: boolean
   /** phase14: openai channels only — the upstream serves legacy `/completions` (FIM via `suffix`). */

@@ -43,6 +43,7 @@ type muxWire struct {
 		SetReadDeadline(time.Time) error
 		SetWriteDeadline(time.Time) error
 	}
+	hints *bodyHints
 	limit int64
 	meter *edgeMeter // counters live on the worker only
 }
@@ -73,6 +74,10 @@ func (c *muxWire) Write(ctx context.Context, k websocket.MessageType, b []byte) 
 			h[0] |= 128
 		}
 	}
+	return c.writeFrame(ctx, h, b, raw)
+}
+
+func (c *muxWire) writeFrame(ctx context.Context, h [5]byte, b []byte, raw int) error {
 	binary.BigEndian.PutUint32(h[1:], uint32(len(b)))
 	deadline, _ := ctx.Deadline()
 	if err := c.Conn.SetWriteDeadline(deadline); err != nil {
@@ -146,6 +151,7 @@ func muxConfig() *yamux.Config {
 type edgePool struct {
 	mu      sync.Mutex
 	session *yamux.Session
+	hints   *bodyHints
 }
 
 func (p *edgePool) close() {
@@ -163,7 +169,7 @@ func (w *worker) openTurn(ctx context.Context) (edgeWire, error) {
 		if l := w.meter.quic.Load(); l != nil && l.conn.Context().Err() == nil {
 			l.active.Add(1)
 			if stream, err := l.conn.OpenStream(); err == nil {
-				return &muxWire{Conn: &quicTurn{Stream: stream, link: l}, meter: w.meter}, nil
+				return &muxWire{Conn: &quicTurn{Stream: stream, link: l}, meter: w.meter, hints: &l.hints}, nil
 			}
 			l.active.Add(-1)
 		}
@@ -274,7 +280,7 @@ func (w *worker) acquireTurn(ctx context.Context, p *edgePool, warm bool) (edgeW
 				if err != nil {
 					return nil, err
 				}
-				return &muxWire{Conn: stream, meter: w.meter}, nil
+				return &muxWire{Conn: stream, meter: w.meter, hints: p.hints}, nil
 			}
 		}
 		conn, _, err := websocket.Dial(ctx, w.endpoint, &websocket.DialOptions{HTTPClient: w.client, HTTPHeader: headers, Subprotocols: []string{muxProtocol}, CompressionMode: websocket.CompressionNoContextTakeover})
@@ -300,7 +306,7 @@ func (w *worker) acquireTurn(ctx context.Context, p *edgePool, warm bool) (edgeW
 	if err != nil {
 		return nil, err
 	}
-	return &muxWire{Conn: stream, meter: w.meter}, nil
+	return &muxWire{Conn: stream, meter: w.meter, hints: p.hints}, nil
 }
 func (w *worker) monitorLink(s *yamux.Session, idx int) {
 	tick := time.NewTicker(10 * time.Second)
@@ -371,6 +377,7 @@ func serveLink(ctx context.Context, conn io.ReadWriteCloser, manager *EdgeManage
 
 func (w *worker) trackLink(p *edgePool, s *yamux.Session, h2 bool) {
 	p.session = s
+	p.hints = new(bodyHints)
 	idx := 0
 	if p == &w.second {
 		idx = 1

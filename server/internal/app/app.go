@@ -231,8 +231,10 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 		return nil, err
 	}
 	nodes, _ := gateway.ParseEdgeNodes(cfg.EdgeNodes)
+	edges := gateway.NewEdgeManager(pool, nodeBox, rec, reg, nodes)
+	chSvc.PersonalNodes = edges.PersonalNodes
 	return &App{
-		edges:   gateway.NewEdgeManager(pool, nodeBox, rec, reg, nodes),
+		edges:   edges,
 		control: ctl,
 		opts:    opts,
 		cfg:     cfg, log: log, pool: pool, providers: providers, currency: cur,
@@ -380,6 +382,7 @@ func (a *App) Handler() http.Handler {
 			a.workspaceRoutes(r)
 			a.channelH.Routes(r)
 			a.keysH.Routes(r)
+			r.Get("/personal-edge-options", a.edges.PersonalOptions)
 			r.Get("/api-bases", a.edges.Directory(a.cfg.PublicURL.String()))
 			a.pricingH.Routes(r)
 			a.logsH.Routes(r)

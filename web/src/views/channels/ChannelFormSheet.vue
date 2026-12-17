@@ -14,12 +14,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
-import { errorMessage, fieldErrors, isApiError, isVersionConflict } from '@/lib/api'
+import { api, errorMessage, fieldErrors, isApiError, isVersionConflict } from '@/lib/api'
 import { balanceThresholdError, buildChannelPayload, emptyChannelForm, formFromChannel, hasBalanceOutput, normalizeSharedWith } from '@/lib/channelForm'
 import { channelsApi } from '@/lib/endpoints'
 import { CHANNEL_BASE_URL_HINTS, CHANNEL_TYPE_LABELS, manifestChannelType, SCOPE_DESCRIPTIONS, SCOPE_LABELS } from '@/lib/labels'
 import { addedGroups, GROUP_SHARE_ADMIN_ONLY } from '@/lib/shares'
 import { isFullChannel } from '@/lib/types'
+import { useAuthStore } from '@/stores/auth'
 import DiscoverModelsDialog from './DiscoverModelsDialog.vue'
 import { emptyPluginForm, pluginPayload, validatePluginForm } from './pluginForm'
 import PluginSection from './PluginSection.vue'
@@ -41,6 +42,30 @@ const reloading = ref(false)
 /** Latest server copy (refreshed after a conflict reload). */
 const current = ref<Channel | null>(null)
 
+const auth = useAuthStore()
+const edgeNodes = ref<string[]>([])
+const edgeFailed = ref(false)
+const ownPrivate = computed(() => form.scope === 'private' && (!current.value || current.value.owner.id === auth.user?.id))
+watch(() => open.value && ownPrivate.value ? current.value?.id || 'new' : '', async (id, _, onCleanup) => {
+  edgeNodes.value = []
+  edgeFailed.value = false
+  if (!id)
+    return
+  const ctrl = new AbortController()
+  onCleanup(() => ctrl.abort())
+  try {
+    const result = await api.get<{ items: string[] }>('/api/personal-edge-options', {
+      query: id === 'new' ? {} : { channelId: id },
+      signal: ctrl.signal,
+    })
+    if (!ctrl.signal.aborted)
+      edgeNodes.value = result.items
+  }
+  catch {
+    if (!ctrl.signal.aborted)
+      edgeFailed.value = true
+  }
+})
 const isEdit = computed(() => current.value !== null)
 
 // ---------- plugin ----------
@@ -648,6 +673,19 @@ function setScope(v: unknown) {
               </SelectContent>
             </Select>
           </FormField>
+          <div v-if="ownPrivate" class="space-y-2 rounded-md border p-3">
+            <div class="flex items-center justify-between gap-3">
+              <Label for="ch-edge">允许 Edge 直连</Label>
+              <Switch id="ch-edge" v-model="form.edgeEnabled" :disabled="!edgeNodes.length && !form.edgeEnabled" />
+            </div>
+            <p class="text-xs text-muted-foreground">
+              {{ edgeFailed ? '节点授权加载失败' : edgeNodes.length ? `可用节点 · ${edgeNodes.join('、')}` : '暂无授权节点' }}。使用对应节点的 API 地址时生效，渠道仍仅限自己使用。
+            </p>
+            <p class="text-xs text-amber-600">
+              开启后，当前和今后获授权的节点可接触请求正文和上游凭据。
+              <strong v-if="/^http:\/\//i.test(form.baseUrl.trim())">HTTP 上游会明文传输正文和凭据。</strong>
+            </p>
+          </div>
           <FormField v-if="form.scope === 'shared'" label="共享给" for="ch-share" :error="errors.sharedWith ?? errors['sharedWith.users'] ?? errors['sharedWith.groups']" :hint="canManage ? '被邀请的用户需要在「渠道 → 共享给我的」中接受后才能使用此渠道；用户组的成员无需接受。他们用自己的 API Key 调用，看不到 Base URL 与凭据。' : '被邀请的用户需要在「渠道 → 共享给我的」中接受后才能使用此渠道（对他们不计费，上游费用由你承担）。他们看不到 Base URL 与凭据。'">
             <SharePicker id="ch-share" v-model="form.sharedWith" :can-share-groups="canManage" :shares="current ? current.shares : []" />
           </FormField>
