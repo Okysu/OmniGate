@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"omnigate/internal/channel"
 	"omnigate/internal/protocol"
 	"omnigate/internal/requestlog"
+	"omnigate/internal/routing"
 )
 
 // ControlReviewModels lists models served by enabled global channels that can
@@ -67,22 +69,38 @@ func (g *Gateway) ControlComplete(ctx context.Context, model, instruction, evide
 		return "", err
 	}
 	candidates, _ := g.candidates(uuid.Nil, nil, model, protocol.OpenAIChat, nil)
-	for _, candidate := range candidates {
+	// Hosted (shared) channels can serve the same model name to users, but
+	// review evidence only goes to global channels.
+	candidates = slices.DeleteFunc(candidates, func(c routeCand) bool { return c.rt.Scope != authz.ScopeGlobal })
+	if len(candidates) == 0 {
+		return "", apperr.NotFound("可用复核模型渠道")
+	}
+	// Same order and failover as user traffic: one channel with a bad key must
+	// not fail the review while another can answer.
+	var failures []string
+	attempts := 0
+	for _, candidate := range g.rank(ctx, candidates, nil, time.Now(), false) {
+		if attempts >= routing.HardAttemptCap || ctx.Err() != nil {
+			break
+		}
 		rt := candidate.rt
-		if rt.Scope != authz.ScopeGlobal {
+		if !g.reg.Breaker.Allow(channel.Target{Channel: rt.ID, Model: model}) {
+			failures = append(failures, rt.Name+"：熔断中")
 			continue
 		}
-		target := channel.Target{Channel: rt.ID, Model: model}
-		if !g.reg.Breaker.Allow(target) {
-			continue
-		}
+		attempts++
 		st := &reqState{dialect: protocol.OpenAIChat, start: time.Now(), info: info, body: body,
 			compat: protocol.Lenient, entry: &requestlog.Entry{Model: model}}
 		response := httptest.NewRecorder()
 		if gerr, _ := g.attempt(response, req, st, rt, channel.TierPlatform); gerr != nil {
-			// Return a stable error class without serializing the upstream body,
-			// which could repeat request evidence.
-			return "", apperr.New(apperr.KindConflict, "review_model_error", "复核模型调用失败（"+gerr.Class+"）")
+			// Report a stable class and status without the upstream body, which
+			// could repeat request evidence.
+			reason := gerr.Class
+			if n := len(st.entry.Attempts); n > 0 && st.entry.Attempts[n-1].StatusCode > 0 {
+				reason += fmt.Sprintf(" HTTP %d", st.entry.Attempts[n-1].StatusCode)
+			}
+			failures = append(failures, rt.Name+"："+reason)
+			continue
 		}
 		var result struct {
 			Choices []struct {
@@ -95,7 +113,10 @@ func (g *Gateway) ControlComplete(ctx context.Context, model, instruction, evide
 				return content, nil
 			}
 		}
-		return "", apperr.New(apperr.KindConflict, "review_invalid_response", "复核模型未返回有效文本")
+		failures = append(failures, rt.Name+"：未返回有效文本")
 	}
-	return "", apperr.NotFound("可用复核模型渠道")
+	if len(failures) == 0 {
+		failures = append(failures, "复核超时或已取消")
+	}
+	return "", apperr.New(apperr.KindConflict, "review_model_error", "复核模型调用失败（"+strings.Join(failures, "；")+"）")
 }

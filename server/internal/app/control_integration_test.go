@@ -516,3 +516,40 @@ func TestControlWindowEscalationReviewBan(t *testing.T) {
 		t.Fatalf("test wrote records %v -> %v", before, after)
 	}
 }
+
+func TestControlReviewFailsOverBetweenGlobalChannels(t *testing.T) {
+	e := setupGateway(t)
+	var status atomic.Int64
+	status.Store(200)
+	var badCalls, goodCalls atomic.Int64
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		badCalls.Add(1)
+		http.Error(w, `{"error":{"message":"upstream private detail"}}`, http.StatusForbidden)
+	}))
+	defer bad.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		goodCalls.Add(1)
+		if code := int(status.Load()); code != 200 {
+			http.Error(w, `{"error":{"message":"upstream private detail"}}`, code)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"r","object":"chat.completion","model":"reviewer","choices":[{"index":0,"message":{"role":"assistant","content":"{\"violation\":false,\"category\":\"none\",\"confidence\":0.9,\"reason\":\"正常\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+	}))
+	defer good.Close()
+	// The broken channel is preferred, so it is always tried first.
+	e.channel(e.admin, map[string]any{"name": "失效渠道", "type": "openai", "scope": "global", "priority": 10, "baseUrl": bad.URL + "/v1", "models": models("reviewer")})
+	e.channel(e.admin, map[string]any{"name": "正常渠道", "type": "openai", "scope": "global", "baseUrl": good.URL + "/v1", "models": models("reviewer")})
+	test := func() map[string]any {
+		t.Helper()
+		return e.mustDo(e.admin, http.MethodPost, "/api/admin/control/escalation/test", map[string]any{"models": []string{"reviewer"}, "samples": []string{"x"}}, 200)
+	}
+	if out := test(); out["error"] != nil || out["wouldBan"] != false || badCalls.Load() != 1 || goodCalls.Load() != 1 {
+		t.Fatalf("no failover (bad=%d good=%d): %v", badCalls.Load(), goodCalls.Load(), out)
+	}
+	status.Store(401)
+	msg := fmt.Sprint(test()["error"])
+	if !strings.Contains(msg, "失效渠道") || !strings.Contains(msg, "正常渠道：upstream_authentication HTTP 401") || strings.Contains(msg, "private detail") {
+		t.Fatalf("failure does not name the channels: %s", msg)
+	}
+}
