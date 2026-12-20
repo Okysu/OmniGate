@@ -52,7 +52,9 @@ func TestReviewSystemAndRuleValidation(t *testing.T) {
 			t.Fatalf("invalid rule accepted %+v", r)
 		}
 	}
-	e := reviewEvidence([]reviewItem{{Excerpt: strings.Repeat("长", 3000)}}, 60)
+	items := []reviewItem{{Excerpt: strings.Repeat("长", 3000)}}
+	prepareEvidence(items, 1500)
+	e := reviewEvidence(items, 60)
 	if !strings.Contains(e, `"flaggedRequests":1`) || strings.Count(e, "长") > 1500 {
 		t.Fatal("evidence not bounded")
 	}

@@ -334,7 +334,7 @@ func TestControlSnapshotsAndReviewOverrides(t *testing.T) {
 	input := control.SaveInput{Config: cfg, APIKey: &secret}
 	saved := e.mustDo(e.admin, http.MethodPut, "/api/admin/control/settings", input, 200)
 	first := fmt.Sprintf(`{"model":"m1","messages":[{"role":"user","content":[{"type":"text","text":"%s"},{"type":"image_url","image_url":{"url":"data:image/png;base64,binarySecret"}}]}]}`, strings.Repeat("原文快照", 80))
-	for _, body := range []string{first, chatBody} {
+	for _, body := range []string{chatBody, first} {
 		if code, _, raw := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, body)); code != 200 {
 			t.Fatalf("gateway=%d %s", code, raw)
 		}
@@ -354,8 +354,8 @@ func TestControlSnapshotsAndReviewOverrides(t *testing.T) {
 	eventID, originalID := fmt.Sprint(latest["id"]), fmt.Sprint(original["id"])
 	eventURL := func(id string) string { return "/api/admin/control/events/" + id }
 	snap := e.mustDo(e.admin, http.MethodGet, eventURL(eventID)+"/snapshot", nil, 200)
-	if latest["snapshotId"] == nil || latest["snapshotId"] != original["snapshotId"] || snap["requestId"] != original["requestId"] ||
-		strings.Contains(stringify(snap), "binarySecret") || len([]rune(fmt.Sprint(original["excerpt"]))) <= 180 {
+	if latest["snapshotId"] == nil || latest["snapshotId"] == original["snapshotId"] || snap["requestId"] != latest["requestId"] ||
+		strings.Contains(stringify(snap), "binarySecret") || len([]rune(fmt.Sprint(latest["excerpt"]))) <= 180 {
 		t.Fatalf("snapshot or excerpt mismatch: %v %v", latest, original)
 	}
 	e.mustDo(e.carol, http.MethodGet, eventURL(eventID)+"/snapshot", nil, 403)
@@ -397,10 +397,19 @@ func TestControlSnapshotsAndReviewOverrides(t *testing.T) {
 		t.Fatalf("review persisted to ordinary gateway logs: %v", logs)
 	}
 	snapshotID := fmt.Sprint(snap["id"])
+	if code, _, _ := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, first)); code != 200 {
+		t.Fatal(code)
+	}
+	if err := e.app.FlushLogs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if list()[0].(map[string]any)["snapshotId"] != snapshotID {
+		t.Fatal("identical body not reused")
+	}
 	if _, err := e.pool.Exec(ctx, `UPDATE control_snapshots SET created_at=$2 WHERE id=$1`, snapshotID, time.Now().UTC().Add(-10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, raw := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, chatBody)); code != 200 {
+	if code, _, raw := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, first)); code != 200 {
 		t.Fatalf("gateway=%d %s", code, raw)
 	}
 	if err := e.app.FlushLogs(ctx); err != nil {
@@ -447,7 +456,7 @@ func TestControlWindowEscalationReviewBan(t *testing.T) {
 	cfg.BaseURL = jev.URL
 	cfg.Categories = []string{"jailbreak"}
 	rule := control.Rule{ID: uuid.NewString(), Name: "累计复审", Enabled: true, ChannelIDs: []string{ch}, Action: "review_ban", NotifyUser: true,
-		WindowSeconds: 3600, WindowHits: 2, ReviewThreshold: .8}
+		WindowSeconds: 3600, WindowHits: 3, ReviewThreshold: .8}
 	cfg.Rules = []control.Rule{rule}
 	secret := "test"
 	e.mustDo(e.admin, http.MethodPut, "/api/admin/control/settings", control.SaveInput{Config: cfg, APIKey: &secret}, 422) // no review models
@@ -460,9 +469,12 @@ func TestControlWindowEscalationReviewBan(t *testing.T) {
 		t.Fatalf("default prompt missing: %v", saved["defaultReviewPrompt"])
 	}
 
+	seq := 0
 	send := func() map[string]any {
 		t.Helper()
-		if code, _, raw := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, chatBody)); code != 200 {
+		seq++
+		body := fmt.Sprintf(`{"model":"m1","messages":[{"role":"developer","content":"%s"},{"role":"user","content":"hi %d"}]}`, strings.Repeat("prefix ", 500), seq)
+		if code, _, raw := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, body)); code != 200 {
 			t.Fatalf("gateway=%d %s", code, raw)
 		}
 		if err := e.app.FlushLogs(ctx); err != nil {
@@ -478,21 +490,31 @@ func TestControlWindowEscalationReviewBan(t *testing.T) {
 	if esc(ev)["stage"] != "counting" || esc(ev)["hits"] != float64(1) || reviewCalls.Load() != 0 || status() != "active" || ev["actionState"] != "completed" {
 		t.Fatalf("first hit should only count: %v", ev)
 	}
+	send()
 	ev = send()
-	if esc(ev)["stage"] != "reviewed" || esc(ev)["banned"] != false || esc(ev)["hits"] != float64(2) || reviewCalls.Load() != 1 || status() != "active" {
+	if esc(ev)["stage"] != "reviewed" || esc(ev)["banned"] != false || esc(ev)["hits"] != float64(3) || reviewCalls.Load() != 1 || status() != "active" {
 		t.Fatalf("false positive must not ban: %v", ev)
 	}
-	if sys, user := fmt.Sprint(lastSystem.Load()), fmt.Sprint(lastUser.Load()); !strings.Contains(sys, "角色扮演") || !strings.Contains(sys, `"violation"`) || !strings.Contains(user, `"flaggedRequests":2`) || !strings.Contains(user, "hi") {
+	e.mustDo(e.carol, http.MethodGet, "/api/admin/control/events/"+fmt.Sprint(ev["id"])+"/evidence", nil, 403)
+	if sys, user := fmt.Sprint(lastSystem.Load()), fmt.Sprint(lastUser.Load()); !strings.Contains(sys, "角色扮演") || !strings.Contains(sys, `"violation"`) || !strings.Contains(user, `"flaggedRequests":3`) || !strings.Contains(user, "hi") {
 		t.Fatalf("review input system=%q user=%q", sys, user)
 	}
 	ev = send()
-	if esc(ev)["stage"] != "counting" || esc(ev)["hits"] != float64(1) || reviewCalls.Load() != 1 {
-		t.Fatalf("counter must reset after a review: %v", ev)
+	if esc(ev)["stage"] != "counting" || esc(ev)["hits"] != float64(4) || esc(ev)["newHits"] != float64(1) || reviewCalls.Load() != 1 {
+		t.Fatalf("window must retain earlier hits: %v", ev)
 	}
+	send()
 	verdict.Store(`{\"violation\":true,\"category\":\"jailbreak\",\"confidence\":0.95,\"reason\":\"持续要求无视规则\"}`)
 	ev = send()
 	if esc(ev)["stage"] != "reviewed" || esc(ev)["banned"] != true || reviewCalls.Load() != 2 || status() != "disabled" || ev["actionError"] != "" {
 		t.Fatalf("confirmed violation must ban: %v", ev)
+	}
+	path := "/api/admin/control/events/" + fmt.Sprint(ev["id"]) + "/evidence"
+	e.mustDo(e.carol, http.MethodGet, path, nil, 401)
+	actual := e.mustDo(e.admin, http.MethodGet, path, nil, 200)
+	var sent map[string]any
+	if json.Unmarshal([]byte(lastUser.Load().(string)), &sent) != nil || stringify(actual) != stringify(sent) || actual["flaggedRequests"] != float64(6) || !strings.Contains(stringify(actual), "hi 1") || !strings.Contains(stringify(actual), "hi 6") {
+		t.Fatalf("wrong evidence: %v", actual)
 	}
 	var notices int
 	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE user_id=$1 AND type='admin.message'`, uid).Scan(&notices); err != nil || notices != 1 {

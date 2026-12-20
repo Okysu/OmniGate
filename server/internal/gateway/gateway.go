@@ -574,15 +574,16 @@ func (g *Gateway) rank(ctx context.Context, cands []routeCand, rule *routing.Rul
 
 // reqState carries everything about one gateway request.
 type reqState struct {
-	compression    *compressionStats
-	edge           *edgeSession
-	job            *edgeJob
-	hosting        *channel.Hosting
-	timing         timingPoint
-	firstByte      timingPoint
-	upstreamTTFB   time.Duration
-	controlChecked map[string]bool
-	controlBody    []byte // text-only JSON for multipart prompts; binary uploads stay local
+	compression     *compressionStats
+	edge            *edgeSession
+	job             *edgeJob
+	hosting         *channel.Hosting
+	timing          timingPoint
+	firstByte       timingPoint
+	upstreamTTFB    time.Duration
+	controlChecked  map[string]bool
+	controlResponse *control.ResponseSample
+	controlBody     []byte // text-only JSON for multipart prompts; binary uploads stay local
 	// deferHealth is set while an attempt may still be retried on the same
 	// channel: its transient failure is held in pending instead of counting
 	// against the channel, so one request's retries count once.
@@ -933,7 +934,8 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				if st.edge != nil {
 					loadBody = st.fullBody
 				}
-				stop, err := g.opts.Control.Check(r.Context(), control.Input{LoadBody: loadBody, ObserveJev: func(elapsed time.Duration) { st.timing.add(stageJev, elapsed) }, RequestID: st.entry.RequestID, UserID: a.UserID, KeyID: a.Key.ID, ChannelID: c.rt.ID, Model: model, Dialect: st.dialect, Body: body}, st.controlChecked)
+				st.controlResponse = nil
+				stop, err := g.opts.Control.Check(r.Context(), control.Input{Capture: func(sample *control.ResponseSample) { st.controlResponse = sample }, LoadBody: loadBody, ObserveJev: func(elapsed time.Duration) { st.timing.add(stageJev, elapsed) }, RequestID: st.entry.RequestID, UserID: a.UserID, KeyID: a.Key.ID, ChannelID: c.rt.ID, Model: model, Dialect: st.dialect, Body: body}, st.controlChecked)
 				if err != nil {
 					g.reg.Breaker.Release(target)
 					g.log.ErrorContext(r.Context(), "request control failed", "err", err)
@@ -1748,7 +1750,10 @@ func (g *Gateway) unary(w http.ResponseWriter, st *reqState, rt *channel.Runtime
 	}
 	g.reg.Breaker.Success(channel.Target{Channel: rt.ID, Model: st.info.Model})
 	g.writeHeaders(w, st, "application/json")
-	_, _ = w.Write(out)
+	if _, writeErr := w.Write(out); writeErr == nil && st.controlResponse != nil {
+		st.controlResponse.Observe(out)
+		st.controlResponse.Finish()
+	}
 	st.entry.StatusCode = http.StatusOK
 	st.entry.TTFTMs = &ttft
 	st.entry.Usage = usage
@@ -1854,6 +1859,9 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 			}
 			break
 		}
+		if st.controlResponse != nil {
+			st.controlResponse.Observe(ev.Data)
+		}
 		if proc.Done() && !protocol.IsImages(st.dialect) && !protocol.IsAudio(st.dialect) {
 			// A text protocol's terminal event already contains its final usage.
 			// Responses-compatible proxies may append a Chat [DONE] sentinel;
@@ -1868,6 +1876,9 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 		if !proc.Done() {
 			streamErr = protocol.NewError(protocol.ErrUpstreamInvalid, "upstream stream ended without a terminal event")
 		}
+	}
+	if streamErr == nil && st.controlResponse != nil {
+		st.controlResponse.Finish()
 	}
 
 	// Only the usage the upstream reported is billed (ADR-0006): an estimate

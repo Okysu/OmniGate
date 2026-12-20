@@ -22,6 +22,7 @@ func (s *Service) AdminRoutes(r chi.Router) {
 	r.With(auth.Require(authz.SettingsWrite)).Put("/control/settings", s.putSettings)
 	r.With(auth.Require(authz.SettingsWrite)).Get("/control/events", s.listEvents)
 	r.With(auth.Require(authz.SettingsWrite)).Get("/control/events/{id}/snapshot", s.getSnapshot)
+	r.With(auth.Require(authz.SettingsWrite)).Get("/control/events/{id}/evidence", s.getEvidence)
 	r.With(auth.Require(authz.SettingsWrite)).Get("/control/review-models", s.getReviewModels)
 	r.With(auth.Require(authz.SettingsWrite)).Post("/control/review", s.review)
 	r.With(auth.Require(authz.SettingsWrite)).Post("/control/escalation/test", s.testEscalation)

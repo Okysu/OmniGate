@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ControlEscalation, ControlEvent, ControlRule, ControlSettings, ControlSnapshot } from '@/lib/control'
+import type { ControlEscalation, ControlEvent, ControlEvidence, ControlRule, ControlSettings, ControlSnapshot } from '@/lib/control'
 import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import PageHeader from '@/components/PageHeader.vue'
@@ -22,7 +22,7 @@ import { channelsApi } from '@/lib/endpoints'
 import ControlEscalationTest from './ControlEscalationTest.vue'
 import ControlReviewDialog from './ControlReviewDialog.vue'
 
-const settings = ref<ControlSettings>({ enabled: false, baseUrl: 'https://api.typesafe.ai/v1', model: 'jev-latest', threshold: 0.7, categories: [], failClosed: false, storeExcerpt: true, excerptChars: 1000, storeSnapshots: true, snapshotWindowSeconds: 300, keep: 1000, minChars: 1, timeoutMs: 10000, rules: [], reviewPrompt: '', version: 0, apiKeySet: false, defaultReviewPrompt: '' })
+const settings = ref<ControlSettings>({ enabled: false, baseUrl: 'https://api.typesafe.ai/v1', model: 'jev-latest', threshold: 0.7, categories: [], failClosed: false, reviewChars: 24000, storeResponse: false, storeExcerpt: true, excerptChars: 1000, storeSnapshots: true, snapshotWindowSeconds: 300, keep: 1000, minChars: 1, timeoutMs: 10000, rules: [], reviewPrompt: '', version: 0, apiKeySet: false, defaultReviewPrompt: '' })
 const reviewModelOptions = ref<{ value: string, label: string }[]>([])
 // An empty stored prompt means the built-in default; show it for editing.
 const reviewPromptText = computed({
@@ -58,9 +58,9 @@ const detailOpen = computed({ get: () => selected.value !== null, set: (v: boole
 const actions: Record<ControlRule['action'], string> = { audit: '仅审计', block: '拦截请求', notify: '通知用户', ban: '自动封禁账号', review_ban: '累计复审封禁' }
 const escalationStages: Record<ControlEscalation['stage'], string> = { counting: '计数中', reviewed: '已复审', error: '复审失败', skipped: '已跳过' }
 function escalationText(e: ControlEscalation) {
-  if (e.stage === 'counting') return `窗口内 ${e.hits}/${e.required} 次，未达复审条件`
+  if (e.stage === 'counting') return `新增 ${e.newHits ?? e.hits}/${e.required} 次，未达复审条件`
   if (e.stage === 'reviewed' && e.verdict) {
-    const outcome = e.banned ? '确认违规并封禁' : e.verdict.violation ? '违规但置信度不足，未封禁' : '判定误判，未封禁'
+    const outcome = e.banned ? '确认违规并封禁' : e.verdict.violation ? '违规但置信度不足，未封禁' : e.verdict.insufficientEvidence ? '证据不足，未封禁' : e.verdict.insufficientEvidence === false ? '确认误报，未封禁' : '未确认违规，未封禁'
     return `${outcome} · ${controlVerdictLabels[e.verdict.category]} · 置信度 ${controlPercent(e.verdict.confidence)}`
   }
   return `${escalationStages[e.stage]}${e.error ? `：${e.error}` : ''}`
@@ -139,7 +139,29 @@ async function loadEvents() {
   catch (e) { error.value = errorMessage(e) }
   finally { loadingEvents.value = false }
 }
+const evidence = ref<ControlEvidence | null>(null)
+const evidenceLoading = ref(false)
+const evidenceError = ref('')
+async function loadEvidence() {
+  if (!selected.value) return
+  const version = snapshotVersion
+  evidenceLoading.value = true
+  evidenceError.value = ''
+  try {
+    const data = await controlApi.evidence(selected.value.id)
+    if (version === snapshotVersion) evidence.value = data
+  }
+  catch (err) {
+    if (version === snapshotVersion) evidenceError.value = errorMessage(err)
+  }
+  finally {
+    if (version === snapshotVersion) evidenceLoading.value = false
+  }
+}
 function showDetail(event: ControlEvent) {
+  evidence.value = null
+  evidenceError.value = ''
+  evidenceLoading.value = false
   snapshotVersion++
   snapshot.value = null
   snapshotLoading.value = false
@@ -148,7 +170,7 @@ function showDetail(event: ControlEvent) {
 }
 async function loadSnapshot() {
   if (!selected.value?.snapshotId) return
-  const version = ++snapshotVersion
+  const version = snapshotVersion
   snapshotLoading.value = true
   snapshotError.value = ''
   try {
@@ -235,7 +257,7 @@ onMounted(() => { void load(); void loadEvents() })
             <FormField label="保存请求快照" for="control-snapshots" hint="仅为命中或检查异常的请求保存过滤后的文本，单份上限 1 MB。">
               <Switch id="control-snapshots" v-model="settings.storeSnapshots" />
             </FormField>
-            <FormField label="快照去重窗口（秒）" for="control-snapshot-window" hint="同一用户在窗口内共用首份快照。">
+            <FormField label="快照去重窗口（秒）" for="control-snapshot-window" hint="仅复用同一用户、模型、协议且请求正文完全相同的快照。">
               <Input id="control-snapshot-window" v-model.number="settings.snapshotWindowSeconds" type="number" min="60" max="86400" :disabled="!settings.storeSnapshots" />
             </FormField>
             <FormField label="审查分类" for="control-categories" hint="每行一类，最多 32 类。格式：名称 | 判断问题 | 命中条件 | 非命中条件；也可仅填写一句问题。清空后不再审查。" class="sm:col-span-2">
@@ -254,6 +276,14 @@ onMounted(() => { void load(); void loadEvents() })
             <p class="text-muted-foreground text-sm">
               用于「累计复审封禁」规则：窗口内达到次数后，平台模型依据这些请求摘要判断是否确属网络攻击、模型蒸馏或越狱。系统会自动追加 JSON 输出格式要求。默认提示词已明确排除角色扮演、广告营销等正常用途。
             </p>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <FormField label="复审文本总上限（字符）" for="control-review-chars" hint="每轮 10000 至 60000 字符，按送审条数分配，优先保留最近的用户要求。">
+                <Input id="control-review-chars" v-model.number="settings.reviewChars" type="number" min="10000" max="60000" />
+              </FormField>
+              <FormField label="保存平台回复片段" for="control-response" hint="默认关闭。开启后，累计复审命中的可见回复最多保留 800 字符，可能含敏感信息。回复尚未完成或 Edge 直连时可能缺失。">
+                <Switch id="control-response" v-model="settings.storeResponse" :disabled="!settings.storeExcerpt" />
+              </FormField>
+            </div>
             <Textarea id="control-review-prompt" v-model="reviewPromptText" rows="12" aria-label="累计复审提示词" />
           </CardContent>
         </Card>
@@ -314,7 +344,7 @@ onMounted(() => { void load(); void loadEvents() })
               当前请求放行，命中后停用账号，使其所有 Key 的后续请求失效；无自动解封期限，可由管理员复核后恢复。系统管理员账号不会被自动停用。
             </p>
             <template v-if="rule.action === 'review_ban'">
-              <FormField :for="`control-window-${rule.id}`" label="统计窗口（分钟）" hint="同一用户在该规则下的 Jev 命中按窗口累计；每次复审后重新计数。">
+              <FormField :for="`control-window-${rule.id}`" label="统计窗口（分钟）" hint="按用户和规则滑动统计。每新增指定次数触发复审，保留窗口内此前的命中。">
                 <Input :id="`control-window-${rule.id}`" :model-value="(rule.windowSeconds ?? 0) / 60" type="number" min="1" max="43200" @update:model-value="v => rule.windowSeconds = Math.round(Number(v) * 60)" />
               </FormField>
               <FormField :for="`control-hits-${rule.id}`" label="触发复审的命中次数" hint="1—50。人工复核为未命中的记录不计入。">
@@ -327,7 +357,7 @@ onMounted(() => { void load(); void loadEvents() })
                 <Input :id="`control-review-threshold-${rule.id}`" v-model.number="rule.reviewThreshold" type="number" min="0.01" max="1" step="0.05" />
               </FormField>
               <p class="text-muted-foreground text-sm sm:col-span-2">
-                Jev 命中只计数并放行请求；窗口内达到次数后，把这些请求的摘要交给复审模型。仅当模型确认属于网络攻击、模型蒸馏或越狱时停用账号，并按上方开关通知；模型判定误判或调用失败均不封禁。需开启「保存文本摘要」。
+                Jev 命中后放行，复审最近最多 50 条命中摘要。仅当复审确认违规且达到置信度阈值时停用账号。证据不足或复审失败均不封禁。需开启「保存文本摘要」。
               </p>
             </template>
           </CardContent>
@@ -365,7 +395,7 @@ onMounted(() => { void load(); void loadEvents() })
                     </div>
                   </TableCell><TableCell>
                     {{ actions[event.action] }}<div v-if="event.escalation" class="text-muted-foreground text-xs" :class="event.escalation.banned ? 'text-destructive' : ''">
-                      {{ escalationStages[event.escalation.stage] }}{{ event.escalation.stage === 'counting' ? ` ${event.escalation.hits}/${event.escalation.required}` : event.escalation.banned ? ' · 已封禁' : '' }}
+                      {{ escalationStages[event.escalation.stage] }}{{ event.escalation.stage === 'counting' ? ` ${event.escalation.newHits ?? event.escalation.hits}/${event.escalation.required}` : event.escalation.banned && event.actionState === 'completed' ? ' · 已封禁' : '' }}
                     </div><div v-if="event.actionState === 'pending'" class="text-muted-foreground text-xs">
                       等待处理 / 待复核
                     </div><div v-if="event.actionError" class="text-destructive text-xs">
@@ -419,14 +449,45 @@ onMounted(() => { void load(); void loadEvents() })
         </p>
         <div v-if="selected.escalation" class="space-y-1 rounded-md border p-3 text-sm">
           <p class="font-medium">
-            累计复审：{{ escalationText(selected.escalation) }}
+            累计复审：{{ selected.escalation.banned && selected.actionState !== 'completed' ? '确认违规，封禁未确认完成' : escalationText(selected.escalation) }}
           </p>
           <p class="text-muted-foreground">
-            窗口 {{ Math.round(selected.escalation.windowSeconds / 60) }} 分钟 · 命中 {{ selected.escalation.hits }}/{{ selected.escalation.required }}{{ selected.escalation.model ? ` · 模型 ${selected.escalation.model}` : '' }}
+            窗口 {{ Math.round(selected.escalation.windowSeconds / 60) }} 分钟 · 累计 {{ selected.escalation.hits }} 条 · 新增 {{ selected.escalation.newHits ?? selected.escalation.hits }}/{{ selected.escalation.required }}{{ selected.escalation.model ? ` · 模型 ${selected.escalation.model}` : '' }}
           </p>
           <p v-if="selected.escalation.verdict?.reason">
             {{ selected.escalation.verdict.reason }}
           </p>
+          <Button v-if="selected.escalation.evidenceCount && !evidence" variant="outline" size="sm" :disabled="evidenceLoading" @click="loadEvidence">
+            查看送审证据（{{ selected.escalation.evidenceCount }} 条，重复 {{ selected.escalation.duplicates ?? 0 }} 条）
+          </Button>
+          <p v-if="evidenceError" role="alert" class="text-destructive">
+            {{ evidenceError }}
+          </p>
+          <div v-if="evidence" class="max-h-96 space-y-3 overflow-y-auto overscroll-contain py-2 break-all">
+            <article v-for="item in evidence.requests" :key="item.eventId" class="space-y-1 border-t pt-2 text-xs">
+              <p>{{ when(item.time) }} · {{ item.model }} · {{ item.jevCategory }}</p>
+              <p class="text-muted-foreground">
+                {{ item.requestId }}
+              </p>
+              <p v-if="item.duplicateOf">
+                正文重复 · {{ item.duplicateOf }}
+              </p>
+              <p v-else-if="item.sameUserTurnAs">
+                用户文本相同 · {{ item.sameUserTurnAs }}
+              </p>
+              <p>{{ [item.toolContinuation && '可能是工具续跑', item.truncated && '已截取', item.legacyExcerpt && '旧版摘要'].filter(Boolean).join(' · ') }}</p>
+              <pre class="whitespace-pre-wrap">{{ item.excerpt }}</pre>
+              <p v-if="item.platformReply" class="whitespace-pre-wrap">
+                平台回复片段 · {{ item.platformReply }}
+              </p>
+            </article>
+            <details>
+              <summary class="cursor-pointer">
+                送审 JSON
+              </summary>
+              <pre class="text-xs whitespace-pre-wrap">{{ JSON.stringify(evidence, null, 2) }}</pre>
+            </details>
+          </div>
         </div>
         <p class="bg-muted rounded-md p-3 text-sm whitespace-pre-wrap break-words">
           {{ selected.excerpt || '未保存文本摘要' }}
@@ -436,7 +497,7 @@ onMounted(() => { void load(); void loadEvents() })
             快照来源 {{ snapshot.requestId }} · {{ when(snapshot.createdAt) }}{{ snapshot.truncated ? ' · 已截取' : '' }}
           </p>
           <p v-if="snapshot.requestId !== selected.requestId" class="text-muted-foreground">
-            此记录引用同一用户窗口内的首份快照。
+            {{ snapshot.legacyShared ? '旧版共享快照来自其他请求，无法确认正文一致，已禁用复核。' : '相同正文复用了此前的快照。' }}
           </p>
           <pre class="bg-muted max-h-72 overflow-auto rounded-md p-3 text-xs whitespace-pre-wrap break-all">{{ JSON.stringify(snapshot.payload, null, 2) }}</pre>
         </div>
@@ -447,7 +508,7 @@ onMounted(() => { void load(); void loadEvents() })
           <Button v-if="selected.snapshotId && !snapshot" variant="outline" :disabled="snapshotLoading" @click="loadSnapshot">
             {{ snapshotLoading ? '读取中…' : '查看请求快照' }}
           </Button>
-          <Button :disabled="!selected.snapshotId" @click="openReview([selected])">
+          <Button :disabled="!selected.snapshotId || snapshot?.legacyShared" @click="openReview([selected])">
             模型复核
           </Button>
           <Button variant="destructive" @click="openDelete(selected.id)">

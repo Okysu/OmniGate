@@ -14,13 +14,14 @@ import (
 const MaxSnapshotBytes = 1 << 20
 
 type Snapshot struct {
-	ID        uuid.UUID       `json:"id"`
-	RequestID string          `json:"requestId"`
-	Model     string          `json:"model"`
-	Dialect   string          `json:"dialect"`
-	Payload   json.RawMessage `json:"payload"`
-	Truncated bool            `json:"truncated"`
-	CreatedAt time.Time       `json:"createdAt"`
+	LegacyShared bool            `json:"legacyShared,omitempty"`
+	ID           uuid.UUID       `json:"id"`
+	RequestID    string          `json:"requestId"`
+	Model        string          `json:"model"`
+	Dialect      string          `json:"dialect"`
+	Payload      json.RawMessage `json:"payload"`
+	Truncated    bool            `json:"truncated"`
+	CreatedAt    time.Time       `json:"createdAt"`
 }
 
 // SnapshotPayload preserves text, messages and tool call arguments while removing
@@ -130,7 +131,9 @@ func saveSnapshot(ctx context.Context, tx db.Tx, in Input, window time.Duration)
 	}
 	var id uuid.UUID
 	now := time.Now().UTC()
-	err := tx.QueryRow(ctx, `SELECT id FROM control_snapshots WHERE user_id=$1 AND created_at>$2 ORDER BY created_at DESC,id DESC LIMIT 1`, in.UserID, now.Add(-window)).Scan(&id)
+	// Hash before truncation. Two long inputs may have identical visible ends.
+	hash := digest(in.Body)
+	err := tx.QueryRow(ctx, `SELECT id FROM control_snapshots WHERE user_id=$1 AND created_at>$2 AND body_hash=$3 AND model=$4 AND dialect=$5 ORDER BY created_at DESC,id DESC LIMIT 1`, in.UserID, now.Add(-window), hash, in.Model, in.Dialect).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
@@ -139,7 +142,7 @@ func saveSnapshot(ctx context.Context, tx db.Tx, in Input, window time.Duration)
 	}
 	id = uuid.Must(uuid.NewV7())
 	payload, truncated := SnapshotPayload(in.Body)
-	_, err = tx.Exec(ctx, `INSERT INTO control_snapshots(id,user_id,request_id,model,dialect,payload,truncated,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, in.UserID, in.RequestID, in.Model, in.Dialect, payload, truncated, now)
+	_, err = tx.Exec(ctx, `INSERT INTO control_snapshots(id,user_id,request_id,model,dialect,payload,truncated,created_at,body_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, in.UserID, in.RequestID, in.Model, in.Dialect, payload, truncated, now, hash)
 	return id, err
 }
 

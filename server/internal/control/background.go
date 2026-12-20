@@ -16,12 +16,21 @@ type backgroundChecks struct {
 }
 
 func (s *Service) enqueue(p snapshot, rule *Rule, in Input) bool {
-	b := &s.background
-	size := len(in.Body)
+	return s.background.schedule(len(in.Body), in.RequestID, rule.ID, func() func() {
+		in.Body = bytes.Clone(in.Body)
+		return func() {
+			if _, err := s.evaluate(context.Background(), p, rule, in); err != nil {
+				slog.Error("Jev background check failed", "requestId", in.RequestID, "ruleId", rule.ID, "error", err)
+			}
+		}
+	})
+}
+
+func (b *backgroundChecks) schedule(size int, requestID, ruleID string, prepare func() func()) bool {
 	b.mu.Lock()
 	if b.stopped || b.pending >= 128 || size > 128<<20-b.size {
 		b.mu.Unlock()
-		slog.Warn("Jev background check skipped: unavailable or full", "requestId", in.RequestID, "ruleId", rule.ID)
+		slog.Warn("Jev background check skipped: unavailable or full", "requestId", requestID, "ruleId", ruleID)
 		return false
 	}
 	if b.pending == 0 {
@@ -31,12 +40,12 @@ func (s *Service) enqueue(p snapshot, rule *Rule, in Input) bool {
 	b.size += size
 	b.mu.Unlock()
 
-	in.Body = bytes.Clone(in.Body)
+	job := prepare()
 	b.mu.Lock()
 	b.queue = append(b.queue, func() {
 		defer func() {
 			if recover() != nil {
-				slog.Error("Jev background check panicked", "requestId", in.RequestID, "ruleId", rule.ID)
+				slog.Error("Jev background check panicked", "requestId", requestID, "ruleId", ruleID)
 			}
 			b.mu.Lock()
 			b.size -= size
@@ -46,9 +55,7 @@ func (s *Service) enqueue(p snapshot, rule *Rule, in Input) bool {
 			}
 			b.mu.Unlock()
 		}()
-		if _, err := s.evaluate(context.Background(), p, rule, in); err != nil {
-			slog.Error("Jev background check failed", "requestId", in.RequestID, "ruleId", rule.ID, "error", err)
-		}
+		job()
 	})
 	if b.workers < 16 {
 		b.workers++

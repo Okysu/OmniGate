@@ -21,9 +21,9 @@ import (
 func (s *Service) snapshotForEvent(ctx context.Context, id uuid.UUID) (Snapshot, error) {
 	var snapshot Snapshot
 	var payload string
-	err := s.pool.QueryRow(ctx, `SELECT s.id,s.request_id,s.model,s.dialect,s.payload,s.truncated,s.created_at
+	err := s.pool.QueryRow(ctx, `SELECT s.id,s.request_id,s.model,s.dialect,s.payload,s.truncated,s.created_at,(s.body_hash='' AND s.request_id<>e.request_id)
 		FROM control_events e JOIN control_snapshots s ON s.id=e.snapshot_id WHERE e.id=$1`, id).
-		Scan(&snapshot.ID, &snapshot.RequestID, &snapshot.Model, &snapshot.Dialect, &payload, &snapshot.Truncated, &snapshot.CreatedAt)
+		Scan(&snapshot.ID, &snapshot.RequestID, &snapshot.Model, &snapshot.Dialect, &payload, &snapshot.Truncated, &snapshot.CreatedAt, &snapshot.LegacyShared)
 	if db.IsNoRows(err) {
 		return snapshot, apperr.NotFound("请求快照")
 	}
@@ -71,6 +71,10 @@ func (s *Service) review(w http.ResponseWriter, r *http.Request) {
 	snapshot, err := s.snapshotForEvent(r.Context(), in.EventID)
 	if err != nil {
 		httpx.WriteError(w, r, err)
+		return
+	}
+	if snapshot.LegacyShared {
+		httpx.WriteError(w, r, apperr.Validation("历史快照来自其他请求，无法核实正文一致性，不能用于复核", nil))
 		return
 	}
 	var target struct {

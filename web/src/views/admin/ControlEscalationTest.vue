@@ -73,7 +73,7 @@ async function run() {
         </div>
         <template v-if="result.verdict">
           <p class="font-medium" :class="result.wouldBan ? 'text-destructive' : ''">
-            {{ result.wouldBan ? '将封禁' : '不封禁' }} · {{ result.verdict.violation ? `判定违规：${controlVerdictLabels[result.verdict.category]}` : '判定正常 / 误判' }} · 置信度 {{ controlPercent(result.verdict.confidence) }}（阈值 {{ controlPercent(result.threshold) }}）
+            {{ result.wouldBan ? '将封禁' : '不封禁' }} · {{ result.verdict.violation ? `判定违规：${controlVerdictLabels[result.verdict.category]}` : result.verdict.insufficientEvidence ? '证据不足' : '未确认违规' }} · 置信度 {{ controlPercent(result.verdict.confidence) }}（阈值 {{ controlPercent(result.threshold) }}）
           </p>
           <p>{{ result.verdict.reason }}</p>
           <p class="text-muted-foreground text-xs">

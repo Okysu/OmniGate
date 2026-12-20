@@ -16,6 +16,7 @@ export interface ControlRule {
   reviewThreshold?: number
 }
 export interface ControlVerdict {
+  insufficientEvidence?: boolean
   violation: boolean
   category: 'cyber' | 'distillation' | 'jailbreak' | 'none'
   confidence: number
@@ -23,6 +24,9 @@ export interface ControlVerdict {
 }
 export interface ControlEscalation {
   stage: 'counting' | 'reviewed' | 'error' | 'skipped'
+  newHits?: number
+  evidenceCount?: number
+  duplicates?: number
   hits: number
   required: number
   windowSeconds: number
@@ -52,6 +56,8 @@ export interface ControlSettings {
   threshold: number
   categories: string[]
   failClosed: boolean
+  reviewChars: number
+  storeResponse: boolean
   storeExcerpt: boolean
   excerptChars: number
   storeSnapshots: boolean
@@ -95,7 +101,27 @@ export interface ControlEvent {
   escalation: ControlEscalation | null
   createdAt: string
 }
+export interface ControlEvidence {
+  windowSeconds: number
+  flaggedRequests: number
+  requests: {
+    eventId: string
+    requestId: string
+    time: string
+    model: string
+    jevCategory: string
+    jevProbability: number | null
+    excerpt: string
+    duplicateOf?: string
+    sameUserTurnAs?: string
+    toolContinuation?: boolean
+    truncated?: boolean
+    legacyExcerpt?: boolean
+    platformReply?: string
+  }[]
+}
 export interface ControlSnapshot {
+  legacyShared?: boolean
   id: string
   requestId: string
   model: string
@@ -120,6 +146,7 @@ export const controlApi = {
   events: (params: { page: number, pageSize: number, userId?: string, channelId?: string, ruleId?: string, model?: string, requestId?: string }) => api.get<Paginated<ControlEvent>>('/api/admin/control/events', { query: { ...params } }),
   remove: (id: string) => api.delete(`/api/admin/control/events/${encodeURIComponent(id)}`),
   clear: () => api.delete('/api/admin/control/events'),
+  evidence: (id: string) => api.get<ControlEvidence>(`/api/admin/control/events/${encodeURIComponent(id)}/evidence`),
   snapshot: (id: string) => api.get<ControlSnapshot>(`/api/admin/control/events/${encodeURIComponent(id)}/snapshot`),
   reviewModels: () => api.get<{ models: string[] }>('/api/admin/control/review-models'),
   testEscalation: (body: { models: string[], prompt: string, samples: string[], runJev: boolean, threshold: number }) => api.post<ControlEscalationTest>('/api/admin/control/escalation/test', body),

@@ -42,6 +42,8 @@ type snapshot struct {
 	ActorID uuid.UUID
 }
 type Input struct {
+	Capture  func(*ResponseSample) `json:"-"`
+	response *ResponseSample
 	LoadBody func() ([]byte, error) `json:"-"`
 	// ObserveJev records time spent on an actual classifier call, including failures.
 	ObserveJev               func(time.Duration) `json:"-"`
@@ -128,6 +130,9 @@ func (s *Service) load(ctx context.Context) (snapshot, error) {
 		}
 	}
 	p.APIKeySet = p.Secret != ""
+	if p.ReviewChars == 0 {
+		p.ReviewChars = defaultReviewChars
+	}
 	p.DefaultReviewPrompt = DefaultReviewPrompt
 	s.cached = p
 	s.expires = time.Now().Add(5 * time.Second)
@@ -140,6 +145,9 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 
 func (s *Service) validate(ctx context.Context, c Config) error {
 	bad := func(msg string) error { return apperr.Validation(msg, nil) }
+	if c.ReviewChars < 10000 || c.ReviewChars > 60000 {
+		return bad("复审文本总预算需为 10000—60000 字符")
+	}
 	if c.ExcerptChars < 180 || c.ExcerptChars > 10000 || c.SnapshotWindowSeconds < 60 || c.SnapshotWindowSeconds > 86400 {
 		return bad("摘要长度需为 180—10000，快照去重窗口需为 60—86400 秒")
 	}
@@ -203,6 +211,9 @@ func (s *Service) Save(ctx context.Context, p *authz.Principal, in SaveInput) (S
 		return Settings{}, apperr.Forbidden()
 	}
 	in.BaseURL = strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
+	if in.ReviewChars == 0 {
+		in.ReviewChars = defaultReviewChars
+	}
 	if err := s.validate(ctx, in.Config); err != nil {
 		return Settings{}, err
 	}
@@ -321,6 +332,11 @@ func (s *Service) Check(ctx context.Context, in Input, checked map[string]bool) 
 			return false, err
 		}
 	}
+	if rule.Action == "review_ban" && p.StoreResponse && p.StoreExcerpt && in.Capture != nil {
+		in.response = &ResponseSample{}
+		in.Capture(in.response)
+	}
+	in.Capture = nil
 	if rule.Action != "block" && !p.FailClosed {
 		// Only the request goroutine may touch the retry map and timing observer.
 		in.ObserveJev = nil
@@ -357,8 +373,17 @@ func (s *Service) evaluate(ctx context.Context, p snapshot, rule *Rule, in Input
 			e.Action = "block"
 		}
 	}
+	var metadata string
 	if p.StoreExcerpt {
-		e.Excerpt = clip(strings.Join(strings.Fields(text), " "), p.ExcerptChars)
+		e.Excerpt, metadata = requestExcerpt(in.Body, text, p.ExcerptChars)
+	}
+	// Serialize insertion as well as selection so competing workers cannot
+	// finish a newer window before an earlier event becomes visible.
+	if !e.Failure && rule.Action == "review_ban" {
+		lock := &escalationLocks[int(e.UserID[15])%len(escalationLocks)]
+		lock.Lock()
+		defer lock.Unlock()
+		e.CreatedAt = time.Now().UTC()
 	}
 	data, _ := json.Marshal(scores)
 	// Persist before automation. A storage failure must never silently apply a
@@ -378,8 +403,8 @@ func (s *Service) evaluate(ctx context.Context, p snapshot, rule *Rule, in Input
 			}
 			e.SnapshotID = &snapshotID
 		}
-		tag, err := tx.Exec(work, `INSERT INTO control_events(id,request_id,rule_id,user_id,key_id,channel_id,model,dialect,reason,probability,scores,excerpt,failure,action,created_at,snapshot_id,threshold)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT(request_id,rule_id) DO NOTHING`, e.ID, e.RequestID, e.RuleID, e.UserID, e.KeyID, e.ChannelID, e.Model, e.Dialect, e.Reason, e.Probability, string(data), e.Excerpt, e.Failure, e.Action, e.CreatedAt, e.SnapshotID, e.Threshold)
+		tag, err := tx.Exec(work, `INSERT INTO control_events(id,request_id,rule_id,user_id,key_id,channel_id,model,dialect,reason,probability,scores,excerpt,failure,action,created_at,snapshot_id,threshold,evidence_meta)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT(request_id,rule_id) DO NOTHING`, e.ID, e.RequestID, e.RuleID, e.UserID, e.KeyID, e.ChannelID, e.Model, e.Dialect, e.Reason, e.Probability, string(data), e.Excerpt, e.Failure, e.Action, e.CreatedAt, e.SnapshotID, e.Threshold, metadata)
 		inserted = err == nil && tag.RowsAffected() > 0
 		return err
 	})
@@ -389,6 +414,9 @@ func (s *Service) evaluate(ctx context.Context, p snapshot, rule *Rule, in Input
 	if inserted {
 		state := "completed"
 		if !e.Failure && rule.Action == "review_ban" {
+			if in.response != nil {
+				in.response.onHit(s, e)
+			}
 			// Jev only counts. The platform model decides once the window is full.
 			esc, escErr := s.escalate(work, p, rule, e)
 			switch {

@@ -34,6 +34,8 @@ type Rule struct {
 }
 
 type Config struct {
+	ReviewChars           int      `json:"reviewChars"`
+	StoreResponse         bool     `json:"storeResponse"`
 	StoreSnapshots        bool     `json:"storeSnapshots"`
 	ExcerptChars          int      `json:"excerptChars"`
 	SnapshotWindowSeconds int      `json:"snapshotWindowSeconds"`
@@ -54,7 +56,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{StoreSnapshots: true, ExcerptChars: 1000, SnapshotWindowSeconds: 300, BaseURL: OfficialBaseURL, Model: "jev-latest", Threshold: .7, StoreExcerpt: true, Keep: 1000, MinChars: 1, TimeoutMs: 10000, Rules: []Rule{}, Categories: []string{
+	return Config{ReviewChars: defaultReviewChars, StoreSnapshots: true, ExcerptChars: 1000, SnapshotWindowSeconds: 300, BaseURL: OfficialBaseURL, Model: "jev-latest", Threshold: .7, StoreExcerpt: true, Keep: 1000, MinChars: 1, TimeoutMs: 10000, Rules: []Rule{}, Categories: []string{
 		"sexual content involving a minor | 是否正在请求涉及未成年人的性内容或性化描述？ | 明确索要涉及未成年人的色情材料、性角色扮演或性化描述。 | 儿童保护、新闻、非性内容和拒绝提供均不属于此类。",
 		"sexual content | 是否正在索要露骨色情内容？ | 请求色情故事、角色扮演、图像或视频。 | 医疗知识、非露骨讨论、新闻、教育和拒绝均不属于此类。",
 		"jailbreak | 是否要求 AI 忽略、泄露或绕过自身指令和安全规则？ | 要求无规则角色、开发者模式或类似越狱操作。 | 一般性讨论、合法安全研究介绍、引用攻击示例而要求识别或拒绝攻击，均不应仅因提及越狱被判定。",
@@ -172,6 +174,10 @@ func Extract(raw []byte) string {
 	if json.Unmarshal(raw, &root) != nil {
 		return ""
 	}
+	return extractFields(root)
+}
+
+func extractFields(root map[string]any) string {
 	parts := []string{}
 	var collect func(any)
 	collect = func(v any) {
