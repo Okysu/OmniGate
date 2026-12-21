@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -101,36 +102,40 @@ func (s *Service) getEvidence(w http.ResponseWriter, r *http.Request) {
 		missing()
 		return
 	}
-	var raw string
-	err = s.pool.QueryRow(r.Context(), `SELECT review_input FROM control_events WHERE id=$1`, id).Scan(&raw)
-	if db.IsNoRows(err) {
-		missing()
-		return
-	}
+	evidence, err := s.readEvidence(r.Context(), id)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	httpx.WriteJSON(w, http.StatusOK, json.RawMessage(evidence))
+}
+func (s *Service) readEvidence(ctx context.Context, id uuid.UUID) (string, error) {
+	missing := apperr.NotFound("复审证据未保存或原始记录已清理")
+	var raw string
+	err := s.pool.QueryRow(ctx, `SELECT review_input FROM control_events WHERE id=$1`, id).Scan(&raw)
+	if db.IsNoRows(err) {
+		return "", missing
+	}
+	if err != nil {
+		return "", err
+	}
 	var m manifest
 	if json.Unmarshal([]byte(raw), &m) != nil || len(m.Entries) == 0 {
-		missing()
-		return
+		return "", missing
 	}
 	args := []any{}
 	marks := []string{}
 	for _, e := range m.Entries {
 		eventID, err := uuid.Parse(e.Item.EventID)
 		if err != nil {
-			missing()
-			return
+			return "", missing
 		}
 		args = append(args, eventID)
 		marks = append(marks, fmt.Sprintf("$%d", len(args)))
 	}
-	rows, err := s.pool.Query(r.Context(), `SELECT id,excerpt,response_excerpt FROM control_events WHERE id IN (`+strings.Join(marks, ",")+")", args...)
+	rows, err := s.pool.Query(ctx, `SELECT id,excerpt,response_excerpt FROM control_events WHERE id IN (`+strings.Join(marks, ",")+")", args...)
 	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
+		return "", err
 	}
 	defer rows.Close()
 	type content struct{ input, output string }
@@ -139,21 +144,18 @@ func (s *Service) getEvidence(w http.ResponseWriter, r *http.Request) {
 		var key uuid.UUID
 		var c content
 		if err := rows.Scan(&key, &c.input, &c.output); err != nil {
-			httpx.WriteError(w, r, err)
-			return
+			return "", err
 		}
 		found[key.String()] = c
 	}
 	if err := rows.Err(); err != nil {
-		httpx.WriteError(w, r, err)
-		return
+		return "", err
 	}
 	items := make([]reviewItem, 0, len(m.Entries))
 	for _, e := range m.Entries {
 		c, ok := found[e.Item.EventID]
 		if !ok {
-			missing()
-			return
+			return "", missing
 		}
 		e.Item.Excerpt = clipEvidence(c.input, e.InputChars)
 		if e.OutputChars > 0 {
@@ -163,8 +165,7 @@ func (s *Service) getEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	evidence := reviewEvidence(items, m.Window)
 	if digest([]byte(evidence)) != m.Hash {
-		missing()
-		return
+		return "", missing
 	}
-	httpx.WriteJSON(w, http.StatusOK, json.RawMessage(evidence))
+	return evidence, nil
 }

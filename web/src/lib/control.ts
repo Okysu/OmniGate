@@ -143,7 +143,7 @@ export function controlPercent(value: number | null) { return value === null ? '
 export const controlApi = {
   settings: () => api.get<ControlSettings>('/api/admin/control/settings'),
   save: (body: Omit<ControlSettings, 'apiKeySet' | 'defaultReviewPrompt'> & { apiKey?: string }) => api.put<ControlSettings>('/api/admin/control/settings', body),
-  events: (params: { page: number, pageSize: number, userId?: string, channelId?: string, ruleId?: string, model?: string, requestId?: string }) => api.get<Paginated<ControlEvent>>('/api/admin/control/events', { query: { ...params } }),
+  events: (params: { eventId?: string, page: number, pageSize: number, userId?: string, channelId?: string, ruleId?: string, model?: string, requestId?: string }) => api.get<Paginated<ControlEvent>>('/api/admin/control/events', { query: { ...params } }),
   remove: (id: string) => api.delete(`/api/admin/control/events/${encodeURIComponent(id)}`),
   clear: () => api.delete('/api/admin/control/events'),
   evidence: (id: string) => api.get<ControlEvidence>(`/api/admin/control/events/${encodeURIComponent(id)}/evidence`),

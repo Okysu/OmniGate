@@ -127,8 +127,9 @@ type UserPatch struct {
 	AnyVersion bool
 	// DisabledReason / DisabledUntil are stored when Status is disabled and
 	// cleared when the user ends up active.
-	DisabledReason string
-	DisabledUntil  *time.Time
+	SuspensionEvent string `json:"-"`
+	DisabledReason  string
+	DisabledUntil   *time.Time
 }
 
 // IdentityDetail is a linked identity as administrators see it.

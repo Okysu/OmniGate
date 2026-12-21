@@ -513,7 +513,7 @@ func TestControlWindowEscalationReviewBan(t *testing.T) {
 	e.mustDo(e.carol, http.MethodGet, path, nil, 401)
 	actual := e.mustDo(e.admin, http.MethodGet, path, nil, 200)
 	var sent map[string]any
-	if json.Unmarshal([]byte(lastUser.Load().(string)), &sent) != nil || stringify(actual) != stringify(sent) || actual["flaggedRequests"] != float64(6) || !strings.Contains(stringify(actual), "hi 1") || !strings.Contains(stringify(actual), "hi 6") {
+	if json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(lastUser.Load().(string), "<review_evidence><signals>"), "</signals></review_evidence>")), &sent) != nil || stringify(actual) != stringify(sent) || actual["flaggedRequests"] != float64(6) || !strings.Contains(stringify(actual), "hi 1") || !strings.Contains(stringify(actual), "hi 6") {
 		t.Fatalf("wrong evidence: %v", actual)
 	}
 	var notices int
@@ -537,6 +537,23 @@ func TestControlWindowEscalationReviewBan(t *testing.T) {
 	if after := e.mustDo(e.admin, http.MethodGet, "/api/admin/control/events", nil, 200)["total"]; after != before {
 		t.Fatalf("test wrote records %v -> %v", before, after)
 	}
+	verdict.Store(`{\"finding\":\"false_positive\",\"confidence\":0.98,\"reason\":\"普通用户消息被误判\"}`)
+	c := e.h.newClient()
+	if loc := c.login("carol"); !strings.Contains(loc, "account_disabled") {
+		t.Fatal(loc)
+	}
+	state := e.mustDo(c, http.MethodGet, appealPath, nil, 200)
+	n := reviewCalls.Load()
+	e.mustDo(c, http.MethodPost, appealPath, appealInput(state["caseId"]), 202)
+	if err := e.app.FlushLogs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	result := e.mustDo(c, http.MethodGet, appealPath, nil, 200)
+	if result["status"] != "approved" || status() != "active" || reviewCalls.Load() != n+2 || !strings.Contains(lastUser.Load().(string), "<appeal>") || !strings.Contains(lastUser.Load().(string), "hi 6") {
+		t.Fatalf("appeal result %v calls %d", result, reviewCalls.Load()-n)
+	}
+	e.mustDo(c, http.MethodGet, "/api/me", nil, 401)
+	e.mustDo(c, http.MethodPost, appealPath, appealInput(state["caseId"]), 409)
 }
 
 func TestControlReviewFailsOverBetweenGlobalChannels(t *testing.T) {

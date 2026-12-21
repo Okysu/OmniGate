@@ -261,8 +261,15 @@ func (s *Store) Patch(ctx context.Context, id uuid.UUID, p UserPatch, now time.T
 				return apperr.New(apperr.KindConflict, "last_admin", "不能降级或停用最后一位系统管理员")
 			}
 		}
+		if p.Status != nil {
+			// Editing the reason does not grant another appeal. Manual intervention
+			// removes eligibility for automatic reversal of a control suspension.
+			if _, err := tx.Exec(ctx, `UPDATE users SET suspension_id=CASE WHEN status='disabled' AND $2='disabled' THEN suspension_id ELSE $3 END,suspension_event=$4 WHERE id=$1`, id, status, uuid.NewString(), p.SuspensionEvent); err != nil {
+				return err
+			}
+		}
 		after, err = scanUser(tx.QueryRow(ctx, `
-			UPDATE users SET role = $2, status = $3, disabled_reason = $5, disabled_until = $6, version = version + 1, updated_at = $4
+ UPDATE users SET role = $2, status = $3, disabled_reason = $5, disabled_until = $6, version = version + 1, updated_at = $4
 			WHERE id = $1 RETURNING `+strings.ReplaceAll(userCols, "u.", ""), id, role, status, now, reason, until))
 		return err
 	})

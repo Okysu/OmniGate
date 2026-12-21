@@ -79,8 +79,10 @@ type Event struct {
 	CreatedAt         time.Time   `json:"createdAt"`
 }
 type Service struct {
-	ReviewModels func() []string
-	OnReview     func(context.Context, string, string) (string, error)
+	AppealNotification func(context.Context, uuid.UUID, uuid.UUID, string) error
+	OnRestored         func(context.Context, uuid.UUID)
+	ReviewModels       func() []string
+	OnReview           func(context.Context, string, string) (string, error)
 	// Complete sends one system + user message to a platform model and returns its text.
 	Complete    func(ctx context.Context, model, system, user string) (string, error)
 	reviewSlots chan struct{}

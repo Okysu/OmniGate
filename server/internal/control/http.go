@@ -18,6 +18,8 @@ import (
 )
 
 func (s *Service) AdminRoutes(r chi.Router) {
+	r.With(auth.Require(authz.SettingsWrite)).Get("/control/appeals", s.listAppeals)
+	r.With(auth.Require(authz.SettingsWrite)).Post("/control/appeals/{id}/decision", s.decideAppeal)
 	r.With(auth.Require(authz.SettingsWrite)).Get("/control/settings", s.getSettings)
 	r.With(auth.Require(authz.SettingsWrite)).Put("/control/settings", s.putSettings)
 	r.With(auth.Require(authz.SettingsWrite)).Get("/control/events", s.listEvents)
@@ -64,9 +66,9 @@ func (s *Service) listEvents(w http.ResponseWriter, r *http.Request) {
 	pg := httpx.ParsePage(r)
 	where := " WHERE 1=1"
 	args := []any{}
-	for _, f := range []struct{ name, col string }{{"userId", "e.user_id"}, {"channelId", "e.channel_id"}, {"ruleId", "e.rule_id"}, {"model", "e.model"}, {"requestId", "e.request_id"}} {
+	for _, f := range []struct{ name, col string }{{"eventId", "e.id"}, {"userId", "e.user_id"}, {"channelId", "e.channel_id"}, {"ruleId", "e.rule_id"}, {"model", "e.model"}, {"requestId", "e.request_id"}} {
 		if v := r.URL.Query().Get(f.name); v != "" {
-			if f.name == "userId" || f.name == "channelId" || f.name == "ruleId" {
+			if f.name == "eventId" || f.name == "userId" || f.name == "channelId" || f.name == "ruleId" {
 				if id, err := uuid.Parse(v); err != nil || id == uuid.Nil {
 					httpx.WriteError(w, r, apperr.Validation("筛选 ID 无效", nil))
 					return

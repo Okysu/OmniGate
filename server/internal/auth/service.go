@@ -124,7 +124,7 @@ func (s *Service) CompleteLogin(ctx context.Context, ext identity.External, meta
 			if user.DisabledUntil != nil {
 				e.Details["until"] = user.DisabledUntil.UTC().Format(time.RFC3339)
 			}
-			return nil, e
+			return &LoginResult{User: user}, e
 		}
 		if err := s.store.RecordLogin(ctx, user.ID, ext, now); err != nil {
 			return nil, err

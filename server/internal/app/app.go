@@ -279,6 +279,7 @@ func (a *App) Start(ctx context.Context) {
 		func() { a.subs.RunSweeper(ctx, time.Hour) },
 		func() { a.runGroupBenefits(ctx) },
 		func() { a.adminH.RunAutoEnable(ctx, time.Minute) },
+		func() { a.control.RunAppeals(ctx) },
 		func() { a.r6.notify.Run(ctx) },
 		func() { a.r6.notify.RunScanners(ctx) },
 		func() { a.journal.Run(ctx, journalInterval) },
@@ -377,6 +378,8 @@ func (a *App) Handler() http.Handler {
 		r.With(a.authH.OptionalSession).Group(a.plazaH.PublicRoutes)
 		a.r6.h.PublicRoutes(r)
 		a.authH.Routes(r)
+		r.Get("/auth/appeal", a.authH.Appeal(a.control.Appeal))
+		r.Post("/auth/appeal", a.authH.Appeal(a.control.Appeal))
 		r.Group(func(r chi.Router) {
 			r.Use(a.authH.RequireSession)
 			a.authH.SessionRoutes(r)

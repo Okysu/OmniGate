@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ControlEscalation, ControlEvent, ControlEvidence, ControlRule, ControlSettings, ControlSnapshot } from '@/lib/control'
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
 import PageHeader from '@/components/PageHeader.vue'
 import FormField from '@/components/FormField.vue'
@@ -19,9 +20,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { errorMessage } from '@/lib/api'
 import { controlApi, controlLines, controlPercent, controlVerdictLabels } from '@/lib/control'
 import { channelsApi } from '@/lib/endpoints'
+import ControlAppeals from './ControlAppeals.vue'
 import ControlEscalationTest from './ControlEscalationTest.vue'
 import ControlReviewDialog from './ControlReviewDialog.vue'
 
+const route = useRoute()
 const settings = ref<ControlSettings>({ enabled: false, baseUrl: 'https://api.typesafe.ai/v1', model: 'jev-latest', threshold: 0.7, categories: [], failClosed: false, reviewChars: 24000, storeResponse: false, storeExcerpt: true, excerptChars: 1000, storeSnapshots: true, snapshotWindowSeconds: 300, keep: 1000, minChars: 1, timeoutMs: 10000, rules: [], reviewPrompt: '', version: 0, apiKeySet: false, defaultReviewPrompt: '' })
 const reviewModelOptions = ref<{ value: string, label: string }[]>([])
 // An empty stored prompt means the built-in default; show it for editing.
@@ -168,6 +171,14 @@ function showDetail(event: ControlEvent) {
   snapshotError.value = ''
   selected.value = event
 }
+async function openAppealEvent(eventId: string) {
+  try {
+    const { items } = await controlApi.events({ eventId, page: 1, pageSize: 1 })
+    if (items[0]) showDetail(items[0])
+    else toast.error('原始管控记录已清理')
+  }
+  catch (err) { toast.error(errorMessage(err)) }
+}
 async function loadSnapshot() {
   if (!selected.value?.snapshotId) return
   const version = snapshotVersion
@@ -209,14 +220,20 @@ onMounted(() => { void load(); void loadEvents() })
     <p v-if="error" class="text-destructive text-sm" role="alert">
       {{ error }}
     </p>
-    <Tabs default-value="settings">
+    <Tabs :default-value="route.query.tab === 'appeals' ? 'appeals' : 'settings'">
       <TabsList>
         <TabsTrigger value="settings">
           管控配置
         </TabsTrigger><TabsTrigger value="events">
           审查记录
         </TabsTrigger>
+        <TabsTrigger value="appeals">
+          封禁申诉
+        </TabsTrigger>
       </TabsList>
+      <TabsContent value="appeals" class="pt-4">
+        <ControlAppeals @evidence="openAppealEvent" />
+      </TabsContent>
       <TabsContent v-if="loaded" value="settings" class="space-y-6 pt-4">
         <Card>
           <CardHeader><CardTitle>Jev 服务</CardTitle></CardHeader>

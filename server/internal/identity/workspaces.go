@@ -19,6 +19,14 @@ func SuspendedSibling(user, now string) string {
 	return "EXISTS (SELECT 1 FROM workspace_links me JOIN workspace_links peer ON peer.person_id=me.person_id JOIN users suspended ON suspended.id=peer.workspace_id WHERE me.workspace_id=" + user + " AND suspended.id<>me.workspace_id AND suspended.status='disabled' AND (suspended.disabled_until IS NULL OR suspended.disabled_until>" + now + "))"
 }
 
+// ActiveSuspension prioritizes the login's own ban over linked workspaces.
+func (s *Store) ActiveSuspension(ctx context.Context, login uuid.UUID, now time.Time) (uuid.UUID, string, error) {
+	var id uuid.UUID
+	var key string
+	err := s.pool.QueryRow(ctx, `SELECT id,suspension_id FROM users WHERE id IN `+WorkspaceIDs("$1")+` AND status='disabled' AND (disabled_until IS NULL OR disabled_until>$2) ORDER BY CASE WHEN id=$1 THEN 0 ELSE 1 END,id LIMIT 1`, login, now).Scan(&id, &key)
+	return id, key, err
+}
+
 func (s *Store) PersonDisabled(ctx context.Context, uid uuid.UUID, now time.Time) (bool, error) {
 	var disabled bool
 	err := s.pool.QueryRow(ctx, "SELECT "+SuspendedSibling("$1", "$2"), uid, now).Scan(&disabled)

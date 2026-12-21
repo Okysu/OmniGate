@@ -223,7 +223,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	res, err := h.svc.CompleteLogin(r.Context(), ext, m)
 	if err != nil {
 		if e := apperr.As(err); e.Kind == apperr.KindForbidden {
-			if e.Code == DenyAccountDisabled {
+			if e.Code == DenyAccountDisabled && res != nil {
+				h.setAppealCookie(w, r, res.User.ID)
 				// Spaces as %20 (not "+") so any query parser reads them back.
 				target := "/login?error=" + url.QueryEscape(e.Code)
 				for _, k := range []string{"reason", "until"} {
@@ -241,6 +242,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "oauth_failed")
 		return
 	}
+	h.clearAppealCookie(w)
 	http.SetCookie(w, &http.Cookie{
 		Name: SessionCookie, Value: res.Token, Path: "/", Expires: res.ExpiresAt,
 		HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteLaxMode,

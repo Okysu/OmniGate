@@ -3,6 +3,7 @@ import type { AuthProvider } from '@/lib/types'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowLeft, ArrowRight, Ban, CircleAlert, Gift, KeyRound, Loader2, LogIn, Settings2, ShieldCheck, Wallet, Zap } from '@lucide/vue'
+import AccountAppeal from './AccountAppeal.vue'
 import AppLogo from '@/components/AppLogo.vue'
 import GithubIcon from '@/components/GithubIcon.vue'
 import ThemeToggle from '@/components/layout/ThemeToggle.vue'
@@ -38,6 +39,7 @@ const LOGIN_ERRORS: Record<string, string> = {
 }
 
 /** `?error=account_disabled` (phase7 §2.1), optionally with `reason` / `until`. */
+const appealEnded = ref(false)
 const disabled = computed(() => disabledNotice(route.query))
 
 const loginError = computed<string | null>(() => {
@@ -198,14 +200,15 @@ onMounted(() => {
               <Ban class="text-destructive mt-0.5 size-4 shrink-0" />
               <div class="min-w-0 space-y-1">
                 <p class="text-destructive font-medium">
-                  账号已被停用，请联系管理员
+                  {{ appealEnded ? '本次封禁已结束' : '账号已被封禁' }}
                 </p>
-                <p v-if="disabled.reason" class="break-all">
+                <p v-if="!appealEnded && disabled.reason" class="break-all">
                   原因：{{ disabled.reason }}
                 </p>
-                <p class="text-muted-foreground text-xs">
-                  {{ disabled.until ? `将于 ${disabled.until} 自动恢复` : '如有疑问，请联系站点管理员。' }}
+                <p v-if="!appealEnded" class="text-muted-foreground text-xs">
+                  {{ disabled.until ? `将于 ${disabled.until} 自动恢复` : '如有异议，可提交申诉。' }}
                 </p>
+                <AccountAppeal @status="value => appealEnded = value === 'approved' || value === 'closed'" />
               </div>
             </div>
             <div

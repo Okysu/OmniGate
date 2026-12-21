@@ -83,7 +83,7 @@ func (h *Handler) Users() *identity.Store { return h.users }
 
 // SuspendForControl reuses the standard suspension effects and audit path.
 // Automatic screening cannot suspend system administrators.
-func (h *Handler) SuspendForControl(ctx context.Context, actor *authz.Principal, userID uuid.UUID, reason, requestID string) error {
+func (h *Handler) SuspendForControl(ctx context.Context, actor *authz.Principal, userID uuid.UUID, reason, requestID, eventID string) error {
 	if actor == nil || !actor.Can(authz.UsersWrite) {
 		return apperr.Forbidden()
 	}
@@ -98,7 +98,7 @@ func (h *Handler) SuspendForControl(ctx context.Context, actor *authz.Principal,
 		return nil
 	}
 	status := identity.StatusDisabled
-	before, after, err := h.users.Patch(ctx, userID, identity.UserPatch{Status: &status, Version: u.Version, DisabledReason: reason}, h.now())
+	before, after, err := h.users.Patch(ctx, userID, identity.UserPatch{Status: &status, Version: u.Version, DisabledReason: reason, SuspensionEvent: eventID}, h.now())
 	if err != nil {
 		return err
 	}
