@@ -6,6 +6,7 @@
 | [threat-model.md](threat-model.md) | 资产、信任边界、威胁与缓解、残余风险 |
 | [data-model.md](data-model.md) | 核心 ER 图（已实现 / 草案） |
 | [adr/](adr/README.md) | 架构决策记录 |
+| [审核供应商与影子对比](operations/control-providers.md) | 分类分配、试运行、回放和回滚 |
 | [contracts/openapi.yaml](contracts/openapi.yaml) | 已实现的 HTTP 接口（OpenAPI 3.1） |
 | [contracts/protocol-adapter.md](contracts/protocol-adapter.md) | 协议适配层契约（Phase 1） |
 | [contracts/plugin-sdk.md](contracts/plugin-sdk.md) | 插件 SDK 契约（Phase 2） |

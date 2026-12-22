@@ -18,6 +18,8 @@ import (
 )
 
 func (s *Service) AdminRoutes(r chi.Router) {
+	r.With(auth.Require(authz.SettingsWrite)).Get("/control/checks", s.listChecks)
+	r.With(auth.Require(authz.SettingsWrite), auth.Require(authz.UsersWrite)).Post("/control/replay", s.replay)
 	r.With(auth.Require(authz.SettingsWrite)).Get("/control/appeals", s.listAppeals)
 	r.With(auth.Require(authz.SettingsWrite)).Post("/control/appeals/{id}/decision", s.decideAppeal)
 	r.With(auth.Require(authz.SettingsWrite)).Get("/control/settings", s.getSettings)
@@ -134,6 +136,13 @@ func (s *Service) deleteEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	p := auth.PrincipalFrom(r.Context())
 	err := db.InTx(r.Context(), s.pool, func(tx db.Tx) error {
+		query := "DELETE FROM control_checks"
+		if where != "" {
+			query += " WHERE request_id IN (SELECT request_id FROM control_events WHERE id=$1)"
+		}
+		if _, err := tx.Exec(r.Context(), query, args...); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(r.Context(), `DELETE FROM control_events`+where, args...)
 		if err != nil {
 			return err

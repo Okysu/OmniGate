@@ -83,7 +83,12 @@ func (b *backgroundChecks) run() {
 
 // Flush waits for the current batch, including actions and event persistence.
 func (s *Service) Flush(ctx context.Context) error {
-	b := &s.background
+	if err := s.background.flush(ctx); err != nil {
+		return err
+	}
+	return s.shadows.flush(ctx)
+}
+func (b *backgroundChecks) flush(ctx context.Context) error {
 	b.mu.Lock()
 	idle := b.idle
 	b.mu.Unlock()
@@ -103,5 +108,9 @@ func (s *Service) Stop() {
 	b.mu.Lock()
 	b.stopped = true
 	b.mu.Unlock()
-	_ = s.Flush(context.Background())
+	_ = b.flush(context.Background())
+	s.shadows.mu.Lock()
+	s.shadows.stopped = true
+	s.shadows.mu.Unlock()
+	_ = s.shadows.flush(context.Background())
 }

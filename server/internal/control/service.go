@@ -25,6 +25,7 @@ import (
 )
 
 type Settings struct {
+	OpenAIKeySet bool `json:"openAIKeySet"`
 	Config
 	Version   int  `json:"version"`
 	APIKeySet bool `json:"apiKeySet"`
@@ -32,11 +33,13 @@ type Settings struct {
 	DefaultReviewPrompt string `json:"defaultReviewPrompt"`
 }
 type SaveInput struct {
+	OpenAIKey *string `json:"openAIKey,omitempty"`
 	Config
 	Version int     `json:"version"`
 	APIKey  *string `json:"apiKey,omitempty"`
 }
 type snapshot struct {
+	moderationSecret string
 	Settings
 	Secret  string
 	ActorID uuid.UUID
@@ -79,6 +82,10 @@ type Event struct {
 	CreatedAt         time.Time   `json:"createdAt"`
 }
 type Service struct {
+	deltas             deltaCache
+	replayDeltas       deltaCache
+	shadows            backgroundChecks
+	checkCache         providerCache
 	AppealNotification func(context.Context, uuid.UUID, uuid.UUID, string) error
 	OnRestored         func(context.Context, uuid.UUID)
 	ReviewModels       func() []string
@@ -114,7 +121,7 @@ func (s *Service) load(ctx context.Context) (snapshot, error) {
 	p := snapshot{Settings: Settings{Config: DefaultConfig()}}
 	var raw string
 	var actor *uuid.UUID
-	err := s.pool.QueryRow(ctx, `SELECT config,secret,version,updated_by FROM control_settings WHERE id=1`).Scan(&raw, &p.Secret, &p.Version, &actor)
+	err := s.pool.QueryRow(ctx, `SELECT config,secret,version,updated_by,moderation_secret FROM control_settings WHERE id=1`).Scan(&raw, &p.Secret, &p.Version, &actor, &p.moderationSecret)
 	if err != nil && !db.IsNoRows(err) {
 		return p, err
 	}
@@ -132,6 +139,7 @@ func (s *Service) load(ctx context.Context) (snapshot, error) {
 		}
 	}
 	p.APIKeySet = p.Secret != ""
+	p.OpenAIKeySet = p.moderationSecret != ""
 	if p.ReviewChars == 0 {
 		p.ReviewChars = defaultReviewChars
 	}
@@ -167,6 +175,9 @@ func (s *Service) validate(ctx context.Context, c Config) error {
 		if len([]rune(line)) > 4000 {
 			return bad("分类描述不能超过 4000 字")
 		}
+	}
+	if err := s.validateProviders(c); err != nil {
+		return bad(err.Error())
 	}
 	seen := map[string]bool{}
 	for _, r := range c.Rules {
@@ -222,8 +233,8 @@ func (s *Service) Save(ctx context.Context, p *authz.Principal, in SaveInput) (S
 	raw, _ := json.Marshal(in.Config)
 	err := db.InTx(ctx, s.pool, func(tx db.Tx) error {
 		var version int
-		var secret string
-		err := tx.QueryRow(ctx, `SELECT version,secret FROM control_settings WHERE id=1 FOR UPDATE`).Scan(&version, &secret)
+		var secret, moderation string
+		err := tx.QueryRow(ctx, `SELECT version,secret,moderation_secret FROM control_settings WHERE id=1 FOR UPDATE`).Scan(&version, &secret, &moderation)
 		if err != nil && !db.IsNoRows(err) {
 			return err
 		}
@@ -244,7 +255,23 @@ func (s *Service) Save(ctx context.Context, p *authz.Principal, in SaveInput) (S
 				}
 			}
 		}
-		if in.Enabled && secret == "" {
+		if in.OpenAIKey != nil {
+			k := strings.TrimSpace(*in.OpenAIKey)
+			if len(k) > 4096 {
+				return apperr.Validation("OpenAI Key 过长", nil)
+			}
+			moderation = ""
+			if k != "" {
+				moderation, err = s.box.Seal([]byte(k), "control-openai")
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if in.Enabled && in.uses("openai") && moderation == "" {
+			return apperr.Validation("启用 OpenAI 审核前请填写官方 API Key", nil)
+		}
+		if in.Enabled && in.uses("jev") && secret == "" {
 			return apperr.Validation("启用管控前请填写 Jev API Key", nil)
 		}
 		if version == 0 {
@@ -262,7 +289,12 @@ func (s *Service) Save(ctx context.Context, p *authz.Principal, in SaveInput) (S
 				return err
 			}
 		}
-		return s.audit.Record(ctx, tx, audit.Entry{ActorID: &p.UserID, ActorName: &p.Name, Action: "control.settings_update", ResourceType: "control", Metadata: map[string]any{"enabled": in.Enabled, "rules": len(in.Rules), "version": version + 1, "keyChanged": in.APIKey != nil}})
+		if in.OpenAIKey != nil {
+			if _, err = tx.Exec(ctx, `UPDATE control_settings SET moderation_secret=$1 WHERE id=1`, moderation); err != nil {
+				return err
+			}
+		}
+		return s.audit.Record(ctx, tx, audit.Entry{ActorID: &p.UserID, ActorName: &p.Name, Action: "control.settings_update", ResourceType: "control", Metadata: map[string]any{"enabled": in.Enabled, "rules": len(in.Rules), "version": version + 1, "keyChanged": in.APIKey != nil || in.OpenAIKey != nil}})
 	})
 	if err != nil {
 		return Settings{}, err
@@ -274,16 +306,25 @@ func (s *Service) Save(ctx context.Context, p *authz.Principal, in SaveInput) (S
 }
 
 func (s *Service) classify(ctx context.Context, p snapshot, text string) ([]Score, string, *float64, error) {
-	key, err := s.box.Open(p.Secret, "jev-key")
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("key_unavailable")
-	}
+	return s.classifyMetered(ctx, p, text, nil)
+}
+
+func jevPayload(p snapshot, text string) []byte {
 	cats := categories(p.Categories)
 	questions := map[string]any{}
 	for _, c := range cats {
 		questions[c.ID] = map[string]any{"type": "noul", "instructions": c.Ask, "criteria": map[string]string{"true": c.Yes, "false": c.No}}
 	}
 	raw, _ := json.Marshal(map[string]any{"model": p.Model, "state": map[string]string{"text": text}, "questions": questions})
+	return raw
+}
+
+func (s *Service) classifyMetered(ctx context.Context, p snapshot, text string, result *checkResult) ([]Score, string, *float64, error) {
+	key, err := s.box.Open(p.Secret, "jev-key")
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("key_unavailable")
+	}
+	raw := jevPayload(p, text)
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(p.TimeoutMs)*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL+"/systemone", bytes.NewReader(raw))
@@ -304,7 +345,10 @@ func (s *Service) classify(ctx context.Context, p snapshot, text string) ([]Scor
 	if err != nil || len(body) > 1<<20 {
 		return nil, "", nil, fmt.Errorf("invalid_response")
 	}
-	return judgment(body, cats, p.Threshold)
+	if result != nil {
+		result.meter(raw, body)
+	}
+	return judgment(body, categories(p.Categories), p.Threshold)
 }
 
 // Check returns whether the request must stop. Checked is local to one gateway
@@ -358,7 +402,7 @@ func (s *Service) evaluate(ctx context.Context, p snapshot, rule *Rule, in Input
 	}
 	prompt := fit(text)
 	started := time.Now()
-	scores, reason, prob, checkErr := s.classify(ctx, p, prompt)
+	scores, reason, prob, threshold, checkErr := s.screen(ctx, p, rule, in, text, prompt)
 	if in.ObserveJev != nil {
 		in.ObserveJev(time.Since(started))
 	}
@@ -366,6 +410,7 @@ func (s *Service) evaluate(ctx context.Context, p snapshot, rule *Rule, in Input
 		return false, nil
 	}
 	e := Event{ID: uuid.Must(uuid.NewV7()), RequestID: in.RequestID, RuleID: rule.ID, UserID: in.UserID, KeyID: in.KeyID, ChannelID: in.ChannelID, Model: in.Model, Dialect: in.Dialect, Reason: reason, Probability: prob, Scores: scores, Failure: checkErr != nil, Action: rule.Action, CreatedAt: time.Now().UTC(), Threshold: p.Threshold}
+	e.Threshold = threshold
 	blocked := rule.Action == "block"
 	if checkErr != nil {
 		e.Reason = checkErr.Error()

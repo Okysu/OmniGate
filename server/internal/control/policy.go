@@ -34,22 +34,25 @@ type Rule struct {
 }
 
 type Config struct {
-	ReviewChars           int      `json:"reviewChars"`
-	StoreResponse         bool     `json:"storeResponse"`
-	StoreSnapshots        bool     `json:"storeSnapshots"`
-	ExcerptChars          int      `json:"excerptChars"`
-	SnapshotWindowSeconds int      `json:"snapshotWindowSeconds"`
-	Enabled               bool     `json:"enabled"`
-	BaseURL               string   `json:"baseUrl"`
-	Model                 string   `json:"model"`
-	Threshold             float64  `json:"threshold"`
-	Categories            []string `json:"categories"`
-	FailClosed            bool     `json:"failClosed"`
-	StoreExcerpt          bool     `json:"storeExcerpt"`
-	Keep                  int      `json:"keep"`
-	MinChars              int      `json:"minChars"`
-	TimeoutMs             int      `json:"timeoutMs"`
-	Rules                 []Rule   `json:"rules"`
+	Providers             []Provider `json:"providers,omitempty"`
+	CacheSeconds          int        `json:"cacheSeconds,omitempty"`
+	LocalRules            []string   `json:"localRules,omitempty"`
+	ReviewChars           int        `json:"reviewChars"`
+	StoreResponse         bool       `json:"storeResponse"`
+	StoreSnapshots        bool       `json:"storeSnapshots"`
+	ExcerptChars          int        `json:"excerptChars"`
+	SnapshotWindowSeconds int        `json:"snapshotWindowSeconds"`
+	Enabled               bool       `json:"enabled"`
+	BaseURL               string     `json:"baseUrl"`
+	Model                 string     `json:"model"`
+	Threshold             float64    `json:"threshold"`
+	Categories            []string   `json:"categories"`
+	FailClosed            bool       `json:"failClosed"`
+	StoreExcerpt          bool       `json:"storeExcerpt"`
+	Keep                  int        `json:"keep"`
+	MinChars              int        `json:"minChars"`
+	TimeoutMs             int        `json:"timeoutMs"`
+	Rules                 []Rule     `json:"rules"`
 	// ReviewPrompt replaces the escalation reviewer guidance. Empty uses
 	// DefaultReviewPrompt; the JSON output contract is always appended.
 	ReviewPrompt string `json:"reviewPrompt"`

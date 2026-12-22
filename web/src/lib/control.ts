@@ -49,7 +49,51 @@ export interface ControlEscalationTest {
   error?: string
 }
 export const controlVerdictLabels: Record<ControlVerdict['category'], string> = { cyber: '网络攻击', distillation: '模型蒸馏', jailbreak: '越狱', none: '无' }
+export type ProviderKind = 'jev' | 'local' | 'openai' | 'llm'
+export interface ControlProvider {
+  incremental?: boolean
+  localGate?: boolean
+  kind: ProviderKind
+  shadow: boolean
+  labels: string[]
+  model?: string
+  threshold: number
+  fallback?: boolean
+  perThousand?: number
+}
+export interface ProviderResult {
+  incremental?: boolean
+  fixedCached?: boolean
+  reused?: number
+  calls?: number
+  tokens?: number
+  estimated?: boolean
+  pair?: string
+  skipped?: boolean
+  kind: ProviderKind
+  model?: string
+  shadow: boolean
+  hit?: string
+  failure?: string
+  cached?: boolean
+  fallback?: boolean
+  threshold: number
+  cost: number
+  millis: number
+  scores?: { label: string, probability: number }[]
+}
+export interface ControlCheck {
+  truncated?: boolean
+  requestId: string
+  version: number
+  createdAt: string
+  results: ProviderResult[]
+}
 export interface ControlSettings {
+  providers?: ControlProvider[]
+  localRules?: string[]
+  cacheSeconds?: number
+  openAIKeySet?: boolean
   enabled: boolean
   baseUrl: string
   model: string
@@ -144,7 +188,9 @@ export interface ControlReview {
 export function controlPercent(value: number | null) { return value === null ? '—' : `${(value * 100).toFixed(1)}%` }
 export const controlApi = {
   settings: () => api.get<ControlSettings>('/api/admin/control/settings'),
-  save: (body: Omit<ControlSettings, 'apiKeySet' | 'defaultReviewPrompt'> & { apiKey?: string }) => api.put<ControlSettings>('/api/admin/control/settings', body),
+  checks: () => api.get<{ items: ControlCheck[] }>('/api/admin/control/checks'),
+  replay: (eventId: string, batchId: string) => api.post<ControlCheck>('/api/admin/control/replay', { eventId, batchId }),
+  save: (body: Omit<ControlSettings, 'apiKeySet' | 'defaultReviewPrompt' | 'openAIKeySet'> & { apiKey?: string, openAIKey?: string }) => api.put<ControlSettings>('/api/admin/control/settings', body),
   events: (params: { eventId?: string, page: number, pageSize: number, userId?: string, channelId?: string, ruleId?: string, model?: string, requestId?: string }) => api.get<Paginated<ControlEvent>>('/api/admin/control/events', { query: { ...params } }),
   remove: (id: string) => api.delete(`/api/admin/control/events/${encodeURIComponent(id)}`),
   clear: () => api.delete('/api/admin/control/events'),

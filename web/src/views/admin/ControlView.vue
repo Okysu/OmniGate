@@ -22,6 +22,8 @@ import { controlApi, controlLines, controlPercent, controlVerdictLabels } from '
 import { channelsApi } from '@/lib/endpoints'
 import ControlAppeals from './ControlAppeals.vue'
 import ControlEscalationTest from './ControlEscalationTest.vue'
+import ControlProviders from './ControlProviders.vue'
+import ControlChecks from './ControlChecks.vue'
 import ControlReviewDialog from './ControlReviewDialog.vue'
 
 const route = useRoute()
@@ -34,6 +36,9 @@ const reviewPromptText = computed({
 })
 const loaded = ref(false)
 const apiKey = ref('')
+const openAIKey = ref('')
+const clearKey = ref(false)
+const replayIds = ref<string[]>([])
 const saving = ref(false)
 const error = ref('')
 const channelOptions = ref<{ value: string, label: string }[]>([])
@@ -92,9 +97,11 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
-    const { apiKeySet: _apiKeySet, defaultReviewPrompt: _defaultReviewPrompt, ...body } = settings.value
-    settings.value = await controlApi.save({ ...body, ...(apiKey.value.trim() ? { apiKey: apiKey.value.trim() } : {}) })
+    const { apiKeySet: _apiKeySet, openAIKeySet: _openAIKeySet, defaultReviewPrompt: _defaultReviewPrompt, ...body } = settings.value
+    settings.value = await controlApi.save({ ...body, ...(clearKey.value || openAIKey.value.trim() ? { openAIKey: clearKey.value ? '' : openAIKey.value.trim() } : {}), ...(apiKey.value.trim() ? { apiKey: apiKey.value.trim() } : {}) })
     apiKey.value = ''
+    openAIKey.value = ''
+    clearKey.value = false
     toast.success('管控配置已保存')
   }
   catch (e) { error.value = errorMessage(e) }
@@ -217,6 +224,12 @@ onMounted(() => { void load(); void loadEvents() })
         </Button>
       </template>
     </PageHeader>
+    <Dialog :open="!!replayIds.length" @update:open="v => { if (!v) replayIds = [] }">
+      <DialogContent class="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader><DialogTitle>快照回放</DialogTitle><DialogDescription>使用已保存的供应商重新审核所选快照，可能产生费用。不会执行处置或写入审核记录。</DialogDescription></DialogHeader>
+        <ControlChecks :ids="replayIds" />
+      </DialogContent>
+    </Dialog>
     <p v-if="error" class="text-destructive text-sm" role="alert">
       {{ error }}
     </p>
@@ -227,33 +240,40 @@ onMounted(() => { void load(); void loadEvents() })
         </TabsTrigger><TabsTrigger value="events">
           审查记录
         </TabsTrigger>
+        <TabsTrigger value="checks">
+          影子对比
+        </TabsTrigger>
         <TabsTrigger value="appeals">
           封禁申诉
         </TabsTrigger>
       </TabsList>
+      <TabsContent value="checks" class="pt-4">
+        <ControlChecks />
+      </TabsContent>
       <TabsContent value="appeals" class="pt-4">
         <ControlAppeals @evidence="openAppealEvent" />
       </TabsContent>
       <TabsContent v-if="loaded" value="settings" class="space-y-6 pt-4">
+        <ControlProviders v-model="settings" v-model:secret="openAIKey" v-model:clear="clearKey" :models="reviewModelOptions" />
         <Card>
-          <CardHeader><CardTitle>Jev 服务</CardTitle></CardHeader>
+          <CardHeader><CardTitle>管控与初筛</CardTitle></CardHeader>
           <CardContent class="grid gap-5 sm:grid-cols-2">
             <FormField label="启用管控" for="control-enabled" hint="默认关闭。保存并启用后，仅检查命中规则的请求。">
               <Switch id="control-enabled" v-model="settings.enabled" />
             </FormField>
-            <FormField label="检查失败时拦截" for="control-fail-closed" hint="开启后所有匹配规则同步等待 Jev，检查异常时返回 403。关闭时异常放行并记录。检查异常不会触发封禁。">
+            <FormField label="检查失败时拦截" for="control-fail-closed" hint="开启后所有匹配规则同步等待主审，检查异常时返回 403。关闭时异常放行并记录。检查异常不会触发封禁。">
               <Switch id="control-fail-closed" v-model="settings.failClosed" />
             </FormField>
             <FormField label="Jev Base URL" for="control-base" hint="默认为官方 API，亦可填写兼容服务的 API 根地址，例如 https://example.com/v1。">
               <Input id="control-base" v-model="settings.baseUrl" />
             </FormField>
-            <FormField label="Jev API Key" for="control-key" :hint="settings.apiKeySet ? '已配置。留空保留原 Key，新 Key 保存后加密存储。' : '启用前请填写 API Key。'">
+            <FormField label="Jev API Key" for="control-key" :hint="settings.apiKeySet ? '已配置。留空保留原 Key，新 Key 保存后加密存储。' : '使用 Jev 时填写。'">
               <Input id="control-key" v-model="apiKey" type="password" autocomplete="new-password" />
             </FormField>
-            <FormField label="审查模型" for="control-model">
+            <FormField label="Jev 模型" for="control-model">
               <Input id="control-model" v-model="settings.model" />
             </FormField>
-            <FormField label="命中阈值（0—1）" for="control-threshold">
+            <FormField label="默认 Jev 阈值（含回退）" for="control-threshold">
               <Input id="control-threshold" v-model.number="settings.threshold" type="number" min="0" max="1" step="0.01" />
             </FormField>
             <FormField label="超时（毫秒）" for="control-timeout">
@@ -313,7 +333,7 @@ onMounted(() => { void load(); void loadEvents() })
           </Button>
         </div>
         <p class="text-muted-foreground text-sm">
-          按顺序采用第一条匹配的启用规则；渠道和模型条件需同时满足。同一次请求不会因重试重复处理。默认仅「拦截请求」同步等待 Jev，其他动作后台执行。仅命中和检查异常落库，正常放行不保存内容。
+          按顺序采用第一条匹配的启用规则；渠道和模型条件需同时满足。同一次请求不会因重试重复处理。默认仅「拦截请求」同步等待主审，其他动作后台执行。仅命中和检查异常落库，正常放行不保存内容。
         </p>
         <Card v-for="(rule, index) in settings.rules" :key="rule.id">
           <CardHeader class="flex-row items-center justify-between">
@@ -374,7 +394,7 @@ onMounted(() => { void load(); void loadEvents() })
                 <Input :id="`control-review-threshold-${rule.id}`" v-model.number="rule.reviewThreshold" type="number" min="0.01" max="1" step="0.05" />
               </FormField>
               <p class="text-muted-foreground text-sm sm:col-span-2">
-                Jev 命中后放行，复审最近最多 50 条命中摘要。仅当复审确认违规且达到置信度阈值时停用账号。证据不足或复审失败均不封禁。需开启「保存文本摘要」。
+                主审命中后放行，复审最近最多 50 条命中摘要。仅当复审确认违规且达到置信度阈值时停用账号。证据不足或复审失败均不封禁。需开启「保存文本摘要」。
               </p>
             </template>
           </CardContent>
@@ -389,6 +409,9 @@ onMounted(() => { void load(); void loadEvents() })
           </Button>
           <Button :disabled="!checkedEvents.length || loadingEvents" @click="openReview(checkedEvents)">
             批量复核（{{ checkedEvents.length }}）
+          </Button>
+          <Button variant="outline" :disabled="!checkedEvents.length || checkedEvents.length > 20 || !settings.providers?.length" @click="replayIds = checkedEvents.slice().reverse().map(e => e.id)">
+            回放对比（最多 20 条）
           </Button>
         </div>
         <Card>
@@ -462,7 +485,7 @@ onMounted(() => { void load(); void loadEvents() })
           <span>{{ score.label }}</span><span>{{ (score.probability * 100).toFixed(1) }}%</span>
         </div>
         <p class="text-sm">
-          Jev 阈值 {{ controlPercent(selected.threshold) }}<span v-if="selected.reviewedAt"> · 已应用复核 {{ controlPercent(selected.reviewProbability) }} · 复核阈值 {{ controlPercent(selected.reviewThreshold) }} · {{ selected.effectiveHit ? '命中' : '未命中' }}</span>
+          初筛阈值 {{ controlPercent(selected.threshold) }}<span v-if="selected.reviewedAt"> · 已应用复核 {{ controlPercent(selected.reviewProbability) }} · 复核阈值 {{ controlPercent(selected.reviewThreshold) }} · {{ selected.effectiveHit ? '命中' : '未命中' }}</span>
         </p>
         <div v-if="selected.escalation" class="space-y-1 rounded-md border p-3 text-sm">
           <p class="font-medium">
