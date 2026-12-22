@@ -114,6 +114,8 @@ export interface ControlEvidence {
     excerpt: string
     duplicateOf?: string
     sameUserTurnAs?: string
+    instructionExcerpt?: string
+    sameInstructionAs?: string
     toolContinuation?: boolean
     truncated?: boolean
     legacyExcerpt?: boolean

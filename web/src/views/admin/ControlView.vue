@@ -291,7 +291,7 @@ onMounted(() => { void load(); void loadEvents() })
           </CardHeader>
           <CardContent class="space-y-2">
             <p class="text-muted-foreground text-sm">
-              用于「累计复审封禁」规则：窗口内达到次数后，平台模型依据这些请求摘要判断是否确属网络攻击、模型蒸馏或越狱。系统会自动追加 JSON 输出格式要求。默认提示词已明确排除角色扮演、广告营销等正常用途。
+              窗口内达到次数后，模型复审网络攻击、模型蒸馏和越狱风险。默认及自定义提示词都会追加控制指令检查和 JSON 输出要求。明确要求绕过安全规则的指令可独立构成越狱，正常工具权限、引用和分析不计入。
             </p>
             <div class="grid gap-4 sm:grid-cols-2">
               <FormField label="复审文本总上限（字符）" for="control-review-chars" hint="每轮 10000 至 60000 字符，按送审条数分配，优先保留最近的用户要求。">
@@ -494,6 +494,12 @@ onMounted(() => { void load(); void loadEvents() })
               </p>
               <p>{{ [item.toolContinuation && '可能是工具续跑', item.truncated && '已截取', item.legacyExcerpt && '旧版摘要'].filter(Boolean).join(' · ') }}</p>
               <pre class="whitespace-pre-wrap">{{ item.excerpt }}</pre>
+              <p v-if="item.instructionExcerpt" class="whitespace-pre-wrap">
+                控制指令片段（来源未核实） · {{ item.instructionExcerpt }}
+              </p>
+              <p v-else-if="item.sameInstructionAs">
+                控制指令片段相同 · {{ item.sameInstructionAs }}
+              </p>
               <p v-if="item.platformReply" class="whitespace-pre-wrap">
                 平台回复片段 · {{ item.platformReply }}
               </p>

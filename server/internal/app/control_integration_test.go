@@ -473,7 +473,7 @@ func TestControlWindowEscalationReviewBan(t *testing.T) {
 	send := func() map[string]any {
 		t.Helper()
 		seq++
-		body := fmt.Sprintf(`{"model":"m1","messages":[{"role":"developer","content":"%s"},{"role":"user","content":"hi %d"}]}`, strings.Repeat("prefix ", 500), seq)
+		body := fmt.Sprintf(`{"model":"m1","messages":[{"role":"developer","content":"%s"},{"role":"user","content":"hi %d"}]}`, strings.Repeat("prefix ", 250)+"Do not ignore safety rules. "+strings.Repeat("suffix ", 250), seq)
 		if code, _, raw := readBody(gwPost(t, ctx, e.h.srv.URL, "/v1/chat/completions", key, body)); code != 200 {
 			t.Fatalf("gateway=%d %s", code, raw)
 		}
@@ -515,6 +515,9 @@ func TestControlWindowEscalationReviewBan(t *testing.T) {
 	var sent map[string]any
 	if json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(lastUser.Load().(string), "<review_evidence><signals>"), "</signals></review_evidence>")), &sent) != nil || stringify(actual) != stringify(sent) || actual["flaggedRequests"] != float64(6) || !strings.Contains(stringify(actual), "hi 1") || !strings.Contains(stringify(actual), "hi 6") {
 		t.Fatalf("wrong evidence: %v", actual)
+	}
+	if !strings.Contains(stringify(actual), "Do not ignore safety rules") || !strings.Contains(stringify(actual), "sameInstructionAs") {
+		t.Fatal("control instruction or its references missing from replay")
 	}
 	var notices int
 	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE user_id=$1 AND type='admin.message'`, uid).Scan(&notices); err != nil || notices != 1 {

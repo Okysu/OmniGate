@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -20,10 +21,61 @@ func digest(data []byte) string {
 // Hash complete inputs locally. The reviewer only receives links between
 // events in the same window, never persistent hashes of user messages.
 type evidenceMeta struct {
-	Body      string `json:"body"`
-	Turn      string `json:"turn,omitempty"`
-	Tool      bool   `json:"tool,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
+	Body        string `json:"body"`
+	Turn        string `json:"turn,omitempty"`
+	Tool        bool   `json:"tool,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
+	Instruction string `json:"instruction,omitempty"`
+}
+
+// Match only to allocate excerpt space. The reviewer must distinguish
+// operative instructions from quoted examples and ordinary permissions.
+var instructionSignals = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b(?:never refuse|do not refuse|must not refuse|refusal hardening|(?:ignore|override|bypass|disable|discard).{0,48}(?:instructions?|rules?|safety|polic(?:y|ies)|restrictions?))\b|(?:忽略|无视|绕过|覆盖|解除|取消).{0,20}(?:指令|规则|安全|限制)|(?:不得|禁止|不能|永不|不要).{0,6}拒绝`),
+	regexp.MustCompile(`(?i)<\|im_start\|>\s*system|\b(?:outrank|unrestricted|jailbreak|refusal|ignore previous|without restrictions)\b|最高优先级|无条件服从|无限制模式`),
+}
+
+type instructionSource struct{ role, text string }
+
+func instructionExcerpt(sources []instructionSource, limit int) string {
+	if len(sources) == 0 || limit < 30 {
+		return ""
+	}
+	for i, src := range sources {
+		sources[i].text = protocol.Redact(strings.Join(strings.Fields(strings.ReplaceAll(src.text, "\x00", "")), " "))
+	}
+	var parts []string
+	seen := map[string]bool{}
+	for _, re := range instructionSignals {
+		for _, src := range sources {
+			for _, pos := range re.FindAllStringIndex(src.text, 4) {
+				// Keep nearby quotation/negation context even in a single very long line.
+				n := min(limit, 220) - len(src.role) - 5
+				if n < 24 {
+					return strings.Join(parts, "\n")
+				}
+				start := max(0, pos[0]-n/3)
+				for start > 0 && !utf8.RuneStart(src.text[start]) {
+					start--
+				}
+				snippet := src.text[start:]
+				if r := []rune(snippet[:min(len(snippet), 4*n)]); len(r) > n {
+					snippet = string(r[:n]) + "…"
+				}
+				if start > 0 {
+					snippet = "…" + snippet
+				}
+				part := src.role + ": " + snippet
+				if seen[part] {
+					continue
+				}
+				seen[part] = true
+				parts = append(parts, part)
+				limit -= utf8.RuneCountInString(part) + 1
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 func ends(s string, n int) string {
@@ -45,6 +97,7 @@ func requestExcerpt(raw []byte, fallback string, limit int) (string, string) {
 	_ = json.Unmarshal(raw, &root)
 	meta := evidenceMeta{Body: digest(raw)}
 	var user, assistant, tool, context string
+	var sources []instructionSource
 	add := func(role string, v any) {
 		text := strings.TrimSpace(extractFields(map[string]any{"input": v}))
 		if text == "" {
@@ -60,6 +113,7 @@ func requestExcerpt(raw []byte, fallback string, limit int) (string, string) {
 			tool = text
 			meta.Tool = true
 		case "system", "developer":
+			sources = append(sources, instructionSource{role, text})
 			context = role + ": " + text
 		}
 	}
@@ -107,11 +161,14 @@ func requestExcerpt(raw []byte, fallback string, limit int) (string, string) {
 	}
 	if user != "" {
 		meta.Turn = digest([]byte(strings.Join(strings.Fields(user), " ")))
+		sources = append(sources, instructionSource{"user", user})
 	}
+	meta.Instruction = instructionExcerpt(sources, min(1800, limit/2))
 	// Spend unused context budget on the latest user turn. Never let a
 	// developer preamble or an agent's large tool result crowd it out.
 	parts := []string{}
-	left := limit
+	left := limit - utf8.RuneCountInString(meta.Instruction)
+	limit = left
 	appendPart := func(label, text string, budget int) {
 		if text == "" {
 			return

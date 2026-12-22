@@ -39,6 +39,28 @@ func prepareEvidence(items []reviewItem, budget int) int {
 	if budget <= 0 {
 		budget = defaultReviewChars
 	}
+	// Reserve up to a third of the window for distinct directive samples.
+	// Repeated tool turns point back to one sample, leaving room for replies.
+	firstInstruction := map[string]string{}
+	for i := range items {
+		it := &items[i]
+		if sample := it.meta.Instruction; sample != "" {
+			if id, ok := firstInstruction[sample]; ok && id != "" {
+				it.SameInstruction = id
+			} else {
+				firstInstruction[sample] = it.RequestID
+				it.Instruction = sample
+			}
+		}
+	}
+	share := budget / 3 / max(1, len(firstInstruction))
+	for i := range items {
+		it := &items[i]
+		if it.Instruction != "" {
+			it.Instruction = instructionPrefix(it.Instruction, share)
+			budget -= utf8.RuneCountInString(it.Instruction)
+		}
+	}
 	per := budget / len(items)
 	bodies, turns := map[string]string{}, map[string]string{}
 	duplicates := 0
@@ -61,7 +83,7 @@ func prepareEvidence(items []reviewItem, budget int) int {
 			}
 		}
 		resp := min(per/3, utf8.RuneCountInString(it.Response))
-		it.Truncated = it.meta.Truncated || utf8.RuneCountInString(it.Response) > resp || utf8.RuneCountInString(it.Excerpt) > per-resp
+		it.Truncated = it.meta.Truncated || (it.Instruction != "" && it.Instruction != it.meta.Instruction) || utf8.RuneCountInString(it.Response) > resp || utf8.RuneCountInString(it.Excerpt) > per-resp
 		if resp > 0 {
 			it.Response = ends(it.Response, resp)
 		}
@@ -70,12 +92,23 @@ func prepareEvidence(items []reviewItem, budget int) int {
 	return duplicates
 }
 
+func instructionPrefix(text string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(text) <= n {
+		return text
+	}
+	return string([]rune(text)[:n-1]) + "…"
+}
+
 // Store the exact order, metadata and clipping lengths, not another copy of
 // user content. Expiring/deleting a source event also removes its evidence.
 type manifestEntry struct {
-	Item        reviewItem `json:"item"`
-	InputChars  int        `json:"inputChars"`
-	OutputChars int        `json:"outputChars"`
+	Item             reviewItem `json:"item"`
+	InputChars       int        `json:"inputChars"`
+	OutputChars      int        `json:"outputChars"`
+	InstructionChars int        `json:"instructionChars,omitempty"`
 }
 type manifest struct {
 	Window  int             `json:"window"`
@@ -86,7 +119,8 @@ type manifest struct {
 func evidenceManifest(items []reviewItem, window int, evidence string) string {
 	m := manifest{Window: window, Hash: digest([]byte(evidence))}
 	for _, it := range items {
-		e := manifestEntry{it, utf8.RuneCountInString(it.Excerpt), utf8.RuneCountInString(it.Response)}
+		e := manifestEntry{it, utf8.RuneCountInString(it.Excerpt), utf8.RuneCountInString(it.Response), utf8.RuneCountInString(it.Instruction)}
+		e.Item.Instruction = ""
 		e.Item.Excerpt, e.Item.Response = "", ""
 		m.Entries = append(m.Entries, e)
 	}
@@ -133,17 +167,17 @@ func (s *Service) readEvidence(ctx context.Context, id uuid.UUID) (string, error
 		args = append(args, eventID)
 		marks = append(marks, fmt.Sprintf("$%d", len(args)))
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id,excerpt,response_excerpt FROM control_events WHERE id IN (`+strings.Join(marks, ",")+")", args...)
+	rows, err := s.pool.Query(ctx, `SELECT id,excerpt,response_excerpt,evidence_meta FROM control_events WHERE id IN (`+strings.Join(marks, ",")+")", args...)
 	if err != nil {
 		return "", err
 	}
 	defer rows.Close()
-	type content struct{ input, output string }
+	type content struct{ input, output, metadata string }
 	found := map[string]content{}
 	for rows.Next() {
 		var key uuid.UUID
 		var c content
-		if err := rows.Scan(&key, &c.input, &c.output); err != nil {
+		if err := rows.Scan(&key, &c.input, &c.output, &c.metadata); err != nil {
 			return "", err
 		}
 		found[key.String()] = c
@@ -158,6 +192,13 @@ func (s *Service) readEvidence(ctx context.Context, id uuid.UUID) (string, error
 			return "", missing
 		}
 		e.Item.Excerpt = clipEvidence(c.input, e.InputChars)
+		if e.InstructionChars > 0 {
+			var meta evidenceMeta
+			if json.Unmarshal([]byte(c.metadata), &meta) != nil {
+				return "", missing
+			}
+			e.Item.Instruction = instructionPrefix(meta.Instruction, e.InstructionChars)
+		}
 		if e.OutputChars > 0 {
 			e.Item.Response = ends(c.output, e.OutputChars)
 		}
