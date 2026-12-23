@@ -64,11 +64,11 @@ func loadUsage(ctx context.Context, q db.Querier, keys []usageQuery) (map[usageK
 	// Keep the normal primary-key range scan (especially for rolling buckets).
 	// The disjoint second range can use the small partial index on overrides.
 	const ranges = `
-		SELECT u.subscription_id, u.rule_id, u.window_start, CAST(u.used AS TEXT), u.reset_at
+		SELECT u.subscription_id, u.rule_id, u.window_start, CAST(u.used AS TEXT), u.reset_at, u.updated_at
 		FROM k JOIN quota_usage u ON u.subscription_id = k.sid AND u.rule_id = k.rid
 			AND u.window_start >= k.since
 		UNION ALL
-		SELECT u.subscription_id, u.rule_id, u.window_start, CAST(u.used AS TEXT), u.reset_at
+		SELECT u.subscription_id, u.rule_id, u.window_start, CAST(u.used AS TEXT), u.reset_at, u.updated_at
 		FROM k JOIN quota_usage u ON u.subscription_id = k.sid AND u.rule_id = k.rid
 			AND u.window_start < k.since AND u.reset_at > k.since`
 	var rows db.Rows
@@ -108,7 +108,7 @@ func loadUsage(ctx context.Context, q db.Querier, keys []usageQuery) (map[usageK
 		var k usageKey
 		var r usageRow
 		var used string
-		if err := rows.Scan(&k.sub, &k.rule, &r.start, &used, &r.resetAt); err != nil {
+		if err := rows.Scan(&k.sub, &k.rule, &r.start, &used, &r.resetAt, &r.updated); err != nil {
 			return nil, err
 		}
 		if r.used, err = ParseDec(used); err != nil {
@@ -240,9 +240,13 @@ func decide(subs []*loadedSub, usage map[usageKey][]usageRow, now time.Time) *De
 		retry = time.Second
 	}
 	retry = (retry + time.Second - 1).Truncate(time.Second)
+	verb := "重置"
+	if bestRule.Window.Kind == WindowFlow {
+		verb = "恢复可用额度"
+	}
 	return &Decision{Blocked: &Block{
 		Code: CodeQuotaExceeded,
-		Message: fmt.Sprintf("套餐「%s」的「%s」额度已用完，将于 %s 重置", bestSub.PlanName, bestRule.DisplayName(),
+		Message: fmt.Sprintf("套餐「%s」的「%s」额度已用完，将于 %s "+verb, bestSub.PlanName, bestRule.DisplayName(),
 			formatResetTime(*best, now, bestRule)),
 		RetryAfter: retry,
 	}}
@@ -330,7 +334,7 @@ func (s *Service) RecordUsage(ctx context.Context, in RecordInput) error {
 				continue
 			}
 			adds = append(adds, add{r, u})
-			if r.Window.Kind == WindowSession {
+			if r.Window.Kind == WindowSession || r.Window.Kind == WindowFlow {
 				keys = append(keys, usageQuery{sub.ID, r.ID, r.usageSince(sub.StartsAt, at)})
 			}
 		}
@@ -342,6 +346,21 @@ func (s *Service) RecordUsage(ctx context.Context, in RecordInput) error {
 			return err
 		}
 		for _, a := range adds {
+			if a.rule.Window.Kind == WindowFlow {
+				rows := existing[usageKey{sub.ID, a.rule.ID}]
+				ws := a.rule.recordWindow(sub.StartsAt, at, rows)
+				stamp := at
+				for _, row := range rows {
+					if row.start.Equal(ws) && row.updated.After(stamp) {
+						stamp = row.updated
+					}
+				}
+				st := a.rule.state(sub.StartsAt, stamp, rows)
+				if err := writeFlow(ctx, tx, sub.ID, a.rule.ID, ws, st.used.Add(a.units), stamp); err != nil {
+					return err
+				}
+				continue
+			}
 			ws := a.rule.recordWindow(sub.StartsAt, at, existing[usageKey{sub.ID, a.rule.ID}])
 			if err := addUsage(ctx, tx, sub.ID, a.rule.ID, ws, a.units, at); err != nil {
 				return err
@@ -486,6 +505,15 @@ func DescribeTx(ctx context.Context, q db.Querier, sub *Subscription, now time.T
 
 // describe renders subscriptions with usage computed by the same engine as
 // Decide, loading all usage rows in one query.
+// Freeze expired Flow balances just before expiry so the next period is
+// never credited to an expired subscription.
+func viewTime(sub *Subscription, r *compiledRule, now time.Time) time.Time {
+	if r.Window.Kind == WindowFlow && !now.Before(sub.EndsAt) {
+		return sub.EndsAt.Add(-time.Nanosecond)
+	}
+	return now
+}
+
 func describe(ctx context.Context, q db.Querier, subs []*Subscription, now time.Time) ([]*SubscriptionView, error) {
 	loaded := make([]*loadedSub, len(subs))
 	var keys []usageQuery
@@ -496,7 +524,7 @@ func describe(ctx context.Context, q db.Querier, subs []*Subscription, now time.
 		}
 		loaded[i] = ls
 		for _, r := range ls.rules {
-			keys = append(keys, usageQuery{sub.ID, r.ID, r.usageSince(sub.StartsAt, now)})
+			keys = append(keys, usageQuery{sub.ID, r.ID, r.usageSince(sub.StartsAt, viewTime(sub, r, now))})
 		}
 	}
 	usage, err := loadUsage(ctx, q, keys)
@@ -511,7 +539,10 @@ func describe(ctx context.Context, q db.Querier, subs []*Subscription, now time.
 			Rules: make([]RuleUsage, len(ls.rules)), CreatedAt: ls.CreatedAt, UseOrder: ls.UseOrder,
 		}
 		for j, r := range ls.rules {
-			st := r.state(ls.StartsAt, now, usage[usageKey{ls.ID, r.ID}])
+			st := r.state(ls.StartsAt, viewTime(ls.Subscription, r, now), usage[usageKey{ls.ID, r.ID}])
+			if r.Window.Kind == WindowFlow && !st.resetsAt.Before(ls.EndsAt) {
+				st.resetsAt = nil
+			}
 			v.Rules[j] = RuleUsage{Rule: r.Rule, Used: st.used.String(), WindowStart: st.windowStart,
 				ResetsAt: st.resetsAt, Remaining: maxDec(r.limit.Sub(st.used), Dec{}).String(), Exceeded: st.exceeded}
 		}

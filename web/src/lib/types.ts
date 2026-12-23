@@ -972,11 +972,13 @@ export interface WalletAdjusted {
 
 /** Built-in meters; phase9 §3 adds `custom:<pluginKey>.<meter>` (billing plugins), typed as plain strings. */
 export type QuotaMeter = 'requests' | 'tokens.input' | 'tokens.output' | 'tokens.total' | 'charge' | 'images' | 'audio_seconds'
-export type WindowKind = 'calendar' | 'rolling' | 'session' | 'period' | 'lifetime'
+export type WindowKind = 'calendar' | 'rolling' | 'session' | 'period' | 'flow' | 'lifetime'
 export type CalendarUnit = 'day' | 'week' | 'month'
 
 /** Only the fields of `kind` are present (the server omits the others). */
 export interface QuotaWindow {
+  initial?: string
+  perHour?: string
   kind: WindowKind | string
   /** calendar */
   unit?: CalendarUnit | string

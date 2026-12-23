@@ -80,6 +80,17 @@ describe('plan form ↔ payload', () => {
     })
   })
 
+  it('round trips Flow settings and weights', () => {
+    const [r] = presetRules('flow')
+    const rule = ruleFromForm(r!)
+    expect(rule.window).toEqual({ kind: 'flow', every: '30d', initial: '100', perHour: '0.31' })
+    expect(rule.modelWeights['gpt-6.2-sol']).toBe('0.85')
+    const form = formFromPlan({ ...plan, rules: [rule] })
+    expect(ruleFromForm(form.rules[0]!)).toEqual(rule)
+    form.rules[0]!.initial = '101'
+    expect(validatePlanForm(form)['rules[0].window.initial']).toBeTruthy()
+  })
+
   it('only sends the fields of the selected window kind', () => {
     const r = emptyRuleForm([], 'UTC')
     r.windowKind = 'period'

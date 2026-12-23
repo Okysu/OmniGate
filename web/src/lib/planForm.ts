@@ -3,7 +3,7 @@
 import type { DurationUnit } from './quota'
 import type { CalendarUnit, Plan, PlanInput, QuotaMeter, QuotaRule, QuotaWindow, WindowKind } from './types'
 import { isCustomMeter, parseCustomMeter } from './customMeters'
-import { amountSign, isValidAmount } from './money'
+import { amountSign, isValidAmount, toNano } from './money'
 import { durationError, parseDuration, PERIOD_RANGE, WINDOW_DURATION_RANGE } from './quota'
 
 export const RULE_ID_RE = /^[a-z0-9_-]{1,32}$/
@@ -34,6 +34,8 @@ export interface RuleFormState {
   durationN: number | string
   durationUnit: DurationUnit
   /** period */
+  initial: string
+  perHour: string
   everyN: number | string
   everyUnit: DurationUnit
   limit: string
@@ -116,6 +118,8 @@ export function windowFromRuleForm(r: RuleFormState): QuotaWindow {
     case 'rolling':
     case 'session':
       return { kind: r.windowKind, duration: joinDuration(r.durationN, r.durationUnit) }
+    case 'flow':
+      return { kind: 'flow', initial: r.initial.trim(), perHour: r.perHour.trim(), every: joinDuration(r.everyN, r.everyUnit) }
     case 'period':
       return { kind: 'period', every: joinDuration(r.everyN, r.everyUnit) }
     default:
@@ -135,6 +139,9 @@ export function suggestRuleId(r: Pick<RuleFormState, 'windowKind' | 'unit' | 'du
       break
     case 'rolling':
       base = `rolling-${joinDuration(r.durationN, r.durationUnit)}`
+      break
+    case 'flow':
+      base = 'flow'
       break
     case 'period':
       base = `every-${joinDuration(r.everyN, r.everyUnit)}`
@@ -165,6 +172,8 @@ export function emptyRuleForm(taken: Iterable<string> = [], timezone = browserTi
     timezone,
     durationN: 5,
     durationUnit: 'h',
+    initial: '100',
+    perHour: '0.31',
     everyN: 30,
     everyUnit: 'd',
     limit: '',
@@ -190,6 +199,8 @@ export function ruleFormFromRule(rule: QuotaRule): RuleFormState {
     timezone: w.timezone || 'UTC',
     durationN: dur.n,
     durationUnit: dur.unit,
+    initial: w.initial ?? '100',
+    perHour: w.perHour ?? '0.31',
     everyN: every.n,
     everyUnit: every.unit,
     limit: rule.limit,
@@ -289,12 +300,20 @@ function validateRule(r: RuleFormState, i: number, e: Record<string, string>, se
     if (msg)
       e[`${p}window.duration`] = msg
   }
-  if (w.kind === 'period') {
+  if (w.kind === 'period' || w.kind === 'flow') {
     const msg = durationError(w.every ?? '', PERIOD_RANGE)
     if (msg)
       e[`${p}window.every`] = msg
   }
   const limit = r.limit.trim()
+  if (w.kind === 'flow') {
+    if (r.meter !== 'charge')
+      e[`${p}meter`] = '持续恢复仅支持金额计量'
+    if (!isValidAmount(w.initial ?? '') || (isValidAmount(limit) && toNano(w.initial!) > toNano(limit)))
+      e[`${p}window.initial`] = '初始额度须在 0 和最大储存容量之间'
+    if (!isValidAmount(w.perHour ?? '') || amountSign(w.perHour) <= 0)
+      e[`${p}window.perHour`] = '请输入大于 0 的每小时恢复额度'
+  }
   if (!limit)
     e[`${p}limit`] = '必填'
   else if (r.meter === 'charge') {
@@ -361,7 +380,7 @@ export function validatePlanForm(f: PlanFormState): Record<string, string> {
 // Presets
 // ---------------------------------------------------------------------------
 
-export type PlanPresetKey = 'claude-pro' | 'request-pack' | 'monthly-credit'
+export type PlanPresetKey = 'flow' | 'claude-pro' | 'request-pack' | 'monthly-credit'
 
 export interface PlanPreset {
   key: PlanPresetKey
@@ -370,6 +389,7 @@ export interface PlanPreset {
 }
 
 export const PLAN_PRESETS: PlanPreset[] = [
+  { key: 'flow', label: 'Flow 恒流', description: '初始及最大额度 100，每小时恢复 0.31，每 30 天补满。' },
   { key: 'claude-pro', label: '类 Claude Pro（5 小时会话 + 每周上限）', description: '5 小时会话内 200 次请求，且每周最多 500 万 tokens。' },
   { key: 'request-pack', label: '按次包（总次数）', description: '订阅有效期内共 1000 次请求，用完即止。' },
   { key: 'monthly-credit', label: '月度额度（按售价折算金额/月）', description: '每 30 天按模型售价折算 20 的额度。' },
@@ -383,6 +403,9 @@ function rule(partial: Partial<RuleFormState>): RuleFormState {
 /** Typical rule sets; they replace the current rules. */
 export function presetRules(key: PlanPresetKey, timezone = browserTimezone()): RuleFormState[] {
   switch (key) {
+    case 'flow':
+      return [rule({ id: 'flow', label: '持续恢复', meter: 'charge', windowKind: 'flow', limit: '100',
+        weights: ['gpt-5.6-sol', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.1-terra'].map(model => ({ model, weight: model.endsWith('-sol') ? '0.85' : '1.2' })) })]
     case 'claude-pro':
       return [
         rule({ id: '5h', label: '5 小时会话', meter: 'requests', windowKind: 'session', durationN: 5, durationUnit: 'h', limit: '200' }),

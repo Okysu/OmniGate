@@ -29,7 +29,7 @@ func (s *Service) Sweep(ctx context.Context, now time.Time) (int64, error) {
 		{`DELETE FROM quota_usage WHERE window_start < $1 AND EXISTS (
 			SELECT 1 FROM subscriptions s, ` + elems + `
 			WHERE s.id = quota_usage.subscription_id AND r.value->>'id' = quota_usage.rule_id
-			  AND r.value->'window'->>'kind' IN ('calendar', 'period'))`, now.AddDate(0, 0, -400)},
+			  AND r.value->'window'->>'kind' IN ('calendar', 'period', 'flow'))`, now.AddDate(0, 0, -400)},
 		{`DELETE FROM subscription_charges WHERE created_at < $1`, now.AddDate(0, 0, -90)},
 	} {
 		tag, err := s.pool.Exec(ctx, q.sql, q.cutoff)

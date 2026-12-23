@@ -251,7 +251,12 @@ export function planValue(plan: CatalogPlan): { monthly: number, ratio: number }
       continue
     const w = r.window
     let value: number | null = null
-    if (w.kind === 'lifetime') {
+    if (w.kind === 'flow') {
+      if (durationMinutes(w.every) !== MONTH_MINUTES || w.initial !== r.limit)
+        return null
+      value = limit + Number(w.perHour) * 24 * 30
+    }
+    else if (w.kind === 'lifetime') {
       value = limit
     }
     else {

@@ -188,6 +188,7 @@ export const WINDOW_KIND_LABELS: Record<string, string> = {
   calendar: '日历周期（日 / 周 / 月）',
   rolling: '滚动窗口',
   session: '会话窗口',
+  flow: '持续恢复',
   period: '订阅周期',
   lifetime: '订阅期内总量',
 }
@@ -196,6 +197,7 @@ export const WINDOW_KIND_HINTS: Record<string, string> = {
   calendar: '按自然日 / 周（周一开始）/ 月在指定时区重置。',
   rolling: '统计最近一段时间内的用量（按 5 分钟分桶），旧用量逐步滚出窗口。',
   session: '窗口结束后的首次请求开启新窗口，例如“5 小时会话”。',
+  flow: '余额持续恢复，每个周期补满至最大容量，不叠加。',
   period: '从订阅开始时间起，每隔固定时长重置一次。',
   lifetime: '整个订阅有效期内累计，不会重置（适合按次包）。',
 }
@@ -211,6 +213,8 @@ export function windowShortLabel(w: QuotaWindow): string {
       return `滚动 ${formatDuration(w.duration)}`
     case 'session':
       return `${formatDuration(w.duration)}会话`
+    case 'flow':
+      return '持续恢复'
     case 'period':
       return `每 ${formatDuration(w.every)}`
     case 'lifetime':
@@ -225,6 +229,8 @@ export function windowShortLabel(w: QuotaWindow): string {
  * "5 小时会话窗口（首次请求开始计时）" …
  */
 export function windowDescription(w: QuotaWindow): string {
+  if (w.kind === 'flow')
+    return `每小时恢复 ${w.perHour} · 每 ${formatDuration(w.every)}补满`
   const tz = w.timezone || 'UTC'
   switch (w.kind) {
     case 'calendar':
@@ -257,6 +263,8 @@ export function ruleTitle(rule: Pick<QuotaRule, 'label' | 'window'>): string {
 
 /** "5 小时会话：200 次请求". */
 export function ruleSummary(rule: QuotaRule, money: MoneyFormatter): string {
+  if (rule.window.kind === 'flow')
+    return `初始 ${money(rule.window.initial ?? '0')} · 最多储存 ${money(rule.limit)} · 每小时恢复 ${money(rule.window.perHour ?? '0')} · 每 ${formatDuration(rule.window.every)}补满`
   return `${ruleTitle(rule)}：${formatMeterValue(rule.meter, rule.limit, money, rule)}`
 }
 
@@ -386,9 +394,13 @@ export function resetInfo(rule: Pick<RuleUsage, 'window' | 'windowStart' | 'rese
     return { text: '不重置', absolute: null }
   if (rule.window.kind === 'session' && rule.windowStart === null)
     return { text: '尚未开始', absolute: null }
+  if (rule.window.kind === 'flow' && !rule.resetsAt)
+    return { text: '到期前持续恢复，续费后按周期补满', absolute: null }
   if (!rule.resetsAt)
     return { text: rule.window.kind === 'rolling' ? '窗口内暂无用量' : '—', absolute: null }
   const until = formatUntil(rule.resetsAt, now)
+  if (rule.window.kind === 'flow')
+    return { text: `${until}补满`, absolute: formatDateTime(rule.resetsAt) }
   const text = rule.window.kind === 'rolling' ? `${until}释放最早的用量` : `${until}重置`
   return { text, absolute: formatDateTime(rule.resetsAt) }
 }

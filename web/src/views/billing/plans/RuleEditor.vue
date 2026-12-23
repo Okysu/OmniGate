@@ -39,7 +39,7 @@ onMounted(() => {
 })
 
 const fid = (name: string) => `rule-${rule.value.uid}-${name}`
-const WINDOW_KINDS: WindowKind[] = ['calendar', 'session', 'rolling', 'period', 'lifetime']
+const WINDOW_KINDS: WindowKind[] = ['calendar', 'session', 'rolling', 'period', 'flow', 'lifetime']
 const UNITS: DurationUnit[] = ['m', 'h', 'd']
 const UNIT_LABELS: Record<DurationUnit, string> = { m: '分钟', h: '小时', d: '天' }
 const CUSTOM_TZ = '__custom__'
@@ -92,6 +92,8 @@ const meterText = computed(() => {
 function setWindowKind(v: unknown) {
   if (typeof v === 'string' && (WINDOW_KINDS as string[]).includes(v))
     rule.value.windowKind = v as WindowKind
+  if (v === 'flow')
+    rule.value.meter = 'charge'
 }
 function setUnit(v: unknown) {
   if (v === 'day' || v === 'week' || v === 'month')
@@ -266,7 +268,7 @@ const weightErrors = computed(() => Object.entries(props.errors).filter(([k]) =>
         </div>
       </FormField>
 
-      <FormField v-else-if="rule.windowKind === 'period'" label="每隔" :for="fid('every')" required :error="errors['window.every']" hint="1 小时到 366 天，从订阅开始时间对齐。">
+      <FormField v-else-if="rule.windowKind === 'period' || rule.windowKind === 'flow'" :label="rule.windowKind === 'flow' ? '补满周期' : '每隔'" :for="fid('every')" required :error="errors['window.every']" hint="1 小时到 366 天，从订阅开始时间对齐。">
         <div class="flex gap-2">
           <Input :id="fid('every')" v-model="rule.everyN" type="number" min="1" step="1" class="min-w-16 tabular-nums" :aria-invalid="!!errors['window.every']" />
           <Select :model-value="rule.everyUnit" @update:model-value="(v) => setDurationUnit('everyUnit', v)">
@@ -284,7 +286,15 @@ const weightErrors = computed(() => Object.entries(props.errors).filter(([k]) =>
     </div>
 
     <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      <FormField :label="rule.meter === 'charge' ? `上限（${currency?.code ?? '金额'}）` : '上限'" :for="fid('limit')" required :error="errors.limit" :hint="limitHint">
+      <template v-if="rule.windowKind === 'flow'">
+        <FormField label="初始额度" :for="fid('initial')" required :error="errors['window.initial']" hint="仅开通时发放，提前续费不补满。">
+          <Input :id="fid('initial')" v-model="rule.initial" inputmode="decimal" />
+        </FormField>
+        <FormField label="每小时恢复额度" :for="fid('perHour')" required :error="errors['window.perHour']" hint="按经过时间连续恢复，满额后停止。">
+          <Input :id="fid('perHour')" v-model="rule.perHour" inputmode="decimal" />
+        </FormField>
+      </template>
+      <FormField :label="rule.windowKind === 'flow' ? '最大储存容量' : rule.meter === 'charge' ? `上限（${currency?.code ?? '金额'}）` : '上限'" :for="fid('limit')" required :error="errors.limit" :hint="limitHint">
         <div class="relative">
           <span v-if="rule.meter === 'charge'" class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-sm">{{ currency?.symbol ?? '' }}</span>
           <Input

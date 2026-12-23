@@ -181,11 +181,12 @@ const quickLinks = computed(() => [
               <Package class="text-muted-foreground/75 size-4 shrink-0" aria-hidden="true" />
             </div>
             <p class="truncate text-2xl leading-none font-semibold tracking-tight tabular-nums sm:text-[26px]" :class="topRule.rule.exceeded ? 'text-destructive' : ''" :title="`${topRule.subscription.plan.name} · ${ruleTitle(topRule.rule)}`">
-              {{ topRule.rule.exceeded ? '已达上限' : `${Math.min(100, Math.round(topRule.ratio * 100))}%` }}
+              {{ topRule.rule.window.kind === 'flow' ? `可用 ${money(topRule.rule.remaining)}` : topRule.rule.exceeded ? '已达上限' : `${Math.min(100, Math.round(topRule.ratio * 100))}%` }}
             </p>
-            <QuotaBar :ratio="topRule.ratio" :level="usageLevel(topRule.rule)" :label="ruleTitle(topRule.rule)" size="sm" />
+            <QuotaBar :ratio="topRule.rule.window.kind === 'flow' ? 1 - topRule.ratio : topRule.ratio" :level="usageLevel(topRule.rule)" :label="ruleTitle(topRule.rule)" size="sm" />
             <p class="text-muted-foreground truncate text-xs" :title="resetInfo(topRule.rule).absolute ?? undefined">
-              {{ ruleTitle(topRule.rule) }} {{ formatMeterAmount(topRule.rule.meter, topRule.rule.used, money) }} / {{ formatMeterAmount(topRule.rule.meter, topRule.rule.limit, money) }}{{ meterUnit(topRule.rule.meter, topRule.rule) ? ` ${meterUnit(topRule.rule.meter, topRule.rule)}` : '' }} · {{ resetInfo(topRule.rule).text }}
+              <span v-if="topRule.rule.window.kind === 'flow'">每小时恢复 {{ money(topRule.rule.window.perHour ?? '0') }} · 上限 {{ money(topRule.rule.limit) }}</span>
+              <span v-else>{{ ruleTitle(topRule.rule) }} {{ formatMeterAmount(topRule.rule.meter, topRule.rule.used, money) }} / {{ formatMeterAmount(topRule.rule.meter, topRule.rule.limit, money) }}{{ meterUnit(topRule.rule.meter, topRule.rule) ? ` ${meterUnit(topRule.rule.meter, topRule.rule)}` : '' }}</span> · {{ resetInfo(topRule.rule).text }}
             </p>
           </div>
         </RouterLink>

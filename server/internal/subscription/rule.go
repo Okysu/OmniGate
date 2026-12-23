@@ -34,6 +34,7 @@ const (
 	WindowCalendar = "calendar"
 	WindowRolling  = "rolling"
 	WindowSession  = "session"
+	WindowFlow     = "flow"
 	WindowPeriod   = "period"
 	WindowLifetime = "lifetime"
 )
@@ -60,6 +61,8 @@ var ruleIDPattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
 // Window is the JSON form of a quota window. Only the fields of its kind are set.
 type Window struct {
+	Initial  string `json:"initial,omitempty"`
+	PerHour  string `json:"perHour,omitempty"`
 	Kind     string `json:"kind"`
 	Unit     string `json:"unit,omitempty"`     // calendar: day | week | month
 	Timezone string `json:"timezone,omitempty"` // calendar: IANA name, default UTC
@@ -115,10 +118,11 @@ func (r *Rule) normalize() {
 // compiledRule is a validated rule ready for window and meter math.
 type compiledRule struct {
 	Rule
-	limit   Dec
-	weights map[string]Dec
-	dur     time.Duration // rolling/session duration or period length
-	loc     *time.Location
+	initial, rate Dec
+	limit         Dec
+	weights       map[string]Dec
+	dur           time.Duration // rolling/session duration or period length
+	loc           *time.Location
 }
 
 // validateRules normalizes and validates rules in place, writing field errors to
@@ -174,6 +178,10 @@ func compileRule(r Rule, details map[string]any, p string) (*compiledRule, error
 			fail("window."+name, w.Kind+" 窗口不支持该字段")
 		}
 	}
+	if w.Kind != WindowFlow {
+		extra("initial", w.Initial)
+		extra("perHour", w.PerHour)
+	}
 	switch w.Kind {
 	case WindowCalendar:
 		switch w.Unit {
@@ -197,7 +205,19 @@ func compileRule(r Rule, details map[string]any, p string) (*compiledRule, error
 		extra("unit", w.Unit)
 		extra("timezone", w.Timezone)
 		extra("every", w.Every)
-	case WindowPeriod:
+	case WindowFlow, WindowPeriod:
+		if w.Kind == WindowFlow {
+			if r.Meter != MeterCharge {
+				fail("meter", "持续恢复仅支持金额计量")
+			}
+			var err error
+			if c.initial, err = ParseDec(w.Initial); err != nil || c.initial.Sign() < 0 || w.Initial == "" {
+				fail("window.initial", "初始额度须为非负金额")
+			}
+			if c.rate, err = ParseDec(w.PerHour); err != nil || c.rate.Sign() <= 0 {
+				fail("window.perHour", "每小时恢复额度须大于 0")
+			}
+		}
 		d, err := ParsePeriod(w.Every)
 		if err != nil {
 			fail("window.every", err.Error())
@@ -212,7 +232,7 @@ func compileRule(r Rule, details map[string]any, p string) (*compiledRule, error
 		extra("duration", w.Duration)
 		extra("every", w.Every)
 	default:
-		fail("window.kind", "必须为 calendar、rolling、session、period 或 lifetime")
+		fail("window.kind", "必须为 calendar、rolling、session、flow、period 或 lifetime")
 	}
 	limit, err := ParseDec(r.Limit)
 	switch {
@@ -226,6 +246,9 @@ func compileRule(r Rule, details map[string]any, p string) (*compiledRule, error
 		fail("limit", "requests、tokens 与 images 计量的上限必须为整数")
 	}
 	c.limit = limit
+	if w.Kind == WindowFlow && c.initial.Cmp(limit) > 0 {
+		fail("window.initial", "初始额度不能超过最大储存容量")
+	}
 	if msg := validateModels(r.Models); msg != "" {
 		fail("models", msg)
 	}

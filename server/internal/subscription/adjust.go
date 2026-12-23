@@ -141,6 +141,9 @@ func (s *Service) syncPlanRuleFields(ctx context.Context, q db.Querier, plan *Pl
 // bucket so an adjustment cannot postpone the existing refresh schedule.
 func setWindowUsed(ctx context.Context, tx db.Tx, sub *Subscription, r *compiledRule, rows []usageRow, want Dec, now time.Time) error {
 	st := r.state(sub.StartsAt, now, rows)
+	if r.Window.Kind == WindowFlow {
+		return writeFlow(ctx, tx, sub.ID, r.ID, *st.windowStart, want, now)
+	}
 	if st.used.Cmp(want) == 0 {
 		return nil
 	}

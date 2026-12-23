@@ -118,6 +118,18 @@ function removeRule(i: number) {
   clearRuleErrors()
 }
 function applyPreset(key: PlanPresetKey) {
+  if (key === 'flow' && !isEdit.value) {
+    Object.assign(form, {
+      name: 'Flow 恒流',
+      group: 'GPT Flow',
+      listPrice: '49',
+      durationN: 30,
+      durationUnit: 'd',
+      stackable: false,
+      models: ['gpt-5.6-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-image-2', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'],
+      description: '适合间歇开发和集中使用。开通即享 $100，每小时恢复 $0.31，最多储存 $100。满额期间暂停恢复。\n① 每 30 天补满至 $100，剩余额度不叠加。提前续费只延长有效期。\n② Sol 按 0.85 倍扣额，Terra 按 1.2 倍，Astra 和图片模型按 1 倍。\n③ 独立订阅，可搭配 GPT 加油包，不支持重置卡。',
+    })
+  }
   form.rules = presetRules(key)
   clearRuleErrors()
   toast.info('已填入预设规则', { description: '可继续修改上限、窗口与计量模型。' })

@@ -22,14 +22,15 @@ const props = withDefaults(defineProps<{
 
 const { money } = useCurrency()
 
+const flow = computed(() => props.rule.window.kind === 'flow')
 const isCharge = computed(() => props.rule.meter === 'charge')
-const used = computed(() => formatMeterAmount(props.rule.meter, props.rule.used, money))
+const used = computed(() => formatMeterAmount(props.rule.meter, flow.value ? props.rule.remaining : props.rule.used, money))
 const limit = computed(() => formatMeterAmount(props.rule.meter, props.rule.limit, money))
 const unit = computed(() => meterUnit(props.rule.meter, props.rule))
 const usageTitle = computed(() => isCharge.value
   ? `已用 ${money(props.rule.used)} / 上限 ${money(props.rule.limit)}，剩余 ${money(props.rule.remaining)}`
   : `已用 ${props.rule.used} / 上限 ${props.rule.limit} ${unit.value}，剩余 ${props.rule.remaining}`)
-const ratio = computed(() => usageRatio(props.rule.used, props.rule.limit))
+const ratio = computed(() => usageRatio(flow.value ? props.rule.remaining : props.rule.used, props.rule.limit))
 const level = computed(() => (props.live ? usageLevel(props.rule) : 'ok'))
 const reset = computed(() => resetInfo(props.rule, props.now ?? Date.now()))
 const detail = computed(() => {
@@ -50,13 +51,13 @@ const detail = computed(() => {
     <div class="flex items-baseline justify-between gap-2" :class="compact ? 'text-xs' : 'text-sm'">
       <span class="flex min-w-0 items-center gap-1 truncate font-medium">
         <CircleAlert v-if="live && rule.exceeded" class="text-destructive size-3.5 shrink-0" aria-hidden="true" />
-        <span class="truncate">{{ ruleTitle(rule) }}</span>
+        <span class="truncate">{{ flow ? `${ruleTitle(rule)} · 可用` : ruleTitle(rule) }}</span>
       </span>
-      <span class="shrink-0 tabular-nums" :class="live && rule.exceeded ? 'text-destructive font-medium' : ''" :title="usageTitle">
+      <span class="shrink-0 tabular-nums" :class="live && rule.exceeded ? 'text-destructive font-medium' : ''" :title="flow ? undefined : usageTitle">
         {{ used }} / {{ limit }}<span v-if="unit" class="text-muted-foreground ml-1">{{ unit }}</span>
       </span>
     </div>
-    <QuotaBar :ratio="ratio" :level="level" :label="ruleTitle(rule)" :size="compact ? 'sm' : 'md'" />
+    <QuotaBar :ratio="ratio" :level="level" :label="flow ? '可用额度' : ruleTitle(rule)" :size="compact ? 'sm' : 'md'" />
     <div v-if="!compact" class="text-muted-foreground flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs">
       <span>{{ windowDescription(rule.window) }}</span>
       <template v-if="live">
@@ -71,7 +72,7 @@ const detail = computed(() => {
     </div>
     <template v-if="!compact">
       <p v-if="live && rule.exceeded" class="text-destructive text-xs" role="status">
-        {{ exceededNote(overflow) }}
+        {{ flow ? '当前额度已用尽，恢复后可继续使用。' : exceededNote(overflow) }}
       </p>
       <p v-if="detail" class="text-muted-foreground text-xs">
         {{ detail }}

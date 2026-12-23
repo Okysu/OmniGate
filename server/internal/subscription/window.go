@@ -7,6 +7,7 @@ import (
 
 // usageRow is one quota_usage row of a (subscription, rule).
 type usageRow struct {
+	updated time.Time
 	start   time.Time
 	used    Dec
 	resetAt *time.Time // only this window, nil uses the configured duration
@@ -72,7 +73,7 @@ func (c *compiledRule) usageSince(startsAt, now time.Time) time.Time {
 	case WindowCalendar:
 		s, _ := calendarWindow(c.Window.Unit, c.loc, now)
 		return s
-	case WindowPeriod:
+	case WindowPeriod, WindowFlow:
 		s, _ := periodWindow(startsAt, c.dur, now)
 		return s
 	case WindowRolling, WindowSession:
@@ -86,6 +87,8 @@ func (c *compiledRule) usageSince(startsAt, now time.Time) time.Time {
 func (c *compiledRule) state(startsAt, now time.Time, rows []usageRow) ruleState {
 	var st ruleState
 	switch c.Window.Kind {
+	case WindowFlow:
+		return c.flowState(startsAt, now, rows)
 	case WindowCalendar, WindowPeriod, WindowLifetime:
 		var start time.Time
 		var end *time.Time
@@ -169,7 +172,7 @@ func (c *compiledRule) recordWindow(startsAt, at time.Time, rows []usageRow) tim
 	case WindowCalendar:
 		s, _ := calendarWindow(c.Window.Unit, c.loc, at)
 		return s
-	case WindowPeriod:
+	case WindowPeriod, WindowFlow:
 		s, _ := periodWindow(startsAt, c.dur, at)
 		return s
 	case WindowRolling:
