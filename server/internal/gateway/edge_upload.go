@@ -71,7 +71,7 @@ func (c *gzipCopy) Write(b []byte) (int, error) {
 	return c.Buffer.Write(b)
 }
 
-func readEdgeUpload(w http.ResponseWriter, r *http.Request, stats *compressionStats) ([]byte, []byte, error) {
+func readEdgeUpload(w http.ResponseWriter, r *http.Request, stats *compressionStats, lease *bodyLease) ([]byte, []byte, error) {
 	var copy gzipCopy
 	if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") && r.ContentLength <= 1<<20 {
 		r.Body = struct {
@@ -79,7 +79,7 @@ func readEdgeUpload(w http.ResponseWriter, r *http.Request, stats *compressionSt
 			io.Closer
 		}{io.TeeReader(r.Body, &copy), r.Body}
 	}
-	body, err := readJSONBody(w, r, edgeMax, stats)
+	body, err := readJSONBody(w, r, edgeMax, stats, lease)
 	if err != nil || copy.overflow || copy.Len() >= len(body) {
 		return body, nil, err
 	}

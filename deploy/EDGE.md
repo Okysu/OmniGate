@@ -17,7 +17,7 @@
 
 1. 在七牛 LAS 控制台为实例的 TCP 443 添加公网映射。记录公网 IP 和实际外部端口。先向服务商确认域名接入、备案和业务限制，确认国内用户和东京主站均能访问映射端口。
 2. 配置域名 A 记录指向共享公网 IP，使用 DNS-01 方式申请并自动续签域名证书。不要把用户 API Key 通过明文 HTTP 传输。
-3. 浙江机器本地 HTTPS 代理监听 443，转发到 `127.0.0.1:8080`。保留查询串和探测头，关闭 SSE 缓冲、响应缓存，允许至少 32 MiB 的请求体。只信任实际反代地址，覆盖客户端提交的转发 IP 头。若端口映射无法保留真实来源 IP，暂缓开放依赖来源 IP 的 Key。
+3. 浙江机器本地 HTTPS 代理监听 443，转发到 `127.0.0.1:8080`。保留查询串和探测头，关闭 SSE 缓冲、响应缓存，允许至少 64 MiB 的请求体。只信任实际反代地址，覆盖客户端提交的转发 IP 头。若端口映射无法保留真实来源 IP，暂缓开放依赖来源 IP 的 Key。
 4. 东京主站为下方节点设置 `baseUrl`，必须是 HTTPS 地址并以 `/v1` 结束。省略则不展示。开放 `/internal/edge/v1/turn` 的 WebSocket 升级及 `/internal/edge/v1/settle` 的 HEAD、POST。保留节点认证头，禁止记录密钥及请求正文。共享 IP 的来源限制不能替代节点认证。
 5. 登录后在 API Keys 页复制实际地址。主站按需向节点发起签名探测，节点回连主站验证认证，探测结果缓存 4 秒，API Keys 页面每 30 秒刷新。离线节点会从列表消失，已复制的地址不会自动切回主站。该探测无法验证每个模型、长连接或上游配额。
 6. 测试大上下文、长时间 SSE、跨境 WSS 稳定性和流量用量。资源不足或出现补单积压时移除公开地址并将客户端切回主站，保留原节点 ID、密钥、渠道和结算入口直到队列清空。
@@ -76,7 +76,7 @@ Terminate HTTPS at a local reverse proxy pointing to 127.0.0.1:8080. Disable SSE
 - The accelerated path handles authenticated HTTP POSTs for chat/completions, messages and responses under /v1. The worker opens one WSS turn to the master, sending request metadata, headers, session anchor and reservation estimates. A delegated worker converts the original body, calls the authorized HTTPS upstream and writes JSON or SSE directly to the client. It reports usage to the master over the same connection.
 - A matching Jev rule, custom affinity extraction or model fallback may require fetching the original body. Master-side attempts, including private channels and signing plugins, fetch the body on demand. New peers negotiate omnigate.yamux.v1 on WebSocket and gzip binary payloads of at least 1 KiB only when smaller. Legacy peers retain single-turn WebSockets. Other /v1 endpoints and browser Origin requests use ordinary proxying. Optimized requests accept identity and gzip bodies. No console is served by the worker.
 - Start with one channel and one test key. Compare the same prompt on both endpoints, then inspect the entry and execution nodes per attempt, request IDs, quota deltas, TTFT and stream completion. Check a blocked request and a non-delegated model. Measure client time separately, since the master log cannot measure final delivery to the client.
-- Pilot limits are 16 simultaneous accelerated requests per worker, 32 MiB input, one hour per turn. Admission requires the master. No autonomous retry occurs after an ambiguous execution. Completed usage reports survive a control disconnect via the persistent outbox. Usage unavailable before a crash cannot be reconstructed. Reconcile upstream usage and reservations before expanding traffic. Drain clients before restarting either side.
+- Pilot limits are 16 simultaneous accelerated requests per worker, 64 MiB input (wire and decoded), at most two JSON uploads above 32 MiB per process, one hour per turn. Admission requires the master. No autonomous retry occurs after an ambiguous execution. Completed usage reports survive a control disconnect via the persistent outbox. Usage unavailable before a crash cannot be reconstructed. Reconcile upstream usage and reservations before expanding traffic. Drain clients before restarting either side.
 
 ## 一个 Edge 对接多个 Master
 

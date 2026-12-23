@@ -27,16 +27,92 @@ func (c *countedReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
+const (
+	defaultBodyBytes = 64 << 20
+	largeThreshold   = 32 << 20
+)
+
+// Shared by all tenants of a process. Hold a slot until the handler has
+// finished using the body, including retries and upstream streaming.
+var largeSlots = make(chan struct{}, 2)
+var errLargeBusy = errors.New("large request capacity reached, retry later")
+
+type bodyLease struct {
+	held bool
+}
+
+func (l *bodyLease) admit(size int64) error {
+	if size <= largeThreshold || l.held {
+		return nil
+	}
+	select {
+	case largeSlots <- struct{}{}:
+		l.held = true
+		return nil
+	default:
+		return errLargeBusy
+	}
+}
+
+func (l *bodyLease) release() {
+	if l.held {
+		<-largeSlots
+		l.held = false
+	}
+}
+
+// Check decoded bytes as they arrive, including chunked and gzip requests.
+type admittedReader struct {
+	io.Reader
+	lease *bodyLease
+	size  int64
+}
+
+func (r *admittedReader) Read(p []byte) (int, error) {
+	if !r.lease.held && int64(len(p)) > largeThreshold+1-r.size {
+		p = p[:largeThreshold+1-r.size]
+	}
+	n, err := r.Reader.Read(p)
+	r.size += int64(n)
+	if e := r.lease.admit(r.size); e != nil {
+		return 0, e
+	}
+	return n, err
+}
+
 var errEncoding = errors.New("invalid or unsupported request compression")
 
 // Bound the compressed input and the full decoded stream independently,
 // including concatenated gzip members. Read to EOF to validate the checksum.
-func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64, stats *compressionStats) ([]byte, error) {
+func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64, stats *compressionStats, lease *bodyLease) ([]byte, error) {
+	if r.ContentLength > limit {
+		return nil, &http.MaxBytesError{Limit: limit}
+	}
 	raw := http.MaxBytesReader(w, r.Body, limit)
 	enc := strings.TrimSpace(strings.Join(r.Header.Values("Content-Encoding"), ","))
 	if enc == "" || strings.EqualFold(enc, "identity") {
 		r.Header.Del("Content-Encoding")
-		return io.ReadAll(raw)
+		if err := lease.admit(r.ContentLength); err != nil {
+			return nil, err
+		}
+		// HTTP bounds the body to Content-Length. Avoid a second full copy
+		// for large, uncompressed uploads. Probe for EOF to catch mismatched
+		// lengths on internal requests too.
+		if r.ContentLength > largeThreshold && r.ContentLength <= defaultBodyBytes {
+			body := make([]byte, r.ContentLength)
+			if _, err := io.ReadFull(raw, body); err != nil {
+				return nil, err
+			}
+			var probe [1]byte
+			if _, err := io.ReadFull(raw, probe[:]); err != io.EOF {
+				if err == nil {
+					err = errors.New("body exceeds declared content length")
+				}
+				return nil, err
+			}
+			return body, nil
+		}
+		return io.ReadAll(&admittedReader{Reader: raw, lease: lease})
 	}
 	if !strings.EqualFold(enc, "gzip") {
 		return nil, errEncoding
@@ -47,7 +123,7 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64, stats *co
 		return nil, errors.Join(errEncoding, err)
 	}
 	defer gz.Close()
-	body, err := io.ReadAll(http.MaxBytesReader(w, gz, limit))
+	body, err := io.ReadAll(&admittedReader{Reader: http.MaxBytesReader(w, gz, limit), lease: lease})
 	if err != nil {
 		return nil, errors.Join(errEncoding, err)
 	}

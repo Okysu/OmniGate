@@ -29,7 +29,7 @@ func TestEdgeGzipBodies(t *testing.T) {
 	decode := func(b []byte, max int64) ([]byte, error) {
 		r := httptest.NewRequest("POST", "/", bytes.NewReader(b))
 		r.Header.Set("Content-Encoding", "gzip")
-		decoded, err := readJSONBody(httptest.NewRecorder(), r, max, &stats)
+		decoded, err := readJSONBody(httptest.NewRecorder(), r, max, &stats, &bodyLease{})
 		if err == nil && (r.ContentLength != int64(len(decoded)) || r.Header.Get("Content-Encoding") != "") {
 			t.Fatal("stale encoding")
 		}
@@ -126,5 +126,71 @@ func TestEdgeTraffic(t *testing.T) {
 	h.Set("X-Edge-Traffic", "broken")
 	if readTraffic(h, "test", "nonce") != nil {
 		t.Fatal("altered stats")
+	}
+}
+
+func TestLargeJSONAdmission(t *testing.T) {
+	if edgeMax != 64<<20 {
+		t.Fatal("unexpected edge limit")
+	}
+	var a, b, c bodyLease
+	defer a.release()
+	defer b.release()
+	defer c.release()
+	if a.admit(largeThreshold+1) != nil || b.admit(largeThreshold+1) != nil {
+		t.Fatal("missing slot")
+	}
+	if c.admit(largeThreshold) != nil || c.held {
+		t.Fatal("small upload consumed slot")
+	}
+	if err := c.admit(largeThreshold + 1); !errors.Is(err, errLargeBusy) {
+		t.Fatal("missing concurrency guard")
+	}
+	a.release()
+	if c.admit(largeThreshold+1) != nil {
+		t.Fatal("leaked slot")
+	}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.ContentLength = edgeMax + 1
+	if _, err := readJSONBody(httptest.NewRecorder(), r, edgeMax, nil, &a); !errors.As(err, new(*http.MaxBytesError)) {
+		t.Fatalf("expected size check before admission: %v", err)
+	}
+}
+
+func TestMultimodalUploadAboveOldLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("large upload")
+	}
+	const prefix = `{"model":"m","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,`
+	const suffix = `"}]}]}`
+	// Opaque synthetic base64 for transport testing. No upstream is contacted.
+	data := bytes.Repeat([]byte{'A'}, 33<<20)
+	for _, enc := range []string{"identity", "gzip"} {
+		t.Run(enc, func(t *testing.T) {
+			var lease bodyLease
+			defer lease.release()
+			var src io.Reader = io.MultiReader(strings.NewReader(prefix), bytes.NewReader(data), strings.NewReader(suffix))
+			size := int64(len(prefix) + len(data) + len(suffix))
+			if enc == "gzip" {
+				var buf bytes.Buffer
+				z, _ := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+				if _, err := io.Copy(z, src); err != nil {
+					t.Fatal(err)
+				}
+				if err := z.Close(); err != nil {
+					t.Fatal(err)
+				}
+				src = &buf
+			}
+			req := httptest.NewRequest("POST", "/v1/responses", src)
+			if enc == "identity" {
+				req.ContentLength = size
+			}
+			req.Header.Set("Content-Encoding", enc)
+			body, _, err := readEdgeUpload(httptest.NewRecorder(), req, nil, &lease)
+			if err != nil || !lease.held || int64(len(body)) != size || !bytes.Equal(body[len(prefix):len(body)-len(suffix)], data) {
+				t.Fatalf("size %d err %v", len(body), err)
+			}
+		})
 	}
 }

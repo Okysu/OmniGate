@@ -136,7 +136,7 @@ info:
       在第一次尝试 platform 渠道之前（与套餐 / 钱包检查同一位置，仅对由钱包付费的已定价请求）检查组的 `dailySpend` / `monthlySpend` 与 Key 的
       `spendLimit`：已用 ≥ 上限 → `429 spend_limit_exceeded`（消息说明是哪个限额、何时重置；`Retry-After` 为到窗口结束的秒数，`total` 窗口不带），
       钱包预留额另不超过最小的剩余额度。own / shared 渠道不受消费限额约束，但受 `rpm` / `rpd` 约束。限额为软上限，计数在结算事务中累加。
-    - 请求体上限 32 MiB（`/v1/images/*` 与 `/v1/audio/transcriptions`、`/v1/audio/translations` 为 64 MiB；超出 → `413`，类别 `invalid_request`，在联系任何上游之前返回）；非流式上游响应上限 64 MiB；
+    - 请求体上限 64 MiB（超出 → `413`，类别 `invalid_request`，在联系任何上游之前返回）；非流式上游响应上限 64 MiB；
       流式响应 5 分钟无数据即中止。
     - 未注册的 `/v1/*` 路径（任意方法）返回 `400 invalid_request`（消息 `unknown endpoint <path>`）；已注册路径使用错误的方法返回 `405`（类别 `invalid_request`）。
       这两种情况下，路径以 `/messages` 结尾或带 `anthropic-version` 头时使用 Anthropic 错误格式，否则使用 OpenAI 错误格式。
@@ -313,7 +313,7 @@ info:
       该逻辑模型只由 anthropic 渠道提供时返回 `404 model_not_found`（消息以 ` (audio endpoints are served by OpenAI-compatible channels only)` 结尾）。
     - multipart 的处理与图片接口完全相同：只替换 `model` 文本字段，其余 part（`file`、`language`、`prompt`、`response_format`、`temperature`、
       `timestamp_granularities[]`、`include[]`、`chunking_strategy`、`stream` 等）连同 part 头原样转发；请求体上限 64 MiB；正文缓存一次
-      （超过 8 MiB 写入 `$TMPDIR/omnigate-audio-*.part`，请求结束时删除），换渠道重试与回退模型从缓存重新编码。`/v1/audio/speech` 的请求体上限同普通接口（32 MiB）。
+      （超过 8 MiB 写入 `$TMPDIR/omnigate-audio-*.part`，请求结束时删除），换渠道重试与回退模型从缓存重新编码。`/v1/audio/speech` 的请求体上限同普通接口（64 MiB）。
     - 响应透传：转写 / 翻译的 JSON、`text`、`srt`、`verbose_json`、`vtt` 响应原样返回并透传上游 `Content-Type`；`stream: true` 时按 SSE 透传
       `transcript.text.delta` / `transcript.text.done`。语音合成的二进制音频**边收边发**（每次从上游读到数据立即写出并 flush，不在网关缓冲；
       `Content-Type` 透传），`stream_format: "sse"` 时按 SSE 透传 `speech.audio.delta` / `speech.audio.done`。
@@ -6360,7 +6360,7 @@ paths:
           description: "`model_not_found`：没有可用渠道，或所有尝试都得到上游 404"
         "413":
           $ref: "#/components/responses/OpenAIErrorResponse"
-          description: 请求体超过 32 MiB（类别 `invalid_request`）
+          description: 请求体超过 64 MiB（类别 `invalid_request`）
         "429":
           $ref: "#/components/responses/OpenAIRateLimitedResponse"
         "500":
@@ -6417,7 +6417,7 @@ paths:
           description: "`model_not_found`"
         "413":
           $ref: "#/components/responses/OpenAIErrorResponse"
-          description: 请求体超过 32 MiB
+          description: 请求体超过 64 MiB
         "429":
           $ref: "#/components/responses/OpenAIRateLimitedResponse"
         "500":
@@ -6506,7 +6506,7 @@ paths:
           description: "`model_not_found`：没有提供该模型且开启了 Completions 的 openai 渠道，或所有尝试都得到上游 404"
         "413":
           $ref: "#/components/responses/OpenAIErrorResponse"
-          description: 请求体超过 32 MiB
+          description: 请求体超过 64 MiB
         "429":
           $ref: "#/components/responses/OpenAIRateLimitedResponse"
         "500":
@@ -6618,7 +6618,7 @@ paths:
           description: "`model_not_found`：没有提供该模型的 openai 渠道，或所有尝试都得到上游 404"
         "413":
           $ref: "#/components/responses/OpenAIErrorResponse"
-          description: 请求体超过 32 MiB
+          description: 请求体超过 64 MiB
         "429":
           $ref: "#/components/responses/OpenAIRateLimitedResponse"
         "500":
@@ -6933,7 +6933,7 @@ paths:
           description: "`model_not_found`：没有提供该模型的 openai 渠道（消息以 ` (audio endpoints are served by OpenAI-compatible channels only)` 结尾），或所有尝试都得到上游 404"
         "413":
           $ref: "#/components/responses/OpenAIErrorResponse"
-          description: 请求体超过 32 MiB
+          description: 请求体超过 64 MiB
         "429":
           $ref: "#/components/responses/OpenAIRateLimitedResponse"
         "500":
@@ -6994,7 +6994,7 @@ paths:
           description: "`model_not_found`（`not_found_error`）"
         "413":
           $ref: "#/components/responses/AnthropicErrorResponse"
-          description: 请求体超过 32 MiB（`invalid_request_error`）
+          description: 请求体超过 64 MiB（`invalid_request_error`）
         "429":
           $ref: "#/components/responses/AnthropicRateLimitedResponse"
         "500":
@@ -7022,7 +7022,7 @@ paths:
         `{"input_tokens": N}`（按请求体约 4 字节 / token 估算），并带响应头 `X-OmniGate-Estimated: true`。
 
         不计费、不写请求日志、不影响渠道熔断计数；计入 Key 的 `rpm` 限额。错误使用 Anthropic 格式。
-        请求体超过 32 MiB 时返回 `413`。
+        请求体超过 64 MiB 时返回 `413`。
       security:
         - gatewayApiKey: []
         - gatewayKey: []
@@ -7073,7 +7073,7 @@ paths:
           description: "`invalid_request`：缺少 `model`、JSON 非法或请求体无法读取"
         "413":
           $ref: "#/components/responses/AnthropicErrorResponse"
-          description: 请求体超过 32 MiB
+          description: 请求体超过 64 MiB
         "401":
           $ref: "#/components/responses/AnthropicErrorResponse"
           description: "`authentication`"

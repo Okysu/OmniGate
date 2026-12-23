@@ -446,8 +446,7 @@ OMNIGATE_CURRENCY=USD                       # 首次启动后锁定
   （首字延迟变成总耗时，Claude Code 等工具会表现为“卡住”）。nginx 需要 `proxy_buffering off; proxy_read_timeout 600s;`（OmniGate 会在 SSE 响应上
   附带 `X-Accel-Buffering: no`，但仍建议显式配置；如启用了 gzip，也不要对 `text/event-stream` 压缩）。读超时应大于两次事件之间的最长间隔：
   OmniGate 在上游 5 分钟无数据时中止流，等待首个响应头的超时由渠道 `timeoutSeconds` 决定（默认 60 秒，最大 600 秒）。OmniGate 本身没有设置写超时。
-- **请求体大小**：数据面请求体上限 32 MiB（超出返回 413），图片接口（`/v1/images/*`）与语音转写 / 翻译（`/v1/audio/transcriptions`、
-  `/v1/audio/translations`）为 64 MiB，控制面 1 MiB。代理的 `client_max_body_size` 建议设为 `32m`，提供图片编辑或语音转写接口时设为 `64m`，
+- **请求体大小**：数据面默认上限 64 MiB（超出返回 413），控制面 1 MiB。对话请求的压缩和解压大小均受限，超过 32 MiB 的对话请求每进程最多并发 2 个，超出返回 429。代理的 `client_max_body_size` 建议设为 `64m`，
   否则大图片 / 大音频 / 长上下文请求会先被代理拒绝（见 [8.9](#89-图片接口)、[8.10](#810-音频接口)）。语音合成（`/v1/audio/speech`）的音频边收边发，
   代理同样需要关闭缓冲（`proxy_buffering off`），否则客户端要等整段音频生成完才开始播放。
 - **带下划线的请求头**：Codex CLI 用 `Session_id`、`Thread_id` 等带下划线的请求头标识会话。nginx 默认丢弃这类请求头，需要
@@ -466,7 +465,7 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/gateway.example.com/privkey.pem;
     add_header Strict-Transport-Security "max-age=31536000" always;
 
-    client_max_body_size 64m;   # 图片编辑、语音转写的上限；其余数据面接口 32 MiB 由 OmniGate 自己返回 413
+    client_max_body_size 64m;   # 与数据面默认上限一致
     underscores_in_headers on;  # 转发 Codex CLI 的 Session_id 等会话请求头
 
     location / {
@@ -676,7 +675,7 @@ OpenAI 兼容的图片接口（Round 6 续，契约见 `docs/contracts/phase7-ap
   并发送精确的 `Content-Length`。解析时 `model`、`prompt`、`n`、`stream` 文本字段各自最多 1 MiB；缺少 boundary 或格式错误返回
   `400 invalid_request`，缺少 `model` 返回 400（“缺少 model 字段”）。
 
-**请求体上限 64 MiB**（其他 `/v1` 接口仍为 32 MiB），超出时在联系任何上游之前返回 `413`（OpenAI 错误格式，`code: invalid_request`，消息
+**请求体上限 64 MiB**，超出时在联系任何上游之前返回 `413`（OpenAI 错误格式，`code: invalid_request`，消息
 `request body exceeds 67108864 bytes`）。反向代理的 `client_max_body_size` 需相应调大（见[第 7 节](#7-反向代理)）。非流式响应同样最多 64 MiB。
 
 **临时文件**：为了在重试（包括回退到其他渠道或路由规则的回退模型）时能重新发送，multipart 请求体在解析时**缓存一次**——不超过 8 MiB 的部分
@@ -719,7 +718,7 @@ OpenAI 兼容的音频接口（Round 6 续，契约见 `docs/contracts/phase9-ap
 
 **上传**：转写 / 翻译只接受 `multipart/form-data`（JSON 请求体返回 `400 invalid_request`），处理方式与图片编辑完全相同：只替换 `model`，
 其余部分（含音频文件）原样转发；请求体上限 **64 MiB**；请求体缓存一次以便重试，超过 8 MiB 时写入临时文件 `omnigate-audio-*.part`
-（与 `omnigate-image-*.part` 同一目录，运维注意事项见 [8.9](#89-图片接口)“临时文件”）。语音合成是普通 JSON 请求（上限 32 MiB）。
+（与 `omnigate-image-*.part` 同一目录，运维注意事项见 [8.9](#89-图片接口)“临时文件”）。语音合成是普通 JSON 请求（上限 64 MiB）。
 
 **响应**：
 
@@ -1395,7 +1394,7 @@ curl -i https://gateway.example.com/v1/messages \
 
 排障时关注两个响应头：`X-OmniGate-Request-Id`（与控制台“请求日志”中的请求 ID 一致）和 `X-OmniGate-Compat-Warnings`（跨协议时被丢弃的字段）。
 常见错误：`401`（Key 无效、已停用 / 过期）、`403`（IP 不在白名单或 Key 不允许该模型；`account_disabled` 表示所属用户被停用，消息含原因与到期时间，见 [2.7](#27-用户管理停用强制下线与批量操作)）、
-`404 model_not_found`（没有可用渠道提供该逻辑模型；图片与嵌入接口只由 openai 渠道提供）、`413`（请求体超过 32 MiB，图片接口 64 MiB）、
+`404 model_not_found`（没有可用渠道提供该逻辑模型；图片与嵌入接口只由 openai 渠道提供）、`413`（请求体超过 64 MiB）、
 `402`（强制计费下余额不足）、`429`（Key 的 RPM 限额、上游限流，或套餐配额用完：`quota_exceeded` 带 `Retry-After` 头，`quota_exhausted` 表示到期前不会恢复，见 [11.2](#112-网关如何使用订阅)）、
 `502` / `504`（上游不可用 / 超时，所有备用渠道都已尝试）。
 

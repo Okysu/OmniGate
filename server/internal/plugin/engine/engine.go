@@ -309,7 +309,7 @@ func (p *Program) RunHooks(ctx context.Context, env *Env, hooks []string, req an
 	return p.run(ctx, env, each*time.Duration(max(len(hooks), 1)), func(ent *vmEntry, cs *callState) (json.RawMessage, error) {
 		cur := in
 		// Hooks return the whole request, so the output budget scales with the
-		// input (the data plane accepts up to 32 MiB bodies) instead of the
+		// input (the data plane accepts up to 64 MiB bodies) instead of the
 		// capability output limit.
 		cs.maxOutput = min(2*len(cur)+(1<<20), 80<<20)
 		for _, h := range hooks {

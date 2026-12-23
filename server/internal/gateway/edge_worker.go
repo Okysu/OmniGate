@@ -175,11 +175,16 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 		http.Error(dst, "edge busy", http.StatusServiceUnavailable)
 		return
 	}
-	body, compressed, err := readEdgeUpload(dst, r, &w.meter.compressionStats)
+	var lease bodyLease
+	defer lease.release()
+	body, compressed, err := readEdgeUpload(dst, r, &w.meter.compressionStats, &lease)
 	if err != nil {
 		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			http.Error(dst, "request body too large", http.StatusRequestEntityTooLarge)
+		if errors.Is(err, errLargeBusy) {
+			dst.Header().Set("Retry-After", "5")
+			http.Error(dst, errLargeBusy.Error(), http.StatusTooManyRequests)
+		} else if errors.As(err, &tooBig) {
+			http.Error(dst, tooLarge(edgeMax).Message, http.StatusRequestEntityTooLarge)
 		} else {
 			http.Error(dst, "invalid request body or unsupported encoding", http.StatusBadRequest)
 		}

@@ -25,7 +25,7 @@ import (
 )
 
 const edgePath = "/internal/edge/v1/turn"
-const edgeMax = 32 << 20
+const edgeMax = defaultBodyBytes
 
 var nodeName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,48}$")
 

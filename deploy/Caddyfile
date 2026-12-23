@@ -16,7 +16,7 @@
 }
 
 {$OMNIGATE_DOMAIN:gate.example.com} {
-	# 请求体上限与 OmniGate 一致：图片编辑、语音转写最大 64 MiB（其余 /v1 接口 32 MiB 由 OmniGate 自己返回 413）。
+	# 与 OmniGate 数据面默认请求体上限一致。
 	request_body {
 		max_size 64MiB
 	}

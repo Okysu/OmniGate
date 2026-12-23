@@ -76,7 +76,7 @@ type Options struct {
 	CreditHosting func(context.Context, string, uuid.UUID, uuid.UUID, int, bool, *money.Amount) error
 	Control       *control.Service
 	UserAgent     string
-	MaxBodyBytes  int64         // request body limit (default 32 MiB)
+	MaxBodyBytes  int64         // request body limit (default 64 MiB)
 	MaxAttempts   int           // upstream attempts per request (default 3; Limits wins when set)
 	StreamIdle    time.Duration // abort a stream after this long without data (default 5m)
 	MaxRespBytes  int64         // non-streaming upstream body limit (default 64 MiB)
@@ -117,7 +117,7 @@ type Gateway struct {
 
 func New(k *keys.Service, reg *channel.Registry, prices *pricing.Service, b Billing, q Quota, logs *requestlog.Writer, log *slog.Logger, o Options) *Gateway {
 	if o.MaxBodyBytes == 0 {
-		o.MaxBodyBytes = 32 << 20
+		o.MaxBodyBytes = defaultBodyBytes
 	}
 	if o.MaxAttempts == 0 {
 		o.MaxAttempts = 3
@@ -311,7 +311,14 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, protocol.Anthropic, gerr)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, g.opts.MaxBodyBytes))
+	var lease bodyLease
+	defer lease.release()
+	body, err := readJSONBody(w, r, g.opts.MaxBodyBytes, nil, &lease)
+	if errors.Is(err, errLargeBusy) {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, r, protocol.Anthropic, protocol.NewError(protocol.ErrRateLimited, err.Error()))
+		return
+	}
 	if err != nil {
 		e := protocol.NewError(protocol.ErrInvalidRequest, "failed to read request body")
 		var mbe *http.MaxBytesError
@@ -574,6 +581,7 @@ func (g *Gateway) rank(ctx context.Context, cands []routeCand, rule *routing.Rul
 
 // reqState carries everything about one gateway request.
 type reqState struct {
+	bodyLease       bodyLease
 	compression     *compressionStats
 	edge            *edgeSession
 	job             *edgeJob
@@ -636,6 +644,7 @@ func (st *reqState) groupMultiplier() pricing.Multiplier {
 
 // cleanup releases request resources (the spooled image body).
 func (st *reqState) cleanup() {
+	st.bodyLease.release()
 	if st.multipart != nil {
 		st.multipart.spool.close()
 	}
@@ -746,8 +755,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) *p
 
 // readRequest reads a JSON request body and fills st.body and st.info.
 func (g *Gateway) readRequest(w http.ResponseWriter, r *http.Request, st *reqState) *protocol.GatewayError {
-	body, err := readJSONBody(w, r, g.opts.MaxBodyBytes, nil)
+	body, err := readJSONBody(w, r, g.opts.MaxBodyBytes, nil, &st.bodyLease)
 	if err != nil {
+		if errors.Is(err, errLargeBusy) {
+			w.Header().Set("Retry-After", "5")
+			return protocol.NewError(protocol.ErrRateLimited, errLargeBusy.Error())
+		}
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			return tooLarge(g.opts.MaxBodyBytes)
@@ -759,6 +772,13 @@ func (g *Gateway) readRequest(w http.ResponseWriter, r *http.Request, st *reqSta
 	}
 	st.body = body
 	if es, ok := r.Context().Value(edgeContextKey{}).(*edgeSession); ok {
+		if int64(es.meta.Size) > g.opts.MaxBodyBytes {
+			return tooLarge(g.opts.MaxBodyBytes)
+		}
+		if err := st.bodyLease.admit(int64(es.meta.Size)); err != nil {
+			w.Header().Set("Retry-After", "5")
+			return protocol.NewError(protocol.ErrRateLimited, err.Error())
+		}
 		st.edge = es
 	}
 	st.requestedEffort = protocol.LogEffort(st.dialect, body)
