@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 const open = defineModel<boolean>('open', { required: true })
 const router = useRouter()
 
-const TEMPLATES: PluginTemplate[] = ['openai-compatible', 'anthropic-compatible', 'custom-protocol', 'blank']
+const TEMPLATES: PluginTemplate[] = ['openai-compatible', 'anthropic-compatible', 'custom-protocol', 'custom-route', 'blank']
 /** Same rule as the server (manifest.go pluginIDRe). */
 const ID_RE = /^[a-z0-9]+(?:\.[a-z0-9-]+)+$/
 

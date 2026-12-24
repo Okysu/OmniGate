@@ -31,14 +31,15 @@ my-plugin/
   "homepage": "https://…",
   "engines": { "omnigate": ">=0.3.0 <1.0.0" },
   "entry": "src/index.ts",
-  "extends": "openai.chat",            // 继承的内置上游协议（openai.chat | anthropic.messages）
+  "extends": "openai.chat",            // 继承的内置上游协议（openai.chat | openai.responses | anthropic.messages）
+  // "routes": [],                     // 原生协议与自注册路由，见 plugin-routes.md；处理函数见 plugin-route-handlers.md
   // "protocol": "custom",             // 或：插件实现完整上游协议（与 extends 互斥，见 §5.1）
   // "hooks": ["transformRequest", "signRequest"],  // 实现的 Hook；自定义协议见 §5.1
   // "billing": { "meters": { "weighted_tokens": { "label": "加权 token", "unit": "token" } } },  // kind 含 billing 时必填，见 §5.2
   "permissions": {
     "network": ["api.deepseek.com"],   // 精确主机名或 *.example.com；禁止 IP 字面量
     "secrets": ["apiKey"],             // 可以拿到哪些密钥字段的句柄
-    "storage": { "maxKeys": 100, "maxBytes": 65536 },
+    "storage": { "maxKeys": 100, "maxBytes": 65536 },   // 可加 "mode": "memory"，见 plugin-route-handlers.md §5
     "schedule": ["balance.get"],       // 允许定时执行的能力
     "dangerous": []                    // 例如 "secrets:plaintext"，需单独审批
   },

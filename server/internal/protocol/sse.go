@@ -88,6 +88,14 @@ func (s *SSEReader) Next() (*Event, error) {
 	}
 }
 
+// Pending reports whether Next returns another event without waiting for the
+// network. Writers use it to flush once per batch of received events.
+func (s *SSEReader) Pending() bool {
+	b, _ := s.r.Peek(s.r.Buffered())
+	b = bytes.TrimLeft(b, "\r\n") // stray blank lines are not events
+	return bytes.Contains(b, []byte("\n\n")) || bytes.Contains(b, []byte("\n\r\n"))
+}
+
 func (s *SSEReader) readLine() ([]byte, error) {
 	var buf []byte
 	for {

@@ -98,6 +98,13 @@ type Options struct {
 	// Account serves GET /v1/account and the legacy dashboard billing
 	// endpoints (nil: they answer 404).
 	Account AccountSource
+	// PluginRoutes reports whether raw plugin routes are served (nil = off).
+	PluginRoutes func(context.Context) bool
+	// Tasks records the owners of tasks created through raw routes.
+	Tasks *TaskStore
+	// DisconnectDrain is how long a stream is read after its client hung up
+	// (nil or 0 = stop at once; drain.go).
+	DisconnectDrain func(context.Context) time.Duration
 }
 
 type Gateway struct {
@@ -113,6 +120,8 @@ type Gateway struct {
 	wg          sync.WaitGroup
 	performance routing.Performance
 	latency     *routing.Latency
+	closing     chan struct{} // closed by StopDraining
+	closeOnce   sync.Once
 }
 
 func New(k *keys.Service, reg *channel.Registry, prices *pricing.Service, b Billing, q Quota, logs *requestlog.Writer, log *slog.Logger, o Options) *Gateway {
@@ -131,7 +140,7 @@ func New(k *keys.Service, reg *channel.Registry, prices *pricing.Service, b Bill
 	if o.MaxImageBodyBytes == 0 {
 		o.MaxImageBodyBytes = defaultImageBodyBytes
 	}
-	g := &Gateway{keys: k, reg: reg, prices: prices, billing: b, quota: q, logs: logs, log: log, opts: o, latency: routing.NewLatency()}
+	g := &Gateway{keys: k, reg: reg, prices: prices, billing: b, quota: q, logs: logs, log: log, opts: o, latency: routing.NewLatency(), closing: make(chan struct{})}
 	if o.Routes != nil {
 		g.latency = o.Routes.Latency
 	}
@@ -196,9 +205,17 @@ func (g *Gateway) Routes(r chi.Router) {
 	r.Post("/messages/count_tokens", g.countTokens)
 	g.AccountRoutes(r)
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		if h := g.PluginRoute(r); h != nil {
+			h.ServeHTTP(w, r)
+			return
+		}
 		writeError(w, r, dialectFor(r), protocol.NewError(protocol.ErrInvalidRequest, "unknown endpoint "+r.URL.Path))
 	})
 	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+		if h := g.PluginRoute(r); h != nil {
+			h.ServeHTTP(w, r)
+			return
+		}
 		e := protocol.NewError(protocol.ErrInvalidRequest, "method not allowed")
 		e.Status = http.StatusMethodNotAllowed
 		writeError(w, r, dialectFor(r), e)
@@ -366,7 +383,7 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	for _, c := range g.arrange(r.Context(), cands, rule, now, false) {
 		rt := c.rt
 		target := channel.Target{Channel: rt.ID, Model: c.model}
-		if rt.Type != channel.TypeAnthropic || !g.reg.Breaker.Allow(target) {
+		if rt.Dialect(protocol.Anthropic, c.model) != protocol.Anthropic || !g.reg.Breaker.Allow(target) {
 			continue
 		}
 		up, _ := rt.UpstreamModel(c.model)
@@ -443,7 +460,10 @@ type routeCand struct {
 // candidates. Channels that cannot serve the client dialect at all are
 // returned separately.
 func (g *Gateway) candidates(userID uuid.UUID, allowed []uuid.UUID, model, dialect string, rule *routing.Rule) (usable, unsupported []routeCand) {
-	all := g.reg.Candidates(userID, model, allowed)
+	return tagCandidates(g.reg.Candidates(userID, model, allowed), userID, model, dialect, rule)
+}
+
+func tagCandidates(all []*channel.Runtime, userID uuid.UUID, model, dialect string, rule *routing.Rule) (usable, unsupported []routeCand) {
 	if rule != nil && len(rule.Targets) > 0 {
 		byID := make(map[uuid.UUID]*channel.Runtime, len(all))
 		var kept []*channel.Runtime
@@ -472,6 +492,9 @@ func (g *Gateway) candidates(userID uuid.UUID, allowed []uuid.UUID, model, diale
 	}
 	for _, rt := range all {
 		c := routeCand{model: model, rt: rt, tier: rt.TierFor(userID), priority: rt.Priority, weight: rt.Weight, upstream: rt.Dialect(dialect, model)}
+		if dialect == dialectRaw {
+			c.upstream = dialect
+		}
 		c.hops = protocol.ConversionHops(dialect, c.upstream)
 		if rule != nil && c.tier == channel.TierPlatform {
 			if t, ok := rule.TargetFor(rt.ID); ok {
@@ -484,7 +507,7 @@ func (g *Gateway) candidates(userID uuid.UUID, allowed []uuid.UUID, model, diale
 				}
 			}
 		}
-		if rt.Supports(dialect) {
+		if dialect == dialectRaw || rt.Supports(dialect) {
 			usable = append(usable, c)
 		} else {
 			unsupported = append(unsupported, c)
@@ -632,6 +655,12 @@ type reqState struct {
 	// client is the client detected from the request headers (once per
 	// request; affinity client_include and the log entry use it).
 	client clientdetect.Client
+	// raw is set for raw plugin routes (raw.go).
+	raw *rawState
+	// drain is how long the current attempt outlives its client; delivered
+	// is set once stream output reached it (drain.go).
+	drain     time.Duration
+	delivered atomic.Bool
 }
 
 // groupMultiplier is the sell-price multiplier of the request's user group.
@@ -653,17 +682,13 @@ func (st *reqState) cleanup() {
 // switchModel rewrites the request for a fallback model (before any byte was
 // sent to the client).
 func (st *reqState) switchModel(model string) error {
-	if st.multipart != nil {
+	if st.multipart != nil || st.raw != nil {
+		// Raw routes write the upstream model of st.info.Model as well.
 		// The multipart encoder writes the channel's upstream model of st.info.Model.
 		st.info.Model = model
 		return nil
 	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(st.body, &m); err != nil {
-		return err
-	}
-	m["model"], _ = json.Marshal(model)
-	b, err := json.Marshal(m)
+	b, err := protocol.SetModel(st.body, model)
 	if err != nil {
 		return err
 	}
@@ -673,41 +698,47 @@ func (st *reqState) switchModel(model string) error {
 
 func (g *Gateway) handle(dialect string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// The whole request counts as in-flight work for Wait: settlement
-		// goroutines started in finish are then always added while the
-		// counter is positive (never racing a concurrent Wait), and Wait also
-		// covers requests whose client already saw the response end.
-		g.wg.Add(1)
-		defer g.wg.Done()
-		s := logState(r)
-		if s == nil {
-			s = newLogState(r)
-			r = r.WithContext(context.WithValue(r.Context(), requestLogKey{}, s))
-		}
-		st := &reqState{dialect: dialect, start: s.entry.StartedAt, entry: s.entry}
-		st.entry.Inbound = dialect
-		// Only the client id and version are logged, never the raw headers.
-		st.client = clientdetect.Detect(r.Header)
-		st.entry.Client = &st.client.ID
-		if st.client.Version != "" {
-			st.entry.ClientVersion = &st.client.Version
-		}
-		defer st.cleanup()
 		// A delegated turn negotiates the stream with the client at the Edge.
 		if r.Context().Value(edgeContextKey{}) == nil && edgeDialect(r.URL.Path) != "" {
 			stream := &compressedStream{ResponseWriter: w, enabled: acceptsGzip(r.Header)}
 			defer stream.finish()
 			w = stream
 		}
-		gerr := g.serve(w, r, st)
-		if gerr != nil && !st.written {
-			writeError(w, r, dialect, gerr)
-		}
-		g.finish(st, gerr)
-		s.logged = true
-		if st.abort {
-			panic(http.ErrAbortHandler)
-		}
+		g.run(w, r, dialect, dialect, func(r *http.Request, st *reqState) *protocol.GatewayError { return g.serve(w, r, st) })
+	}
+}
+
+// run executes one model request around serve: request state, error
+// response (in errDialect), settlement and log.
+func (g *Gateway) run(w http.ResponseWriter, r *http.Request, dialect, errDialect string, serve func(*http.Request, *reqState) *protocol.GatewayError) {
+	// The whole request counts as in-flight work for Wait: settlement
+	// goroutines started in finish are then always added while the
+	// counter is positive (never racing a concurrent Wait), and Wait also
+	// covers requests whose client already saw the response end.
+	g.wg.Add(1)
+	defer g.wg.Done()
+	s := logState(r)
+	if s == nil {
+		s = newLogState(r)
+		r = r.WithContext(context.WithValue(r.Context(), requestLogKey{}, s))
+	}
+	st := &reqState{dialect: dialect, start: s.entry.StartedAt, entry: s.entry}
+	st.entry.Inbound = dialect
+	// Only the client id and version are logged, never the raw headers.
+	st.client = clientdetect.Detect(r.Header)
+	st.entry.Client = &st.client.ID
+	if st.client.Version != "" {
+		st.entry.ClientVersion = &st.client.Version
+	}
+	defer st.cleanup()
+	gerr := serve(r, st)
+	if gerr != nil && !st.written {
+		writeError(w, r, errDialect, gerr)
+	}
+	g.finish(st, gerr)
+	s.logged = true
+	if st.abort {
+		panic(http.ErrAbortHandler)
 	}
 }
 
@@ -734,7 +765,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) *p
 		st.compat = protocol.Lenient
 	}
 
-	if protocol.IsImages(st.dialect) {
+	if st.raw != nil {
+		if gerr := g.readRaw(w, r, st); gerr != nil {
+			return gerr
+		}
+	} else if protocol.IsImages(st.dialect) {
 		if gerr := g.readImageRequest(w, r, st); gerr != nil {
 			return gerr
 		}
@@ -750,25 +785,37 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) *p
 	if !a.Key.Policy.AllowsModel(info.Model) {
 		return protocol.NewError(protocol.ErrPermission, fmt.Sprintf("this API key is not allowed to use model %q", info.Model))
 	}
+	if st.raw != nil && st.raw.task != nil {
+		return g.serveTask(w, r, st)
+	}
 	return g.route(w, r, st)
 }
 
-// readRequest reads a JSON request body and fills st.body and st.info.
-func (g *Gateway) readRequest(w http.ResponseWriter, r *http.Request, st *reqState) *protocol.GatewayError {
+// readBody reads the request body within the size and memory limits.
+func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request, st *reqState) ([]byte, *protocol.GatewayError) {
 	body, err := readJSONBody(w, r, g.opts.MaxBodyBytes, nil, &st.bodyLease)
 	if err != nil {
 		if errors.Is(err, errLargeBusy) {
 			w.Header().Set("Retry-After", "5")
-			return protocol.NewError(protocol.ErrRateLimited, errLargeBusy.Error())
+			return nil, protocol.NewError(protocol.ErrRateLimited, errLargeBusy.Error())
 		}
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			return tooLarge(g.opts.MaxBodyBytes)
+			return nil, tooLarge(g.opts.MaxBodyBytes)
 		}
 		if errors.Is(err, errEncoding) {
-			return protocol.NewError(protocol.ErrInvalidRequest, "invalid gzip body or unsupported content encoding")
+			return nil, protocol.NewError(protocol.ErrInvalidRequest, "invalid gzip body or unsupported content encoding")
 		}
-		return protocol.NewError(protocol.ErrClientClosed, "failed to read request body")
+		return nil, protocol.NewError(protocol.ErrClientClosed, "failed to read request body")
+	}
+	return body, nil
+}
+
+// readRequest reads a JSON request body and fills st.body and st.info.
+func (g *Gateway) readRequest(w http.ResponseWriter, r *http.Request, st *reqState) *protocol.GatewayError {
+	body, gerr := g.readBody(w, r, st)
+	if gerr != nil {
+		return gerr
 	}
 	st.body = body
 	if es, ok := r.Context().Value(edgeContextKey{}).(*edgeSession); ok {
@@ -826,7 +873,9 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 	models := []string{info.Model}
 	if rule != nil {
 		retry = rule.Retry
-		models = append(models, rule.FallbackModels...)
+		if st.raw == nil || st.raw.entry.Route.FixedModel() == "" { // a fixed-model address serves nothing else
+			models = append(models, rule.FallbackModels...)
+		}
 	}
 	var anchor *string
 	if st.edge != nil {
@@ -865,7 +914,12 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 			}
 		}
 		routeStart := time.Now()
-		cands, _ := g.candidates(a.UserID, a.Key.Policy.AllowedChannels, model, st.dialect, mrule)
+		var cands []routeCand
+		if st.raw != nil {
+			cands, _ = tagCandidates(g.reg.RouteCandidates(st.raw.entry, a.UserID, model, a.Key.Policy.AllowedChannels), a.UserID, model, dialectRaw, mrule)
+		} else {
+			cands, _ = g.candidates(a.UserID, a.Key.Policy.AllowedChannels, model, st.dialect, mrule)
+		}
 		if len(cands) == 0 {
 			if i == 0 {
 				st.affinity.Broken() // a bound channel cannot be a candidate
@@ -942,20 +996,32 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				continue
 			}
 			attemptStart := st.timing.now()
-			if g.opts.Control != nil {
+			if g.opts.Control != nil && (st.raw == nil || r.Method == http.MethodPost) {
 				if st.controlChecked == nil {
 					st.controlChecked = map[string]bool{}
 				}
-				body := st.body
+				body, controlDialect := st.body, st.dialect
 				if st.multipart != nil {
 					body = st.controlBody
+				}
+				if st.raw != nil {
+					gerr := g.rawUnscreened(r, st, c.rt)
+					if gerr == nil {
+						body, gerr = st.rawControlBody()
+						controlDialect = protocol.OpenAIChat
+					}
+					if gerr != nil {
+						g.reg.Breaker.Release(target)
+						st.entry.ChannelID, st.entry.ChannelName = &c.rt.ID, &c.rt.Name
+						return gerr
+					}
 				}
 				var loadBody func() ([]byte, error)
 				if st.edge != nil {
 					loadBody = st.fullBody
 				}
 				st.controlResponse = nil
-				stop, err := g.opts.Control.Check(r.Context(), control.Input{Capture: func(sample *control.ResponseSample) { st.controlResponse = sample }, LoadBody: loadBody, ObserveJev: func(elapsed time.Duration) { st.timing.add(stageJev, elapsed) }, RequestID: st.entry.RequestID, UserID: a.UserID, KeyID: a.Key.ID, ChannelID: c.rt.ID, Model: model, Dialect: st.dialect, Body: body}, st.controlChecked)
+				stop, err := g.opts.Control.Check(r.Context(), control.Input{Capture: func(sample *control.ResponseSample) { st.controlResponse = sample }, LoadBody: loadBody, ObserveJev: func(elapsed time.Duration) { st.timing.add(stageJev, elapsed) }, RequestID: st.entry.RequestID, UserID: a.UserID, KeyID: a.Key.ID, ChannelID: c.rt.ID, Model: model, Dialect: controlDialect, Body: body}, st.controlChecked)
 				if err != nil {
 					g.reg.Breaker.Release(target)
 					g.log.ErrorContext(r.Context(), "request control failed", "err", err)
@@ -988,6 +1054,9 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 			// restart then only delays the request. Retries count against the
 			// tier's maxAttempts like any other attempt.
 			alone := i == len(models)-1 && !g.hasAlternative(queue[qi+1:])
+			if st.raw != nil && st.raw.entry.Provider(c.rt.ID).Retry != plugin.RetryAlways {
+				alone = false // repeating the request may create or charge twice
+			}
 			// An effort rejection is local to this channel and model.
 			st.retryEffort = ""
 			var waited time.Duration
@@ -1002,7 +1071,13 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 					(c.tier != channel.TierPlatform || platformAttempts < policy.MaxAttempts)
 				st.deferHealth, st.retryAfter = canRetry, 0
 				st.upstreamTTFB = 0
-				gerr, class := g.attempt(w, r, st, c.rt, c.tier)
+				var gerr *protocol.GatewayError
+				var class string
+				if st.raw != nil {
+					gerr, class = g.attemptRaw(w, r, st, c.rt, c.tier)
+				} else {
+					gerr, class = g.attempt(w, r, st, c.rt, c.tier)
+				}
 				end := st.firstByte
 				if gerr != nil || end.at.IsZero() {
 					end = st.timing.now()
@@ -1045,7 +1120,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				}
 				// Strict session affinity: the bound channel's error is returned
 				// without trying another channel.
-				if st.affinity.StopAfter(c.rt.ID) || !policy.Allows(class) || st.written || r.Context().Err() != nil {
+				if st.affinity.StopAfter(c.rt.ID) || !policy.Allows(class) || st.written || st.raw != nil && st.raw.final || r.Context().Err() != nil {
 					g.flushPending(st)
 					return gerr
 				}
@@ -1307,6 +1382,8 @@ func (g *Gateway) admit(r *http.Request, st *reqState, model string) *protocol.G
 				est = protocol.Usage{Input: protocol.EstimateTokens(st.info.PromptBytes), Images: st.info.Images}
 			} else if protocol.IsAudio(st.dialect) {
 				est = audioEstimate(st.info) // phase9-api.md §1.1
+			} else if st.raw != nil {
+				est = st.raw.estimate(est)
 			}
 			estimate, err := sell.Compute(est, st.start, st.groupMultiplier())
 			if err != nil {
@@ -1369,7 +1446,17 @@ func (st *reqState) buildBody(rt *channel.Runtime, upDialect, upstreamModel stri
 		b, err := protocol.RewriteForPassthrough(st.dialect, st.body, upstreamModel, st.info.Stream)
 		return b, nil, err
 	}
-	return protocol.ConvertRequest(st.dialect, upDialect, st.body, upstreamModel, rt.MaxTokensField(), st.compat)
+	b, warnings, err := protocol.ConvertRequest(st.dialect, upDialect, st.body, upstreamModel, rt.MaxTokensField(), st.compat)
+	if err == nil && st.autoCache(rt, upDialect) {
+		b = protocol.AddCacheControl(b)
+	}
+	return b, warnings, err
+}
+
+// autoCache reports whether the channel wants prompt cache breakpoints added
+// to this conversion (clients of other protocols cannot set them).
+func (st *reqState) autoCache(rt *channel.Runtime, upDialect string) bool {
+	return rt.Config.AutoCacheControl && upDialect == protocol.Anthropic && st.dialect != protocol.Anthropic
 }
 
 // attempt tries one channel. It returns (nil, _) on success, or the error and
@@ -1381,13 +1468,17 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	// A transform runs once on Master with the full client body. Older
 	// workers cannot accept prepared requests, so execute those turns here.
 	transform := rt.Plugin != nil && rt.Plugin.HasHooks()
-	if delegate && transform && st.edge.meta.ProfilesV1 && rt.Plugin.EdgeBundle() != "" {
+	// Workers do not know autoCacheControl: Master prepares those bodies too,
+	// including the hooks that run after it.
+	autoCache := st.job == nil && st.autoCache(rt, rt.Dialect(st.dialect, st.info.Model))
+	if delegate && transform && !autoCache && st.edge.meta.ProfilesV1 && rt.Plugin.EdgeBundle() != "" {
 		transform = false
 	}
-	if delegate && transform && !st.edge.meta.AcceptPrepared {
+	prepare := transform || autoCache
+	if delegate && prepare && !st.edge.meta.AcceptPrepared {
 		delegate = false
 	}
-	if st.edge != nil && (!delegate || transform) {
+	if st.edge != nil && (!delegate || prepare) {
 		if _, err := st.fullBody(); err != nil {
 			g.reg.Breaker.Release(channel.Target{Channel: rt.ID, Model: st.info.Model})
 			st.entry.Attempts = append(st.entry.Attempts, requestlog.Attempt{ChannelID: rt.ID, ChannelName: rt.Name, StatusCode: 502})
@@ -1437,7 +1528,7 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	if st.job != nil && st.job.Prepared {
 		// Already converted, adjusted for retry and transformed by Master.
 		body = st.job.Body
-	} else if st.multipart == nil && (!delegate || transform) {
+	} else if st.multipart == nil && (!delegate || prepare) {
 		var warnings []string
 		var err error
 		convertStart := time.Now()
@@ -1481,7 +1572,9 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 		}
 	}
 
-	ctx, cancel := context.WithCancelCause(r.Context())
+	base, stopBase := g.upstreamContext(r, st)
+	defer stopBase()
+	ctx, cancel := context.WithCancelCause(base)
 	defer cancel(nil)
 	var ov *channel.RequestOverride
 	if transform {
@@ -1815,27 +1908,39 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 
 	reader := protocol.NewSSEReader(resp.Body)
 	var firstByte *int64
+	// gone: the client hung up and the stream is only read for its usage.
+	var dirty, gone bool
 	emit := func(b []byte) bool {
-		if len(b) == 0 {
+		if len(b) == 0 || gone {
 			return true
 		}
 		if !st.written {
 			g.writeHeaders(w, st, "text/event-stream; charset=utf-8")
 			t := st.markFirstByte()
 			firstByte = &t
+			st.delivered.Store(true)
 		}
 		if _, err := w.Write(b); err != nil {
 			return false
 		}
-		if flusher != nil {
+		dirty = true
+		return true
+	}
+	flush := func() {
+		if dirty && !gone && flusher != nil {
 			flusher.Flush()
 		}
-		return true
+		dirty = false
 	}
 
 	var streamErr *protocol.GatewayError
 	streamClass := routing.RetryServerError // malformed or incomplete stream
 	for {
+		// Events that arrived together leave together: flush only before
+		// waiting for the network.
+		if !reader.Pending() {
+			flush()
+		}
 		waitStart := st.beforeOutput()
 		ev, err := reader.Next()
 		st.endStage(stageStream, waitStart)
@@ -1857,6 +1962,9 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 			break
 		}
 		idle.Reset(g.opts.StreamIdle)
+		if st.drain > 0 && st.written && r.Context().Err() != nil {
+			gone = true
+		}
 		if ev.IsComment() && upDialect != st.dialect {
 			continue
 		}
@@ -1875,11 +1983,15 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 		}
 		if !emit(out) {
 			if !proc.Done() {
+				if st.drain > 0 {
+					gone = true
+					continue
+				}
 				streamErr = protocol.NewError(protocol.ErrClientClosed, "client closed stream")
 			}
 			break
 		}
-		if st.controlResponse != nil {
+		if st.controlResponse != nil && !gone {
 			st.controlResponse.Observe(ev.Data)
 		}
 		if proc.Done() && !protocol.IsImages(st.dialect) && !protocol.IsAudio(st.dialect) {
@@ -1896,6 +2008,9 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 		if !proc.Done() {
 			streamErr = protocol.NewError(protocol.ErrUpstreamInvalid, "upstream stream ended without a terminal event")
 		}
+	}
+	if gone {
+		streamErr = protocol.NewError(protocol.ErrClientClosed, "client closed stream")
 	}
 	if streamErr == nil && st.controlResponse != nil {
 		st.controlResponse.Finish()
@@ -1922,6 +2037,7 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 			g.reg.Breaker.Failure(channel.Target{Channel: rt.ID, Model: st.info.Model}, channel.FailTransient, streamErr.Message, 0)
 		}
 	}
+	flush()
 	st.entry.StatusCode = http.StatusOK
 	if streamErr != nil {
 		c, m := streamErr.Class, streamErr.Message
@@ -1977,10 +2093,10 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 		rule := st.affinity.Rule
 		e.Affinity, e.AffinityRule = &o, &rule
 	}
-	if e.ChannelTier == string(channel.TierOwn) || e.ChannelTier == string(channel.TierShared) {
+	if e.ChannelTier == string(channel.TierOwn) || e.ChannelTier == string(channel.TierShared) || st.raw != nil && st.raw.task != nil {
 		// Own and shared channels are never billed (phase5-api.md §1): no
 		// charge, no quota usage, no cost; a hold taken for a platform attempt
-		// of this request is released.
+		// of this request is released. Task lookups are not billed either.
 		e.Charge, e.QuotaCharge, e.Cost = 0, 0, 0
 		e.SellPriceID, e.CostPriceID, e.SubscriptionID = nil, nil, nil
 		g.settle(st, 0, st.reserved, nil, nil)
@@ -1992,7 +2108,7 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 	// not billed: the client did not get a complete answer. A client hang-up
 	// is billed by the usage the upstream reported.
 	streamFailed := gerr == nil && e.ErrorClass != nil && *e.ErrorClass != protocol.ErrClientClosed
-	succeeded := !streamFailed && (gerr == nil && e.StatusCode > 0 && e.StatusCode < 500 || (e.StatusCode == 499 && !e.Usage.IsZero()))
+	succeeded := !streamFailed && (gerr == nil && e.StatusCode > 0 && e.StatusCode < 500 || (e.StatusCode == 499 && (!e.Usage.IsZero() || st.raw != nil && st.written)))
 	ctx := context.Background()
 	// Billing and quotas follow the model that actually served the request.
 	served := e.Model

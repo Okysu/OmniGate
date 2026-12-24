@@ -227,8 +227,48 @@ declare module "@omnigate/plugin-sdk" {
     [custom: `custom.${string}`]: Capability<unknown> | undefined
   }
 
+  // ---- route handlers (manifest routes[].handler) ----
+
+  /** ctx of a route handler. */
+  export interface RouteCtx extends Ctx {
+    /** Private to the request and shared by its stages. */
+    state: Record<string, any>
+  }
+
+  export interface RouteRequest {
+    readonly method: "GET" | "POST" | "DELETE"
+    /** Relative to the channel's base URL, with the query. */
+    path: string
+    /** Path parameters of the client's address. */
+    readonly params: Record<string, string>
+    /** Without the channel's credentials, which the gateway adds afterwards (unless auth is "none"). */
+    headers: Record<string, string>
+    /** null without a body. */
+    body: any
+    /** The channel's upstream model. */
+    readonly model: string
+    readonly stream: boolean
+  }
+
+  export interface RouteEvent {
+    event?: string
+    /** Objects are JSON-encoded. */
+    data: unknown
+  }
+
+  export interface RouteHandler {
+    /** Before the request is sent (50 ms). Omitted fields stay unchanged; header values may contain og.secret() handles. */
+    request?(req: RouteRequest, ctx: RouteCtx): { path?: string; headers?: Record<string, string>; body?: unknown }
+    /** Successful JSON response (50 ms + 10 ms per 64 KiB, ≤ 1 s). Usage and task ids are read from the upstream's body. */
+    response?(res: { status: number; headers: Record<string, string>; body: any }, ctx: RouteCtx): { body: unknown }
+    /** Every server-sent event (50 ms). null drops the event. */
+    event?(ev: { event: string; data: string }, ctx: RouteCtx): RouteEvent | RouteEvent[] | null
+  }
+
   export interface PluginDefinition {
     capabilities?: Capabilities
+    /** Handlers named by routes[].handler.name; 5 s of JS per request in total. */
+    routes?: Record<string, RouteHandler>
     /** Runs before signRequest; may rewrite path, headers and body (50 ms budget). */
     transformRequest?(req: UpstreamRequest, ctx: Ctx): UpstreamRequest
     /** Runs last; when declared the host does not add its own auth header. Custom protocols get buildRequest's result. */
@@ -287,7 +327,11 @@ declare const og: {
     base64Encode(s: string): string
     base64Decode(s: string): string
   }
-  /** Requires permissions.storage. Isolated per (plugin, channel). */
+  /**
+   * Requires permissions.storage. Isolated per (plugin, channel). With mode
+   * "memory" writes reach the database within about a second and other
+   * instances within 30 s.
+   */
   storage: {
     get(key: string): any
     set(key: string, value: unknown): void

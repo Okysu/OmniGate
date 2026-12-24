@@ -2,6 +2,14 @@ import type { Channel } from './types'
 import { describe, expect, it } from 'vitest'
 import { appendModels, balanceThresholdError, buildChannelPayload, diffDiscoveredModels, emptyChannelForm, formFromChannel, hasBalanceOutput, normalizeBalanceThreshold, normalizeSharedWith, rowsToHeaders, sectionOfField, shareCount } from './channelForm'
 
+it('keeps automatic cache breakpoints off unless enabled', () => {
+  expect(emptyChannelForm().autoCacheControl).toBe(false)
+  const f = formFromChannel({ ...channel, config: { autoCacheControl: true } })
+  expect(buildChannelPayload(f, channel).config?.autoCacheControl).toBe(true)
+  f.autoCacheControl = false
+  expect(buildChannelPayload(f, channel).config?.autoCacheControl).toBeUndefined()
+})
+
 it('preserves per-channel gzip opt-in and lets operators disable it', () => {
   expect(emptyChannelForm().gzipRequests).toBe(false)
   const f = formFromChannel({ ...channel, config: { gzipRequests: true } })

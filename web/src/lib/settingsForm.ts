@@ -15,7 +15,7 @@ export const SECTION_FIELDS: Record<SettingsSection, string[]> = {
   site: ['name', 'announcement', 'landingEnabled', 'docsUrl', 'publicModelPlaza'],
   auth: ['registrationMode', 'allowedEmailDomains'],
   billing: ['enforce', 'reservationCap', 'signupCredit', 'referralEnabled', 'referralRate', 'referralMinRecharge'],
-  gateway: ['maxAttempts', 'retryOn', 'logRetentionDays'],
+  gateway: ['maxAttempts', 'retryOn', 'logRetentionDays', 'disconnectDrainSeconds', 'pluginRoutesEnabled'],
   notifications: ['smtp.host', 'smtp.port', 'smtp.security', 'smtp.username', 'smtp.password', 'smtp.from', 'enabled', 'emailRateLimitPerHour'],
 }
 
@@ -43,6 +43,8 @@ export const FIELD_LABELS: Record<string, string> = {
   'billing.referralMinRecharge': '起返金额（单次充值）',
   'gateway.maxAttempts': '默认最多尝试次数',
   'gateway.logRetentionDays': '请求日志保留天数',
+  'gateway.disconnectDrainSeconds': '断开后补读用量',
+  'gateway.pluginRoutesEnabled': '插件路由',
   'gateway.retryOn': '默认重试条件（未命中路由规则时）',
   'notifications.smtp.host': 'SMTP 服务器',
   'notifications.smtp.port': '端口',
@@ -102,6 +104,7 @@ export const LIMITS = {
   announcementMax: 500,
   maxAttempts: [1, 5],
   logRetentionDays: [0, 3650],
+  disconnectDrainSeconds: [0, 300],
   domainsMax: 100,
   smtpPort: [1, 65535],
   emailRateLimitPerHour: [1, 10000],
@@ -121,7 +124,7 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   site: { name: 'OmniGate', announcement: '', landingEnabled: true, docsUrl: '', publicModelPlaza: true },
   auth: { registrationMode: 'restricted', allowedEmailDomains: [] },
   billing: { enforce: false, reservationCap: '0', signupCredit: '0', referralEnabled: false, referralRate: '10', referralMinRecharge: '0' },
-  gateway: { maxAttempts: 3, logRetentionDays: 90, retryOn: [...DEFAULT_RETRY_ON] },
+  gateway: { maxAttempts: 3, logRetentionDays: 90, retryOn: [...DEFAULT_RETRY_ON], pluginRoutesEnabled: false, disconnectDrainSeconds: 0 },
   notifications: DEFAULT_NOTIFICATION_SETTINGS,
 }
 
@@ -146,7 +149,7 @@ export interface SettingsForm {
   site: { name: string, announcement: string, landingEnabled: boolean, docsUrl: string, publicModelPlaza: boolean }
   auth: { registrationMode: RegistrationMode, allowedEmailDomains: string[] }
   billing: { enforce: boolean, reservationCap: string, signupCredit: string, referralEnabled: boolean, referralRate: string, referralMinRecharge: string }
-  gateway: { maxAttempts: number | string, logRetentionDays: number | string, retryOn: RetryOn[] }
+  gateway: { maxAttempts: number | string, logRetentionDays: number | string, retryOn: RetryOn[], pluginRoutesEnabled: boolean, disconnectDrainSeconds: number | string }
   notifications: NotificationsForm
 }
 
@@ -185,7 +188,7 @@ export function formFromSettings(s: SystemSettings): SettingsForm {
       referralMinRecharge: s.billing.referralMinRecharge ?? '0',
     },
     // retryOn: absent on older backends → the contract default (so the form is not dirty).
-    gateway: { maxAttempts: s.gateway.maxAttempts, logRetentionDays: s.gateway.logRetentionDays, retryOn: Array.isArray(s.gateway.retryOn) ? normalizeRetryOn(s.gateway.retryOn) : [...DEFAULT_RETRY_ON] },
+    gateway: { maxAttempts: s.gateway.maxAttempts, logRetentionDays: s.gateway.logRetentionDays, retryOn: Array.isArray(s.gateway.retryOn) ? normalizeRetryOn(s.gateway.retryOn) : [...DEFAULT_RETRY_ON], pluginRoutesEnabled: !!s.gateway.pluginRoutesEnabled, disconnectDrainSeconds: s.gateway.disconnectDrainSeconds ?? 0 },
     // notifications: absent on older backends → contract defaults (the card explains it is unsupported).
     notifications: notificationsFormFrom(s.notifications),
   }
@@ -259,7 +262,7 @@ export function normalizeSection<S extends SettingsSection>(section: S, f: Setti
     }
     default: {
       const v = f as SettingsForm['gateway']
-      return { maxAttempts: toInt(v.maxAttempts), logRetentionDays: toInt(v.logRetentionDays), retryOn: normalizeRetryOn(v.retryOn) } as SystemSettings[S]
+      return { maxAttempts: toInt(v.maxAttempts), logRetentionDays: toInt(v.logRetentionDays), retryOn: normalizeRetryOn(v.retryOn), pluginRoutesEnabled: v.pluginRoutesEnabled, disconnectDrainSeconds: toInt(v.disconnectDrainSeconds) } as SystemSettings[S]
     }
   }
 }
@@ -420,6 +423,9 @@ export function validateSection<S extends SettingsSection>(section: S, f: Settin
     const d = intRangeError(v.logRetentionDays, LIMITS.logRetentionDays)
     if (d)
       e['gateway.logRetentionDays'] = d
+    const s = intRangeError(v.disconnectDrainSeconds, LIMITS.disconnectDrainSeconds)
+    if (s)
+      e['gateway.disconnectDrainSeconds'] = s
   }
   return e
 }

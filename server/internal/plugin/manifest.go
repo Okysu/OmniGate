@@ -25,7 +25,7 @@ var (
 	fieldNameRe  = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,40}$`)
 	outputKinds  = []string{"balance", "quota", "models", "usage", "health", "json"}
 	knownHooks   = []string{"transformRequest", "signRequest"}
-	knownExtends = map[string]string{"openai.chat": "openai", "anthropic.messages": "anthropic"}
+	knownExtends = map[string]string{"openai.chat": "openai", "openai.responses": "openai", "anthropic.messages": "anthropic"}
 	meterNameRe  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
 	// protocolHooks implement a custom upstream protocol (phase9-api.md §2);
 	// the first three are required when protocol is "custom".
@@ -66,6 +66,8 @@ type Defaults struct {
 type StorageQuota struct {
 	MaxKeys  int `json:"maxKeys"`
 	MaxBytes int `json:"maxBytes"`
+	// Mode "memory" keeps the keys in memory (memstore.go); "" = database.
+	Mode string `json:"mode,omitempty"`
 }
 
 type Permissions struct {
@@ -126,6 +128,8 @@ type Manifest struct {
 	Hooks           []string              `json:"hooks"`
 	UIContributions []json.RawMessage     `json:"uiContributions"`
 	Billing         *BillingDecl          `json:"billing,omitempty"`
+	// Routes are the addresses the plugin serves (routes.go).
+	Routes []Route `json:"routes,omitempty"`
 }
 
 // ChannelType is the channel type implied by Extends / Protocol ("" for
@@ -262,6 +266,9 @@ func ParseManifest(raw []byte, files map[string]string, builtin bool) (*Manifest
 	if p.Storage != nil && (p.Storage.MaxKeys < 1 || p.Storage.MaxKeys > 1000 || p.Storage.MaxBytes < 1 || p.Storage.MaxBytes > 1<<20) {
 		add("permissions.storage 配额超出范围（maxKeys 1–1000，maxBytes 1–1048576）")
 	}
+	if p.Storage != nil && p.Storage.Mode != "" && p.Storage.Mode != StorageMemory {
+		add("permissions.storage.mode 只能是 memory 或省略")
+	}
 	if len(p.Dangerous) > 0 {
 		add("当前版本不接受任何危险权限（permissions.dangerous 必须为空）")
 	}
@@ -299,6 +306,7 @@ func ParseManifest(raw []byte, files map[string]string, builtin bool) (*Manifest
 		}
 	}
 	ds = append(ds, m.validateHooks()...)
+	ds = append(ds, m.validateRoutes()...)
 	if m.ConfigSchema != nil {
 		ds = append(ds, m.ConfigSchema.validate(p.Secrets)...)
 	}
@@ -333,7 +341,7 @@ func (m *Manifest) validateKinds() []Diagnostic {
 		case m.Protocol == ProtocolCustom && m.Extends != "":
 			add("protocol: \"custom\" 与 extends 互斥：自定义协议插件自己实现上游协议，不继承内置协议")
 		case m.Protocol == "" && knownExtends[m.Extends] == "":
-			add("extends 必须是 openai.chat 或 anthropic.messages，或声明 protocol: \"custom\" 实现自定义协议")
+			add("extends 必须是 openai.chat、openai.responses 或 anthropic.messages，或声明 protocol: \"custom\" 实现自定义协议")
 		}
 	} else {
 		if m.Extends != "" || m.Protocol != "" {
@@ -558,7 +566,11 @@ func (p Permissions) flatten() []string {
 		out = append(out, "schedule:"+s)
 	}
 	if p.Storage != nil {
-		out = append(out, "storage:"+strconv.Itoa(p.Storage.MaxKeys)+"keys/"+strconv.Itoa(p.Storage.MaxBytes)+"B")
+		s := "storage:" + strconv.Itoa(p.Storage.MaxKeys) + "keys/" + strconv.Itoa(p.Storage.MaxBytes) + "B"
+		if p.Storage.Mode != "" {
+			s += "/" + p.Storage.Mode
+		}
+		out = append(out, s)
 	}
 	for _, s := range p.Dangerous {
 		out = append(out, "dangerous:"+s)

@@ -190,6 +190,9 @@ func (s *Service) Create(ctx context.Context, p *authz.Principal, in Input, meta
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkRoutes(c, l, p.Role); err != nil {
+		return nil, err
+	}
 	if err := s.checkScope(p, c); err != nil {
 		return nil, err
 	}
@@ -240,6 +243,15 @@ func (s *Service) Update(ctx context.Context, p *authz.Principal, id uuid.UUID, 
 	secrets, change, err := s.applyPlugin(ctx, c, in, l, false)
 	if err != nil {
 		return nil, err
+	}
+	if l != nil && (change != nil || in.Models != nil || c.Status != before.Status) {
+		role, err := s.store.ownerRole(ctx, c.Owner.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.checkRoutes(c, l, role); err != nil {
+			return nil, err
+		}
 	}
 	if c.Scope != before.Scope || c.Scope == authz.ScopeGlobal {
 		if err := s.checkScope(p, c); err != nil {

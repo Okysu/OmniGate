@@ -553,6 +553,9 @@ function setScope(v: unknown) {
               <SettingRow layout="switch" label="上游请求压缩（Gzip）" for="ch-gzip" description="仅在上游支持 Gzip 请求体时开启。主站和 Edge 会尝试压缩至少 1 KiB 的 Chat、Responses 和 Messages 请求。请求转换后再压缩，带签名 Hook 的插件跳过压缩。">
                 <Switch id="ch-gzip" v-model="form.gzipRequests" />
               </SettingRow>
+              <SettingRow v-if="form.type === 'anthropic' || form.autoCacheControl" layout="switch" label="自动添加缓存标记" for="ch-auto-cache" description="客户端没有写 cache_control 时，由网关在工具、系统提示词和最后一条消息上添加，让多轮对话命中上游缓存。写入缓存通常比普通输入贵约 25%，内容不会重复使用时反而增加费用。">
+                <Switch id="ch-auto-cache" v-model="form.autoCacheControl" />
+              </SettingRow>
               <SettingRow v-if="form.type === 'openai'" label="输出上限字段" for="ch-maxtokens" :error="errors['config.maxTokensField']" description="跨协议转换到此渠道时，输出 token 上限使用的字段名。">
                 <Select :model-value="form.maxTokensField" @update:model-value="setMaxTokensField">
                   <SelectTrigger id="ch-maxtokens" class="w-full">

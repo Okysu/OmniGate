@@ -513,7 +513,7 @@ func TestSetPromptCacheKey(t *testing.T) {
 		"blank":   {`{ }`, `{"prompt_cache_key":"og-1" }`},
 		"client":  {`{"model":"m","prompt_cache_key":"mine"}`, `{"model":"m","prompt_cache_key":"mine"}`},
 		"number":  {`{"prompt_cache_key":7}`, `{"prompt_cache_key":7}`},
-		"empty v": {`{"prompt_cache_key":"","model":"m"}`, `{"model":"m","prompt_cache_key":"og-1"}`},
+		"empty v": {`{"prompt_cache_key":"","model":"m"}`, `{"prompt_cache_key":"og-1","model":"m"}`},
 		"null":    {`{"prompt_cache_key":null}`, `{"prompt_cache_key":"og-1"}`},
 		"nested":  {`{"metadata":{"prompt_cache_key":"x"}}`, `{"prompt_cache_key":"og-1","metadata":{"prompt_cache_key":"x"}}`},
 	} {

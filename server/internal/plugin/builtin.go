@@ -178,6 +178,8 @@ func templateFiles(template, id, name string) (map[string]string, bool) {
 		authHeader = `"x-api-key": og.secret("apiKey"), "anthropic-version": "2023-06-01"`
 	case "custom-protocol":
 		return customProtocolTemplate(id, name), true
+	case "custom-route":
+		return customRouteTemplate(id, name), true
 	default:
 		return nil, false
 	}

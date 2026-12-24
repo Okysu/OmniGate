@@ -25,6 +25,7 @@ export interface ChannelFormState {
   /** 0 = backend default (60 s). */
   edgeEnabled: boolean
   gzipRequests: boolean
+  autoCacheControl: boolean
   timeoutSeconds: number
   /** Exempt from the circuit breaker. */
   alwaysOn: boolean
@@ -54,6 +55,7 @@ export function emptyChannelForm(): ChannelFormState {
     supportsCompletions: false,
     edgeEnabled: false,
     gzipRequests: false,
+    autoCacheControl: false,
     timeoutSeconds: 0,
     alwaysOn: false,
     authHeader: 'auto',
@@ -112,6 +114,7 @@ export function formFromChannel(c: Channel): ChannelFormState {
     supportsCompletions: c.config.supportsCompletions ?? false,
     edgeEnabled: c.config.edgeEnabled ?? false,
     gzipRequests: c.config.gzipRequests ?? false,
+    autoCacheControl: c.config.autoCacheControl ?? false,
     timeoutSeconds: c.config.timeoutSeconds ?? 0,
     alwaysOn: c.config.alwaysOn ?? false,
     authHeader: c.config.authHeader ?? 'auto',
@@ -173,6 +176,8 @@ export function buildChannelPayload(form: ChannelFormState, original?: Channel):
     config.edgeEnabled = true
   if (form.gzipRequests)
     config.gzipRequests = true
+  if (form.autoCacheControl)
+    config.autoCacheControl = true
   if (form.alwaysOn)
     config.alwaysOn = true
 

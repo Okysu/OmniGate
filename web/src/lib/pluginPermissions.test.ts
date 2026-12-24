@@ -1,6 +1,6 @@
-import type { PluginPermissions } from './types'
+import type { PluginPermissions, PluginRoute } from './types'
 import { describe, expect, it } from 'vitest'
-import { describePermission, flattenPermissions, formatBytes, groupPermissions, permissionDiffItems } from './pluginPermissions'
+import { describePermission, describeRoute, flattenPermissions, formatBytes, groupPermissions, permissionDiffItems, routeKey } from './pluginPermissions'
 
 const perms: PluginPermissions = {
   network: ['api.deepseek.com', '$baseUrl'],
@@ -74,5 +74,27 @@ describe('permissionDiffItems', () => {
   it('groups in a stable order', () => {
     const groups = groupPermissions(permissionDiffItems(perms, null))
     expect(groups.map(g => g.category)).toEqual(['network', 'secret', 'schedule', 'storage'])
+  })
+})
+
+describe('routes', () => {
+  const create: PluginRoute = { base: 'raw', method: 'POST', path: '/v1/videos', upstreamPath: '/videos', model: '/model', text: ['/prompt'], usage: 'perRequest', task: { kind: 'video', create: '/id' } }
+
+  it('uses the server keys', () => {
+    expect(routeKey(create)).toBe('route:POST /v1/videos → /videos')
+    expect(routeKey({ base: 'openai.chat' })).toBe('route:openai.chat')
+    expect(routeKey({ base: 'anthropic.messages', upstreamPath: '/m', auth: 'x-api-key' })).toBe('route:anthropic.messages → /m (x-api-key)')
+  })
+
+  it('explains billing and warns when nothing can be moderated', () => {
+    expect(describeRoute(create)).toMatchObject({ label: 'POST /v1/videos', detail: '按次计费；审核文本：/prompt；创建「video」任务，创建成功即计费。', warning: undefined })
+    expect(describeRoute({ ...create, text: [] }).warning).toContain('无法审核')
+    expect(describeRoute({ base: 'raw', method: 'GET', path: '/v1/videos/{id}', upstreamPath: '/videos/{id}', task: { kind: 'video', lookup: 'id' } })).toMatchObject({ detail: '查询「video」任务，只有创建者能访问，不计费。', warning: undefined })
+    expect(describeRoute({ ...create, usage: { input: ['/a', '/b'] } }).detail).toContain('按量计费：输入 /a + /b')
+  })
+
+  it('merges routes into the diff', () => {
+    const items = permissionDiffItems(null, { added: ['route:POST /v1/videos → /videos'], removed: ['route:GET /v1/old → /old'] }, [create, { base: 'openai.chat' }])
+    expect(items.map(i => [i.category, i.status])).toEqual([['route', 'added'], ['route', 'unchanged'], ['route', 'removed']])
   })
 })

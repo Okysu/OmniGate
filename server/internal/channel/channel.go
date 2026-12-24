@@ -40,8 +40,12 @@ type ModelMap struct {
 }
 
 type Config struct {
-	EdgeEnabled       bool              `json:"edgeEnabled,omitempty"`
-	GzipRequests      bool              `json:"gzipRequests,omitempty"`
+	EdgeEnabled  bool `json:"edgeEnabled,omitempty"`
+	GzipRequests bool `json:"gzipRequests,omitempty"`
+	// AutoCacheControl adds Anthropic prompt cache breakpoints to requests
+	// converted from Chat Completions or Responses (plugin-routes.md §13.4).
+	// Off by default: cache writes cost more than plain input.
+	AutoCacheControl  bool              `json:"autoCacheControl,omitempty"`
 	Headers           map[string]string `json:"headers,omitempty"`
 	SupportsResponses bool              `json:"supportsResponses,omitempty"`
 	// SupportsCompletions (openai channels) declares that the upstream serves

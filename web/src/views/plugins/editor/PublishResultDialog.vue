@@ -65,7 +65,7 @@ function goDetail() {
         <h3 class="text-sm font-semibold">
           {{ firstVersion ? '申请的权限' : '权限变化' }}
         </h3>
-        <PermissionList :permissions="version.manifest?.permissions" :diff="version.permissionDiff" />
+        <PermissionList :permissions="version.manifest?.permissions" :routes="version.manifest?.routes" :diff="version.permissionDiff" />
       </section>
       <p class="text-muted-foreground text-xs">
         草稿已转为不可变版本。继续编辑会创建新的草稿，下次发布需要更大的版本号。

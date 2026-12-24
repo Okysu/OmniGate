@@ -79,6 +79,7 @@ export const INBOUND_LABELS: Record<string, string> = {
   'openai.audio.translations': '语音翻译',
   'openai.audio.speech': '语音合成',
   'openai.completions': 'OpenAI Completions',
+  'raw': '插件路由',
 }
 
 /** Explanations for gateway error classes shown in request logs. */
@@ -148,12 +149,14 @@ export const APPROVAL_LABELS: Record<PluginApproval, string> = {
 
 export const EXTENDS_LABELS: Record<string, string> = {
   'openai.chat': 'OpenAI Chat',
+  'openai.responses': 'OpenAI Responses',
   'anthropic.messages': 'Anthropic Messages',
 }
 
 /** Channel type implied by a plugin's `extends`. */
 export const EXTENDS_CHANNEL_TYPE: Record<string, ChannelType> = {
   'openai.chat': 'openai',
+  'openai.responses': 'openai',
   'anthropic.messages': 'anthropic',
 }
 
@@ -196,5 +199,6 @@ export const PLUGIN_TEMPLATE_LABELS: Record<PluginTemplate, { label: string, des
   'openai-compatible': { label: 'OpenAI 兼容', description: '继承 openai.chat，附带模型列表与健康检查能力及测试用例。' },
   'anthropic-compatible': { label: 'Anthropic 兼容', description: '继承 anthropic.messages，附带模型列表与健康检查能力及测试用例。' },
   'custom-protocol': { label: '自定义协议', description: '上游既不兼容 OpenAI 也不兼容 Anthropic 时使用：实现 buildRequest / parseResponse / parseStream，以虚构的 JSON Lines 流式协议为例，附带流式测试用例。首次发布需要审批。' },
+  'custom-route': { label: '自定义路由', description: '在网关域名上注册自己的地址，并用处理函数改写请求、响应或流式事件。以虚构的视频和故事接口为例，附带测试用例。发布需要审批。' },
   'blank': { label: '空白', description: '继承 openai.chat，不含任何能力，从零开始。' },
 }

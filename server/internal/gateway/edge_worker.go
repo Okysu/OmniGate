@@ -110,6 +110,9 @@ func RunEdge(ctx context.Context) error {
 	go func() {
 		defer close(done)
 		<-ctx.Done()
+		for _, w := range sites {
+			w.gateway.StopDraining()
+		}
 		drain, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(drain)

@@ -351,6 +351,20 @@ func (s *Service) classifyMetered(ctx context.Context, p snapshot, text string, 
 	return judgment(body, categories(p.Categories), p.Threshold)
 }
 
+// InScope reports whether a rule covers a channel and model.
+func (s *Service) InScope(ctx context.Context, channelID uuid.UUID, model string) (bool, error) {
+	p, err := s.load(ctx)
+	if err != nil || !p.Enabled || len(categories(p.Categories)) == 0 {
+		return false, err
+	}
+	for i := range p.Rules {
+		if p.Rules[i].matches(channelID.String(), model) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Check returns whether the request must stop. Checked is local to one gateway
 // request: retries do not repeat classifier billing, notifications or sanctions.
 func (s *Service) Check(ctx context.Context, in Input, checked map[string]bool) (bool, error) {

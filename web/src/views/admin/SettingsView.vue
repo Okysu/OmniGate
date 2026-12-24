@@ -57,6 +57,7 @@ import RetryOnPicker from '@/components/RetryOnPicker.vue'
 import DomainTagsInput from './settings/DomainTagsInput.vue'
 import SettingField from './settings/SettingField.vue'
 import SettingsCard from './settings/SettingsCard.vue'
+import GatewayRoutesCard from './settings/GatewayRoutesCard.vue'
 import SmtpTestDialog from './settings/SmtpTestDialog.vue'
 import LotterySettings from './settings/LotterySettings.vue'
 import AffinityCard from './settings/AffinityCard.vue'
@@ -477,7 +478,14 @@ const registrationOptions = REGISTRATION_MODES.map(m => ({ value: m, title: REGI
           <SettingField v-bind="field('gateway.retryOn')" layout="stacked" label="默认重试条件" hint="勾选的失败类型会换下一个渠道重试，未勾选的直接返回给客户端。命中路由规则的请求使用规则自己的重试条件。">
             <RetryOnPicker v-model="form.gateway.retryOn" id-prefix="set-gw-retry" class="@3xl/settings:grid-cols-3" />
           </SettingField>
+          <SettingField v-bind="field('gateway.disconnectDrainSeconds')" label="断开后补读用量" for="set-gw-drain" hint="客户端中途断开流式请求后，继续读取上游的最长时间，用来取得最终用量并按实际用量计费。上游会继续生成，因此请求费用可能增加。0 表示立即停止。">
+            <UnitInput id="set-gw-drain" v-model="form.gateway.disconnectDrainSeconds" type="number" min="0" :max="LIMITS.disconnectDrainSeconds[1]" step="1" suffix="秒" :aria-invalid="!!errors['gateway.disconnectDrainSeconds']" />
+          </SettingField>
+          <SettingField v-bind="field('gateway.pluginRoutesEnabled')" layout="switch" label="插件路由" for="set-gw-plugin-routes" hint="开放已批准插件在主域名上注册的直通地址，只对平台渠道生效。关闭后这些地址停用，进行中的任务也无法查询。">
+            <Switch id="set-gw-plugin-routes" v-model="form.gateway.pluginRoutesEnabled" />
+          </SettingField>
         </SettingsCard>
+        <GatewayRoutesCard :enabled="data?.settings.gateway.pluginRoutesEnabled" />
       </template>
 
       <template #affinity>

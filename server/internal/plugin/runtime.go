@@ -114,6 +114,9 @@ func (s *Service) RefreshStatus(ctx context.Context) error {
 
 // ChannelEnv is what a plugin may know about the channel it runs for.
 type ChannelEnv struct {
+	// DryRun has no effect outside the call: no network, storage of its own,
+	// no failure records.
+	DryRun       bool
 	scheduled    bool
 	ID           uuid.UUID
 	Name         string
@@ -159,8 +162,18 @@ func (l *Loaded) env(ch ChannelEnv, capability string, mocks []engine.MockFetch)
 		"capability": capability,
 		"now":        time.Now().UTC().Format(time.RFC3339),
 	}
-	if m.Permissions.Storage != nil && ch.ID != uuid.Nil {
-		env.Storage = &pgStorage{pool: l.svc.pool, pluginID: l.PluginID, channelID: ch.ID, quota: *m.Permissions.Storage}
+	if q := m.Permissions.Storage; q != nil && ch.ID != uuid.Nil {
+		switch {
+		case ch.DryRun:
+			env.Storage = &scratchStorage{values: map[string]json.RawMessage{}}
+		case q.Mode == StorageMemory:
+			env.Storage = &memStorage{svc: l.svc, key: memKey{l.PluginID, ch.ID}, quota: *q}
+		default:
+			env.Storage = &pgStorage{pool: l.svc.pool, pluginID: l.PluginID, channelID: ch.ID, quota: *q}
+		}
+	}
+	if ch.DryRun {
+		env.HTTP, env.OnFailure = nil, nil
 	}
 	return env
 }
@@ -484,6 +497,9 @@ type TestCase struct {
 	Capability   string             `json:"capability,omitempty"`
 	Hook         string             `json:"hook,omitempty"`
 	Meter        string             `json:"meter,omitempty"`
+	Route        string             `json:"route,omitempty"` // route handler name, with Stage
+	Stage        string             `json:"stage,omitempty"`
+	Events       []TestEvent        `json:"events,omitempty"`
 	Input        json.RawMessage    `json:"input,omitempty"`
 	Request      json.RawMessage    `json:"request,omitempty"`
 	Response     *TestResponse      `json:"response,omitempty"`
@@ -499,6 +515,13 @@ type TestCase struct {
 		Output json.RawMessage `json:"output,omitempty"`
 		Error  string          `json:"error,omitempty"`
 	} `json:"expect,omitempty"`
+}
+
+// TestEvent is a mocked server-sent event; data may be a string or any JSON
+// value (sent as its JSON text).
+type TestEvent struct {
+	Event string          `json:"event,omitempty"`
+	Data  json.RawMessage `json:"data"`
 }
 
 // TestResponse is a mocked upstream response; body may be a string or any
@@ -640,8 +663,16 @@ func (s *Service) RunTest(ctx context.Context, files map[string]string, tc TestC
 		if err := s.runHookTest(ctx, l, ch, mocks, tc, out); err != nil {
 			return nil, err
 		}
+	case tc.Route != "":
+		invalid, err := l.runRouteTest(ctx, ch, mocks, tc, out)
+		if invalid != "" {
+			return nil, apperr.Validation(invalid, nil)
+		}
+		if err != nil {
+			setErr(err)
+		}
 	default:
-		return nil, apperr.Validation("用例需要 capability、hook 或 meter", nil)
+		return nil, apperr.Validation("用例需要 capability、hook、meter 或 route", nil)
 	}
 	out.OK = out.Error == nil
 	if tc.Expect != nil {

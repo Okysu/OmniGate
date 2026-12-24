@@ -122,6 +122,7 @@ type edgeJob struct {
 	Strip                                                bool
 	Timeout                                              int
 	Channel                                              uuid.UUID
+	Drain                                                int `json:",omitempty"` // seconds (drain.go); older workers ignore it
 }
 type edgeCommand struct {
 	WantBody bool `json:",omitempty"`
@@ -361,7 +362,12 @@ func (g *Gateway) delegate(r *http.Request, st *reqState, rt *channel.Runtime, d
 	}
 	job := &edgeJob{GzipRequests: rt.Config.GzipRequests, URL: req.URL.String(), Header: req.Header, Channel: rt.ID, Dialect: dialect, Model: model, MaxTokensField: rt.MaxTokensField(), Timeout: rt.Config.TimeoutSeconds, CacheKey: st.affinity.PromptCacheKey(), Compat: st.compat, Strip: st.stripReasoning, Retry: st.retryEffort}
 	job.Prepared = prepared != nil
-	job.syncProfile(s.meta, rt.Plugin.EdgeBundle())
+	job.Drain = int(g.drainFor(r.Context(), st) / time.Second)
+	bundle := rt.Plugin.EdgeBundle()
+	if job.Prepared {
+		bundle = "" // the hooks already ran here
+	}
+	job.syncProfile(s.meta, bundle)
 	job.BodyFollows = job.Prepared && !bytes.Equal(prepared, st.body)
 	// A ticket authorizes paid recovery. Free turns still report usage.
 	if st.entry.ChannelTier == string(channel.TierPlatform) {

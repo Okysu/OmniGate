@@ -10,6 +10,8 @@
 | [contracts/openapi.yaml](contracts/openapi.yaml) | 已实现的 HTTP 接口（OpenAPI 3.1） |
 | [contracts/protocol-adapter.md](contracts/protocol-adapter.md) | 协议适配层契约（Phase 1） |
 | [contracts/plugin-sdk.md](contracts/plugin-sdk.md) | 插件 SDK 契约（Phase 2） |
+| [contracts/plugin-routes.md](contracts/plugin-routes.md) | 插件自注册路由契约（已实现，默认关闭） |
+| [contracts/plugin-route-handlers.md](contracts/plugin-route-handlers.md) | 路由处理函数、内存存储与试运行契约（已实现） |
 | [contracts/billing-and-quota.md](contracts/billing-and-quota.md) | 计费、周期配额、钱包、兑换码契约 |
 | [contracts/phase1-api.md](contracts/phase1-api.md) | Phase 1 控制面 API 与网关行为（含实现差异） |
 | [contracts/phase2-api.md](contracts/phase2-api.md) | Phase 2 插件系统：包格式、manifest v1、运行时语义、宿主 API、UI 贡献点、控制面 API |

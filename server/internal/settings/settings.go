@@ -89,6 +89,12 @@ type Gateway struct {
 	MaxAttempts      int      `json:"maxAttempts"`
 	RetryOn          []string `json:"retryOn"`
 	LogRetentionDays int      `json:"logRetentionDays"`
+	// PluginRoutesEnabled serves the raw routes declared by plugins
+	// (docs/contracts/plugin-routes.md §9).
+	PluginRoutesEnabled bool `json:"pluginRoutesEnabled"`
+	// DisconnectDrainSeconds is how long a stream is still read for its usage
+	// after the client hung up (0 = stop at once; plugin-routes.md §13.3).
+	DisconnectDrainSeconds int `json:"disconnectDrainSeconds"`
 	// Affinity is the session affinity setting (phase12-api.md §1; new-api's
 	// snake_case JSON shape).
 	Affinity affinity.Config `json:"affinity"`
@@ -160,6 +166,8 @@ var fields = []field{
 	{"gateway.retryOn", slices.Clone(routing.DefaultRetryClasses), decodeRetryOn},
 	{"gateway.logRetentionDays", int64(90), decodeInt(0, 3650)},
 	{"gateway.affinity", affinity.Default(), decodeAffinity},
+	{"gateway.pluginRoutesEnabled", false, decodeBool},
+	{"gateway.disconnectDrainSeconds", int64(0), decodeInt(0, 300)},
 	{"notifications.smtp.host", "", decodeString(0, 253, validSMTPHost)},
 	{"notifications.smtp.port", int64(587), decodeInt(1, 65535)},
 	{"notifications.smtp.security", "starttls", decodeEnum("starttls", "tls", "none")},
@@ -345,7 +353,7 @@ func (v values) settings() Settings {
 			ReservationCap:  str("billing.reservationCap"),
 			ReferralEnabled: boolean("billing.referralEnabled"), ReferralRate: str("billing.referralRate"),
 			ReferralMinRecharge: str("billing.referralMinRecharge")},
-		Gateway: Gateway{MaxAttempts: int(num("gateway.maxAttempts")), RetryOn: slices.Clone(retryOn), LogRetentionDays: int(num("gateway.logRetentionDays")),
+		Gateway: Gateway{MaxAttempts: int(num("gateway.maxAttempts")), RetryOn: slices.Clone(retryOn), LogRetentionDays: int(num("gateway.logRetentionDays")), PluginRoutesEnabled: v["gateway.pluginRoutesEnabled"] == true, DisconnectDrainSeconds: int(num("gateway.disconnectDrainSeconds")),
 			Affinity: aff},
 		Notifications: Notifications{
 			SMTP: SMTP{Host: str("notifications.smtp.host"), Port: int(num("notifications.smtp.port")), Security: str("notifications.smtp.security"),
@@ -650,6 +658,16 @@ func (s *Service) Update(ctx context.Context, a Actor, version int, patch Patch,
 }
 
 // ---- typed accessors used by other packages ----
+
+// PluginRoutesEnabled returns gateway.pluginRoutesEnabled.
+func (s *Service) PluginRoutesEnabled(ctx context.Context) bool {
+	return s.Current(ctx).Gateway.PluginRoutesEnabled
+}
+
+// DisconnectDrain returns gateway.disconnectDrainSeconds.
+func (s *Service) DisconnectDrain(ctx context.Context) time.Duration {
+	return time.Duration(s.Current(ctx).Gateway.DisconnectDrainSeconds) * time.Second
+}
 
 // GatewayRetryOn returns gateway.retryOn (retry classes used without a route rule).
 func (s *Service) GatewayRetryOn(ctx context.Context) []string {

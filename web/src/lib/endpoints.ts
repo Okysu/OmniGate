@@ -94,6 +94,9 @@ import type {
   RouteRuleInput,
   RouteRulePatch,
   SettingsPatch,
+  GatewayRoutesResponse,
+  RouteDryRunRequest,
+  RouteDryRunResult,
   SettingsResponse,
   SmtpTestResult,
   SessionsResponse,
@@ -500,6 +503,9 @@ export const routesApi = {
 export const settingsApi = {
   get: (signal?: AbortSignal) => api.get<SettingsResponse>('/api/admin/settings', { signal }),
   update: (body: SettingsPatch) => api.patch<SettingsResponse>('/api/admin/settings', body),
+  /** Data-plane routes: built in and registered by plugins (docs/contracts/plugin-routes.md §9). */
+  gatewayRoutes: (signal?: AbortSignal) => api.get<GatewayRoutesResponse>('/api/admin/gateway/routes', { signal }),
+  dryRunRoute: (body: RouteDryRunRequest) => api.post<RouteDryRunResult>('/api/admin/gateway/routes/dry-run', body),
   /** Sends a test email with the saved SMTP settings (phase6-api.md §1); errors never contain the password. */
   smtpTest: (to: string) => api.post<SmtpTestResult>('/api/admin/settings/smtp-test', { to }),
 }

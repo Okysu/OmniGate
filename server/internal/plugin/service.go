@@ -127,11 +127,17 @@ type Service struct {
 	OnChange func()
 	// OnPendingApproval is called after a published version awaits approval.
 	OnPendingApproval func(ctx context.Context, v PendingVersion)
+	// CheckRoutes reports conflicts between a version's raw routes and those
+	// of enabled channels using other plugins (called before approval).
+	CheckRoutes func(pluginID uuid.UUID, m *Manifest) error
 
 	mu     sync.Mutex
 	loaded map[uuid.UUID]*Loaded // immutable versions
 	status map[uuid.UUID]string  // plugin id -> status
 	viol   map[uuid.UUID][]violationRecord
+
+	memMu sync.Mutex
+	mem   map[memKey]*memStore // og.storage in memory mode
 }
 
 // PendingVersion is a published plugin version waiting for approval.
@@ -146,7 +152,7 @@ type PendingVersion struct {
 
 func NewService(pool *db.DB, rec *audit.Recorder, log *slog.Logger, cfg engine.Config) *Service {
 	s := &Service{pool: pool, audit: rec, log: log, loaded: map[uuid.UUID]*Loaded{}, status: map[uuid.UUID]string{},
-		viol: map[uuid.UUID][]violationRecord{}}
+		viol: map[uuid.UUID][]violationRecord{}, mem: map[memKey]*memStore{}}
 	s.engine = engine.New(cfg, log)
 	return s
 }
@@ -210,6 +216,10 @@ func (s *Service) checkExports(r *BuildResult) {
 			r.Diagnostics = append(r.Diagnostics, Diagnostic{File: r.Manifest.Entry, Severity: "error",
 				Message: fmt.Sprintf("manifest 声明了 Hook %s，但插件没有实现", h)})
 		}
+	}
+	for _, f := range r.Manifest.checkHandlers(p.Has) {
+		r.Diagnostics = append(r.Diagnostics, Diagnostic{File: r.Manifest.Entry, Severity: "error",
+			Message: fmt.Sprintf("manifest 声明了路由处理函数，但插件没有实现 %s", f)})
 	}
 	if r.Manifest.Billing != nil {
 		for _, name := range sortedKeys(r.Manifest.Billing.Meters) {
@@ -431,12 +441,12 @@ func (s *Service) GetVersion(ctx context.Context, pluginID, versionID uuid.UUID)
 		return nil, err
 	}
 	if v.Manifest != nil {
-		v.PermissionDiff = DiffPermissions(prev, v.Manifest.Permissions)
+		v.PermissionDiff = DiffManifests(prev, v.Manifest)
 	}
 	return v, nil
 }
 
-func (s *Service) approvedBefore(ctx context.Context, pluginID uuid.UUID, version string) (*Permissions, error) {
+func (s *Service) approvedBefore(ctx context.Context, pluginID uuid.UUID, version string) (*Manifest, error) {
 	rows, err := s.pool.Query(ctx, `SELECT manifest FROM plugin_versions WHERE plugin_id = $1 AND approval = 'approved'`, pluginID)
 	if err != nil {
 		return nil, err
@@ -454,10 +464,7 @@ func (s *Service) approvedBefore(ctx context.Context, pluginID uuid.UUID, versio
 			best = &mm
 		}
 	}
-	if best == nil {
-		return nil, rows.Err()
-	}
-	return &best.Permissions, rows.Err()
+	return best, rows.Err()
 }
 
 // ---- mutations ----
@@ -687,18 +694,14 @@ func (s *Service) Publish(ctx context.Context, p *authz.Principal, pluginID uuid
 		if err != nil {
 			return err
 		}
-		var prev *Permissions
-		if prevM != nil {
-			prev = &prevM.Permissions
-		}
-		diff := DiffPermissions(prev, r.Manifest.Permissions)
+		diff := DiffManifests(prevM, r.Manifest)
 		approval, note := "pending", (*string)(nil)
 		var approvedBy *uuid.UUID
 		var approvedAt *time.Time
 		// The first custom-protocol version always needs approval, even when
 		// the permissions match an approved inheriting version (phase9-api.md §2).
 		firstCustom := r.Manifest.CustomProtocol() && (prevM == nil || !prevM.CustomProtocol())
-		if prev != nil && diff.Empty() && !firstCustom {
+		if prevM != nil && !diff.NeedsApproval() && !firstCustom {
 			approval = "approved"
 			n := "权限与已批准的 " + prevM.Version + " 相同，自动批准"
 			now := time.Now().UTC()
@@ -740,6 +743,17 @@ func (s *Service) Approve(ctx context.Context, p *authz.Principal, pluginID, ver
 	decision, action := "rejected", "plugin.reject"
 	if approve {
 		decision, action = "approved", "plugin.approve"
+	}
+	if approve && s.CheckRoutes != nil {
+		v, err := s.loadVersion(ctx, s.pool, pluginID, versionID)
+		if err != nil {
+			return nil, err
+		}
+		if v.Manifest != nil {
+			if err := s.CheckRoutes(pluginID, v.Manifest); err != nil {
+				return nil, err
+			}
+		}
 	}
 	err := db.InTx(ctx, s.pool, func(tx db.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE plugin_versions SET approval = $3, approved_by = $4, approved_at = now(), approval_note = $5

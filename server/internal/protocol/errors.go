@@ -38,6 +38,9 @@ const (
 	ErrContextLengthExceeded = "context_length_exceeded"
 	ErrClientClosed          = "client_closed"
 	ErrPluginError           = "plugin_error"
+	// ErrModerationUnsupported: request control applies, but the plugin route
+	// declares no text it could screen.
+	ErrModerationUnsupported = "moderation_unsupported"
 	ErrInternal              = "internal"
 )
 
@@ -63,7 +66,7 @@ func defaultStatus(class string) int {
 		return http.StatusBadRequest
 	case ErrAuthentication:
 		return http.StatusUnauthorized
-	case ErrPermission, ErrAccountDisabled:
+	case ErrPermission, ErrAccountDisabled, ErrModerationUnsupported:
 		return http.StatusForbidden
 	case ErrModelNotFound:
 		return http.StatusNotFound
@@ -94,8 +97,8 @@ func openAIType(class string) (typ, code string) {
 		return "invalid_request_error", "invalid_api_key"
 	case ErrPermission:
 		return "invalid_request_error", "permission_denied"
-	case ErrAccountDisabled:
-		return "invalid_request_error", ErrAccountDisabled
+	case ErrAccountDisabled, ErrModerationUnsupported:
+		return "invalid_request_error", class
 	case ErrModelNotFound:
 		return "invalid_request_error", "model_not_found"
 	case ErrQuotaExceeded, ErrQuotaExhausted, ErrInsufficientBalance, ErrSpendLimit:
@@ -113,7 +116,7 @@ func anthropicType(class string) string {
 		return "invalid_request_error"
 	case ErrAuthentication:
 		return "authentication_error"
-	case ErrPermission, ErrInsufficientBalance, ErrAccountDisabled:
+	case ErrPermission, ErrInsufficientBalance, ErrAccountDisabled, ErrModerationUnsupported:
 		return "permission_error"
 	case ErrModelNotFound:
 		return "not_found_error"

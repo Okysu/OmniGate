@@ -376,7 +376,7 @@ func TestSystemSettings(t *testing.T) {
 		st["version"].(float64) != 1 {
 		t.Fatalf("defaults = %v", st)
 	}
-	if src["site.name"] != "default" || src["auth.registrationMode"] != "env" || len(src) != 25 || src["notifications.smtp.host"] != "default" ||
+	if src["site.name"] != "default" || src["auth.registrationMode"] != "env" || len(src) != 27 || src["gateway.disconnectDrainSeconds"] != "default" || s["gateway"].(map[string]any)["disconnectDrainSeconds"].(float64) != 0 || src["gateway.pluginRoutesEnabled"] != "default" || src["notifications.smtp.host"] != "default" ||
 		src["billing.reservationCap"] != "default" || s["billing"].(map[string]any)["reservationCap"] != "0" ||
 		src["gateway.affinity"] != "default" || src["billing.referralEnabled"] != "default" ||
 		s["billing"].(map[string]any)["referralEnabled"] != false || s["billing"].(map[string]any)["referralRate"] != "10" ||

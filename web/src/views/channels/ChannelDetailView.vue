@@ -605,6 +605,12 @@ const HEALTH_CLASSES: Record<string, string> = {
                   上游请求压缩
                 </dt>
                 <dd>{{ full.config.gzipRequests ? 'Gzip' : '关闭' }}</dd>
+                <template v-if="full.config.autoCacheControl">
+                  <dt class="text-muted-foreground">
+                    自动添加缓存标记
+                  </dt>
+                  <dd>开启</dd>
+                </template>
                 <template v-if="full.type === 'anthropic'">
                   <dt class="text-muted-foreground">
                     认证方式

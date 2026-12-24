@@ -398,7 +398,7 @@ async function exportZip() {
                   权限与上一个已批准版本相同。
                 </template>
               </p>
-              <PermissionList :permissions="manifest?.permissions" :diff="hasDiff ? version.permissionDiff : null" />
+              <PermissionList :permissions="manifest?.permissions" :routes="manifest?.routes" :diff="hasDiff ? version.permissionDiff : null" />
             </TabsContent>
 
             <TabsContent value="risk" class="space-y-2 pt-2">

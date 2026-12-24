@@ -138,43 +138,43 @@ func (r infoFields) info(dialect string, body []byte) (RequestInfo, error) {
 
 // RewriteForPassthrough replaces "model" and, for streaming chat and
 // completions, forces stream_options.include_usage so usage can be metered.
-// All other fields are preserved byte-for-byte.
+// Everything else is preserved byte for byte, including the order of the
+// fields (docs/contracts/plugin-routes.md §13.1).
 func RewriteForPassthrough(dialect string, body []byte, upstreamModel string, stream bool) ([]byte, error) {
 	body = UnwrapReasoningForPassthrough(dialect, body)
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, invalid("请求体不是合法的 JSON：%v", err)
-	}
+	name, _ := json.Marshal(upstreamModel)
+	edits := []memberEdit{{"model", name}}
 	if IsImages(dialect) && strings.HasPrefix(upstreamModel, "gpt-image-") {
-		delete(m, "guidance_scale")
+		edits = append(edits, memberEdit{name: "guidance_scale"})
 	}
-	mb, _ := json.Marshal(upstreamModel)
-	m["model"] = mb
 	if dialect == Rerank {
-		delete(m, "stream")
+		edits = append(edits, memberEdit{name: "stream"})
 	}
 	if (dialect == OpenAIChat || dialect == OpenAICompletions) && stream {
-		var so map[string]json.RawMessage
-		if raw, ok := m["stream_options"]; ok && !isNull(raw) {
-			if err := json.Unmarshal(raw, &so); err != nil {
-				return nil, invalid("stream_options 格式错误")
-			}
+		var so struct {
+			StreamOptions json.RawMessage `json:"stream_options"`
 		}
-		if so == nil {
-			so = map[string]json.RawMessage{}
+		if err := json.Unmarshal(body, &so); err != nil {
+			return nil, invalid("请求体不是合法的 JSON：%v", err)
 		}
-		so["include_usage"] = json.RawMessage("true")
-		m["stream_options"], _ = json.Marshal(so)
+		options := so.StreamOptions
+		if len(options) == 0 || isNull(options) {
+			options = json.RawMessage("{}")
+		}
+		options, err := setMembers(options, memberEdit{"include_usage", []byte("true")})
+		if err != nil {
+			return nil, invalid("stream_options 格式错误")
+		}
+		edits = append(edits, memberEdit{"stream_options", options})
 	}
-	return json.Marshal(m)
+	return setMembers(body, edits...)
 }
 
 // SetPromptCacheKey sets prompt_cache_key on an OpenAI Chat / Responses
 // request body that has no non-empty one (session affinity's
 // inject_prompt_cache_key, phase12-api.md §2.6); a value the client sent is
-// never replaced. Without the field the key is inserted as the first member
-// and the rest of the body is kept byte for byte; an empty or null field is
-// replaced through a re-encode like RewriteForPassthrough.
+// never replaced. Without the field the key is inserted as the first member;
+// an empty or null field is replaced. The rest is kept byte for byte.
 func SetPromptCacheKey(body []byte, key string) ([]byte, error) {
 	cur := gjson.GetBytes(body, "prompt_cache_key")
 	if cur.Exists() && cur.Type != gjson.Null && !(cur.Type == gjson.String && cur.Str == "") {
@@ -182,12 +182,7 @@ func SetPromptCacheKey(body []byte, key string) ([]byte, error) {
 	}
 	kb, _ := json.Marshal(key)
 	if cur.Exists() {
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(body, &m); err != nil {
-			return nil, invalid("请求体不是合法的 JSON：%v", err)
-		}
-		m["prompt_cache_key"] = kb
-		return json.Marshal(m)
+		return setMembers(body, memberEdit{"prompt_cache_key", kb})
 	}
 	rest := bytes.TrimLeft(body, " \t\r\n")
 	if len(rest) == 0 || rest[0] != '{' {

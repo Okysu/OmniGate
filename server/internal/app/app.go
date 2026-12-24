@@ -22,6 +22,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/google/uuid"
+
 	"omnigate/internal/adminapi"
 	"omnigate/internal/audit"
 	"omnigate/internal/auth"
@@ -77,6 +79,10 @@ type App struct {
 	billingH *billing.Handler
 	logs     *requestlog.Writer
 	gw       *gateway.Gateway
+	tasks    *gateway.TaskStore
+	prices   *pricing.Service
+	// coreRoutes lists the data-plane routes built into the gateway.
+	coreRoutes []gatewayRoute
 	plugins  *plugin.Service
 	pluginH  *plugin.Handler
 	subsH    *subscription.Handler
@@ -163,6 +169,9 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 		_ = plugins.RefreshStatus(context.Background())
 		reg.Invalidate()
 	}
+	plugins.CheckRoutes = func(pluginID uuid.UUID, m *plugin.Manifest) error {
+		return reg.CheckRoutes(m, func(rt *channel.Runtime) bool { return rt.Plugin.PluginID != pluginID })
+	}
 	if err := reg.Reload(ctx); err != nil {
 		return nil, fmt.Errorf("load channels: %w", err)
 	}
@@ -204,8 +213,10 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 	if err != nil {
 		return nil, err
 	}
+	tasks := gateway.NewTaskStore(pool)
 	gw := gateway.New(keySvc, reg, prices, gatewayBilling(bill, opts), subs, logs, log, gateway.Options{EdgeBox: edgeBox, UserAgent: ua, Limits: r5.settings, Routes: r5.routes,
-		Usage: r7.limits, Journal: jrn, Affinity: r5.affinity, Account: accountSource{bill: bill, subs: subs}, Control: ctl, CreditHosting: bill.CreditHosting})
+		Usage: r7.limits, Journal: jrn, Affinity: r5.affinity, Account: accountSource{bill: bill, subs: subs}, Control: ctl, CreditHosting: bill.CreditHosting,
+		PluginRoutes: r5.settings.PluginRoutesEnabled, DisconnectDrain: r5.settings.DisconnectDrain, Tasks: tasks})
 	ctl.ReviewModels = gw.ControlReviewModels
 	ctl.OnReview = gw.ControlReview
 	ctl.Complete = gw.ControlComplete
@@ -253,6 +264,8 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 		billingH: billingHandler(bill, cfg.PublicURL.String()),
 		logs:     logs,
 		gw:       gw,
+		tasks:    tasks,
+		prices:   prices,
 		subsH:    subscription.NewHandler(subs),
 		subs:     subs,
 		web:      web,
@@ -274,6 +287,7 @@ func (a *App) Start(ctx context.Context) {
 		func() { requestlog.RunPartitionMaintenance(ctx, a.pool, a.log) },
 		func() { a.billing.RunSweeper(ctx, time.Minute) },
 		func() { a.plugins.Engine().RunWatchdog(ctx) },
+		func() { a.plugins.RunStorage(ctx) },
 		func() { a.channels.RunCapabilityScheduler(ctx, a.log) },
 		func() { a.channels.RunRecoveryProber(ctx, a.log) },
 		func() { a.subs.RunSweeper(ctx, time.Hour) },
@@ -283,7 +297,7 @@ func (a *App) Start(ctx context.Context) {
 		func() { a.r6.notify.Run(ctx) },
 		func() { a.r6.notify.RunScanners(ctx) },
 		func() { a.journal.Run(ctx, journalInterval) },
-	}, a.r5.workers(ctx, a.pool, a.log, a.r6.notify.Retention, a.r7.prune, a.billing.PruneSettled)...) {
+	}, a.r5.workers(ctx, a.pool, a.log, a.r6.notify.Retention, a.r7.prune, a.billing.PruneSettled, a.pruneTasks)...) {
 		a.workers.Add(1)
 		go func() { defer a.workers.Done(); f() }()
 	}
@@ -294,6 +308,11 @@ func (a *App) Stop() {
 	a.gw.Wait()
 	a.control.Stop()
 	a.workers.Wait()
+	flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := a.plugins.FlushStorage(flushCtx); err != nil {
+		a.log.Error("plugin storage not written on exit", "err", err)
+	}
+	cancel()
 	a.r6.notify.Wait()
 	a.closeJournal() // after everything that may still journal (round10.go)
 }
@@ -410,6 +429,7 @@ func (a *App) Handler() http.Handler {
 				a.r5.routesH.AdminRoutes(r)
 				a.r5.affinityH.AdminRoutes(r)
 				a.plazaH.AdminRoutes(r)
+				a.gatewayRoutes(r)
 			})
 		})
 		r.NotFound(notFound)
@@ -417,11 +437,20 @@ func (a *App) Handler() http.Handler {
 
 	// Web app: static files plus history-API fallback for every other GET/HEAD
 	// (backend paths that get here still answer with the JSON 404).
-	if a.web != nil {
-		r.Handle("/*", a.web)
-	} else {
-		r.NotFound(notFound)
+	// Plugin routes outside /v1 are looked up first.
+	fallback := a.web
+	if fallback == nil {
+		fallback = http.HandlerFunc(notFound)
 	}
+	dataPlane := chi.Chain(httpx.AccessLog(a.log, "data"), a.gw.RequestLogging, dataCORS)
+	r.Handle("/*", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if h := a.gw.PluginRoute(req); h != nil {
+			dataPlane.Handler(h).ServeHTTP(w, req)
+			return
+		}
+		fallback.ServeHTTP(w, req)
+	}))
+	a.coreRoutes = coreRoutes(r)
 	return a.gw.WithEdges(r, a.edges)
 }
 
@@ -531,6 +560,7 @@ const defaultShutdownGrace = 30 * time.Second
 // A graceful stop returns nil (exit code 0) even when streams had to be cut.
 func (a *App) shutdown(srv, metrics *http.Server, stopWorkers context.CancelFunc) error {
 	a.draining.Store(true)
+	a.gw.StopDraining() // nobody waits for those answers
 	grace := a.opts.ShutdownGrace
 	if grace <= 0 {
 		grace = defaultShutdownGrace

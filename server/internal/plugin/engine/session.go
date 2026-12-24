@@ -13,6 +13,12 @@ import (
 // Bytes is a Session.Call argument passed to JavaScript as a Uint8Array.
 type Bytes []byte
 
+type statefulArg struct{ ctx any }
+
+// Stateful is a Session.Call argument: the ctx object with the session's
+// state object as ctx.state. The first call's ctx serves the whole session.
+func Stateful(ctx any) any { return statefulArg{ctx} }
+
 type stateArg struct{}
 
 // State is a Session.Call argument standing for the session's state object: a
@@ -33,6 +39,7 @@ type Session struct {
 	ent    *vmEntry
 	cs     *callState
 	state  *goja.Object
+	ctxArg *goja.Object // see Stateful
 	budget time.Duration
 	used   time.Duration
 	dead   bool // interrupted: the runtime is discarded on Close
@@ -115,6 +122,20 @@ func (s *Session) Call(ctx context.Context, path []string, timeout time.Duration
 			jsArgs[i] = newUint8Array(vm, v)
 		case stateArg:
 			jsArgs[i] = goja.Value(s.state)
+		case statefulArg:
+			if s.ctxArg == nil {
+				raw, err := json.Marshal(v.ctx)
+				if err != nil {
+					return nil, err
+				}
+				val, err := s.ent.parse(goja.Undefined(), vm.ToValue(string(raw)))
+				if err != nil {
+					return nil, classify(vm, err)
+				}
+				s.ctxArg = val.ToObject(vm)
+				_ = s.ctxArg.Set("state", s.state)
+			}
+			jsArgs[i] = goja.Value(s.ctxArg)
 		default:
 			jsArgs[i] = a
 		}
@@ -183,7 +204,7 @@ func (s *Session) Close() {
 	vm := s.ent.vm
 	vm.ClearInterrupt()
 	_ = vm.Set("og", vm.NewObject())
-	s.state = nil
+	s.state, s.ctxArg = nil, nil
 	if s.dead {
 		return
 	}

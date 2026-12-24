@@ -301,6 +301,7 @@ export interface ChannelConfig {
   /** phase14: openai channels only — the upstream serves legacy `/completions` (FIM via `suffix`). */
   supportsCompletions?: boolean
   gzipRequests?: boolean
+  autoCacheControl?: boolean
   timeoutSeconds?: number
   maxTokensField?: MaxTokensField
   /** Exempt from the circuit breaker: requests always reach the channel. */
@@ -665,6 +666,7 @@ export type InboundProtocol
     | 'openai.audio.translations'
     | 'openai.audio.speech'
     | 'openai.completions'
+    | 'raw'
 
 export interface FirstByteTiming {
   uploadMs?: number
@@ -1516,7 +1518,7 @@ export interface ResetCardUseResult {
 export type PluginSource = 'builtin' | 'bundled' | 'upload' | 'editor'
 export type PluginApproval = 'pending' | 'approved' | 'rejected'
 export type PluginExtends = 'openai.chat' | 'anthropic.messages'
-export type PluginTemplate = 'openai-compatible' | 'anthropic-compatible' | 'custom-protocol' | 'blank'
+export type PluginTemplate = 'openai-compatible' | 'anthropic-compatible' | 'custom-protocol' | 'custom-route' | 'blank'
 /** phase9 §2: `custom` = the plugin implements the whole upstream protocol (buildRequest / parseResponse / parseStream). */
 export type PluginProtocol = 'custom'
 /** phase9 §3: manifest `kind` (a plugin may be both). Absent on older backends = channel. */
@@ -1583,6 +1585,8 @@ export interface ModelDefault {
 export interface StorageQuota {
   maxKeys: number
   maxBytes: number
+  /** `memory`: kept in memory and written back about once a second. */
+  mode?: 'memory' | string
 }
 
 export interface PluginPermissions {
@@ -1665,6 +1669,79 @@ export interface UiContribution {
   actions?: UiAction[]
 }
 
+/** One entry of a manifest's routes (docs/contracts/plugin-routes.md). */
+export interface PluginRoute {
+  base: string
+  method?: string
+  path?: string
+  upstreamPath?: string
+  model?: string
+  stream?: string
+  text?: string[] | null
+  usage?: 'perRequest' | Record<string, string | string[]>
+  task?: { kind: string, create?: string, lookup?: string }
+  query?: string[] | null
+  forwardHeaders?: string[] | null
+  auth?: string
+  retry?: string
+  /** JavaScript stages (docs/contracts/plugin-route-handlers.md). */
+  handler?: { name: string, on: string[] } | null
+}
+
+/** GET /api/admin/gateway/routes. */
+export interface GatewayRouteProvider {
+  channelId: string
+  channelName: string
+  pluginId: string
+  pluginName: string
+  pluginVersion: string
+  upstreamPath: string
+  active: boolean
+  reason?: 'disabled' | 'not_platform' | 'conflict' | string
+  /** Billed per request without a per-request price: these models are free. */
+  unpricedModels?: string[]
+}
+export interface GatewayRoute {
+  method: string
+  path: string
+  source: 'core' | 'plugin'
+  providers: GatewayRouteProvider[]
+}
+export interface GatewayRoutesResponse {
+  pluginRoutesEnabled: boolean
+  items: GatewayRoute[]
+}
+
+/** POST /api/admin/gateway/routes/dry-run. */
+export interface RouteDryRunRequest {
+  method: string
+  path: string
+  headers?: Record<string, string>
+  body?: unknown
+}
+export interface RouteDryRunCandidate {
+  channelId: string
+  channelName: string
+  plugin: string
+  pluginVersion: string
+  breaker: string
+  method: string
+  url: string
+  headers: Record<string, string>
+  body: unknown
+  logs: { level: string, message: string }[]
+  error: string | null
+}
+export interface RouteDryRunResult {
+  enabled: boolean
+  method: string
+  path: string
+  model: string
+  stream: boolean
+  controlText: string | null
+  candidates: RouteDryRunCandidate[]
+}
+
 export interface PluginManifest {
   id: string
   name: string
@@ -1690,6 +1767,7 @@ export interface PluginManifest {
   capabilities: Record<string, CapabilityDecl> | null
   hooks: string[] | null
   uiContributions: UiContribution[] | null
+  routes?: PluginRoute[] | null
 }
 
 export interface RiskFinding {
@@ -1989,6 +2067,9 @@ export interface SystemSettings {
   gateway: {
     maxAttempts: number
     logRetentionDays: number
+    /** Serve the pass-through routes of plugins (absent on older backends → off). */
+    pluginRoutesEnabled?: boolean
+    disconnectDrainSeconds?: number
     /** Retry classes for requests no route rule matches (absent on older backends → default). */
     retryOn: RetryOn[]
     /** Session affinity (phase12-api.md §1); absent on older backends. */

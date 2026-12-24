@@ -63,7 +63,7 @@ func deref(s *string) string {
 
 func TestTemplatesBuild(t *testing.T) {
 	s := testService()
-	for _, tpl := range []string{"openai-compatible", "anthropic-compatible", "blank", "custom-protocol"} {
+	for _, tpl := range []string{"openai-compatible", "anthropic-compatible", "blank", "custom-protocol", "custom-route"} {
 		files, ok := templateFiles(tpl, "acme.test", "测试")
 		if !ok {
 			t.Fatal(tpl)
@@ -323,9 +323,11 @@ func TestTemplatesTypeCheck(t *testing.T) {
 	for k, v := range bundled["community.billing-examples"] {
 		files["billing/"+k] = v
 	}
+	route, _ := templateFiles("custom-route", "acme.x", "x")
+	files["route/index.ts"] = route["src/index.ts"]
 	files["sdk.d.ts"] = SDKTypes
 	files["tsconfig.json"] = `{"compilerOptions":{"target":"ES2017","module":"ESNext","moduleResolution":"node","strict":true,"noEmit":true,
-	  "lib":["es2020"],"types":[],"ignoreDeprecations":"6.0"},"files":["sdk.d.ts","src/index.ts","src/acme.ts","billing/src/index.ts"]}`
+	  "lib":["es2020"],"types":[],"ignoreDeprecations":"6.0"},"files":["sdk.d.ts","src/index.ts","src/acme.ts","billing/src/index.ts","route/index.ts"]}`
 	for k, v := range files {
 		p := filepath.Join(dir, k)
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)

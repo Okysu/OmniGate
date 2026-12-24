@@ -36,6 +36,8 @@ export function protocolInfo(src: ProtocolSource | null | undefined): ProtocolIn
   if (isCustomProtocol(src))
     return { kind: 'custom', label: '自定义协议', description: '插件实现完整的上游协议（buildRequest / parseResponse / parseStream），网关把结果转换为客户端协议。' }
   const inh = INHERITS[src?.extends || src?.inherits || '']
+  if (src?.extends === 'openai.responses')
+    return { kind: 'openai', label: '继承 OpenAI Responses', description: '上游兼容 OpenAI Responses，插件只改写 / 签名请求。' }
   if (inh === 'openai')
     return { kind: 'openai', label: '继承 OpenAI', description: '上游兼容 OpenAI Chat Completions，插件只改写 / 签名请求。' }
   if (inh === 'anthropic')

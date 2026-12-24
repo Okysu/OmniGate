@@ -190,7 +190,7 @@ signRequest(req, ctx) => UpstreamRequest   // 在 transformRequest 之后执行�
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | GET | `/api/plugins` | `plugins.read` | 列表：`{items:[Plugin]}`，含最新已批准版本、待审批版本、使用中的渠道数 |
-| POST | `/api/plugins` | `plugins.manage` | `{id, name, template: "openai-compatible" \| "anthropic-compatible" \| "blank"}` → 新建插件与草稿 |
+| POST | `/api/plugins` | `plugins.manage` | `{id, name, template: "openai-compatible" \| "anthropic-compatible" \| "blank" \| "custom-protocol" \| "custom-route"}` → 新建插件与草稿 |
 | POST | `/api/plugins/import` | `plugins.manage` | `multipart/form-data` 的 `file`（ZIP）→ 新插件或已有插件的新草稿；返回 `{plugin, draft, build}` |
 | GET | `/api/plugins/{id}` | `plugins.read` | 详情 + `versions`（不含文件内容） |
 | PATCH | `/api/plugins/{id}` | `plugins.manage` | `{status, version}`；停用后使用它的渠道在数据面上被跳过 |

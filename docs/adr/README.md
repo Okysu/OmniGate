@@ -15,5 +15,7 @@
 | [0008](0008-secrets-encryption.md) | 凭据加密与密钥轮换 | 已接受 | 2026-10-08 |
 | [0009](0009-sqlite-lightweight-mode.md) | SQLite 轻量模式（与 PostgreSQL 并存） | 已接受并实施 | 2026-10-08 |
 | [0010](0010-durable-settlement.md) | 结算、配额与请求日志的持久化（本地 journal） | 已接受并实施 | 2026-10-09 |
+| [0011](0011-circuit-breaker.md) | 渠道熔断与恢复 | 已接受并实施 | 2026-10-18 |
+| [0012](0012-plugin-routes.md) | 插件自注册路由 | 已接受 | 2026-12-24 |
 
 模板见 [0000-template.md](0000-template.md)。

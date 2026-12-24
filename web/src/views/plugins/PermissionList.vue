@@ -1,18 +1,19 @@
 <script setup lang="ts">
 // Human-readable plugin permissions, optionally diffed against the last approved version.
-import type { PermissionDiff, PluginPermissions } from '@/lib/types'
+import type { PermissionDiff, PluginPermissions, PluginRoute } from '@/lib/types'
 import { computed } from 'vue'
-import { Clock, Database, Globe, KeyRound, ShieldAlert, Sparkles } from '@lucide/vue'
+import { Clock, Database, Globe, KeyRound, ShieldAlert, Sparkles, Waypoints } from '@lucide/vue'
 import { groupPermissions, permissionDiffItems } from '@/lib/pluginPermissions'
 
 const props = defineProps<{
   permissions: PluginPermissions | null | undefined
+  routes?: PluginRoute[] | null
   /** When given, added permissions are highlighted and removed ones listed. */
   diff?: PermissionDiff | null
 }>()
 
-const groups = computed(() => groupPermissions(permissionDiffItems(props.permissions, props.diff ?? null)))
-const ICONS = { network: Globe, secret: KeyRound, schedule: Clock, storage: Database, dangerous: ShieldAlert, other: Sparkles }
+const groups = computed(() => groupPermissions(permissionDiffItems(props.permissions, props.diff ?? null, props.routes)))
+const ICONS = { route: Waypoints, network: Globe, secret: KeyRound, schedule: Clock, storage: Database, dangerous: ShieldAlert, other: Sparkles }
 </script>
 
 <template>
@@ -43,6 +44,9 @@ const ICONS = { network: Globe, secret: KeyRound, schedule: Clock, storage: Data
           </div>
           <p v-if="item.detail && item.status !== 'removed'" class="text-muted-foreground mt-0.5 text-xs">
             {{ item.detail }}
+          </p>
+          <p v-if="item.warning && item.status !== 'removed'" class="mt-0.5 text-xs text-amber-700 dark:text-amber-400">
+            {{ item.warning }}
           </p>
         </li>
       </ul>

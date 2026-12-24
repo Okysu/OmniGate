@@ -217,7 +217,7 @@ const streamView = computed(() => normalizeStreamResult(result.value, { streamCa
           {{ customError }}
         </p>
         <p v-else class="text-muted-foreground text-xs">
-          字段同 tests/*.json：capability 或 hook + request、input、config、secrets、baseUrl、fetch、expect；流式用例为 hook: "parseStream" + chunks。未知字段会被拒绝。
+          字段同 tests/*.json：capability 或 hook + request、input、config、secrets、baseUrl、fetch、expect；流式用例为 hook: "parseStream" + chunks；路由处理函数为 route + stage，输入放在 request、response 或 events。未知字段会被拒绝。
         </p>
       </template>
       <template v-else>

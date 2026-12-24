@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,6 +37,11 @@ type Runtime struct {
 	// platform is set when the owner is a platform administrator
 	// (system_admin or channel_admin) at the time of the snapshot.
 	platform bool
+	// native lists the dialogue protocols the plugin declares; without a
+	// declaration the channel type decides (routes.go).
+	native         []plugin.NativeRoute
+	nativeDeclared bool
+	raw            []*plugin.RawRoute
 }
 
 // Tier is a channel's relation to the requesting user (docs/contracts/phase5-api.md §1).
@@ -87,6 +93,9 @@ func (r *Runtime) PluginEnv(httpDoer engine.HTTPDoer, userAgent string) plugin.C
 
 // DefaultPath is the upstream path for a dialect relative to the base URL.
 func (r *Runtime) DefaultPath(dialect string) string {
+	if n := r.nativeRoute(dialect); n != nil && n.UpstreamPath != "" {
+		return n.UpstreamPath
+	}
 	switch dialect {
 	case protocol.OpenAIChat:
 		return "/chat/completions"
@@ -330,8 +339,10 @@ func (r *Runtime) NewRequestBody(ctx context.Context, dialect string, body io.Re
 		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("User-Agent", userAgent)
-	if r.Type == TypeAnthropic {
-		if o == nil || !o.SkipAuth {
+	if o == nil || !o.SkipAuth {
+		if n := r.nativeRoute(dialect); n != nil && n.Auth != "" {
+			r.setAuth(req.Header, n.Auth)
+		} else if r.Type == TypeAnthropic {
 			apiKey, bearer := r.anthropicAuth()
 			if apiKey {
 				req.Header.Set("x-api-key", r.APIKey)
@@ -339,7 +350,13 @@ func (r *Runtime) NewRequestBody(ctx context.Context, dialect string, body io.Re
 			if bearer {
 				req.Header.Set("Authorization", "Bearer "+r.APIKey)
 			}
+		} else {
+			req.Header.Set("Authorization", "Bearer "+r.APIKey)
 		}
+	}
+	// Anthropic's protocol headers follow the protocol spoken upstream, not
+	// the channel type (a plugin may declare several native protocols).
+	if dialect == protocol.Anthropic || r.Type == TypeAnthropic && !isDialogue(dialect) {
 		if clientHeader != nil {
 			for _, h := range passthroughAnthropicHeaders {
 				if v := clientHeader.Get(h); v != "" {
@@ -350,8 +367,6 @@ func (r *Runtime) NewRequestBody(ctx context.Context, dialect string, body io.Re
 		if req.Header.Get("anthropic-version") == "" {
 			req.Header.Set("anthropic-version", "2023-06-01")
 		}
-	} else if o == nil || !o.SkipAuth {
-		req.Header.Set("Authorization", "Bearer "+r.APIKey)
 	}
 	if o != nil && o.Pass != nil {
 		o.Pass.Apply(req.Header, clientHeader, r.Config.Headers, o.Headers)
@@ -397,6 +412,8 @@ type Registry struct {
 	all    []*Runtime
 	byID   map[uuid.UUID]*Runtime
 	reload chan struct{}
+	// routes is the raw route table built with the snapshot.
+	routes atomic.Pointer[RouteTable]
 
 	// OnReload is called after every successful snapshot reload (must not block).
 	OnReload func()
@@ -471,6 +488,10 @@ func (g *Registry) Reload(ctx context.Context) error {
 			}
 			if !l.Builtin {
 				rt.Plugin = l
+				rt.setNative()
+				if err := rt.setRaw(); err != nil {
+					g.log.Error("plugin routes ignored", "channel_id", row.ID, "plugin", l.Key, "version", l.Version, "err", err)
+				}
 			}
 		}
 		// Only accepted user shares and group shares count, and none while
@@ -493,8 +514,12 @@ func (g *Registry) Reload(ctx context.Context) error {
 		all = append(all, rt)
 		byID[rt.ID] = rt
 	}
+	prev := g.routes.Load()
+	table := buildRoutes(all, prev, g.pluginEnabled)
+	g.warnConflicts(prev, table)
 	g.mu.Lock()
 	g.all, g.byID = all, byID
+	g.routes.Store(table)
 	g.mu.Unlock()
 	alwaysOn := map[uuid.UUID]bool{}
 	for _, rt := range all {
@@ -604,6 +629,12 @@ func (g *Registry) Get(id uuid.UUID) (*Runtime, bool) {
 	defer g.mu.RUnlock()
 	rt, ok := g.byID[id]
 	return rt, ok
+}
+
+// Serving reports whether a channel is enabled now, including its plugin.
+func (g *Registry) Serving(id uuid.UUID) bool {
+	rt, ok := g.Get(id)
+	return ok && g.pluginEnabled(rt)
 }
 
 // All returns the current snapshot (read-only).

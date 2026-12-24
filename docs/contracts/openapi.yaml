@@ -5438,7 +5438,8 @@ paths:
         `template` 缺省为 `openai-compatible`：`openai-compatible` / `anthropic-compatible` 生成带 `models.list`、`health.check` 能力、
         一个表格 UI 贡献点与 `tests/models.json` 用例的骨架（初始版本 `0.1.0`），`blank` 只生成空的 `capabilities`；
         `custom-protocol`（“自定义协议”，phase9-api.md §2）生成 `protocol: "custom"` 的插件：以虚构的 Acme JSON Lines 流式协议实现
-        `buildRequest`、`parseResponse`、`parseStream`、`endStream`、`normalizeError`，带 `models.list`、`health.check` 能力与每个 Hook 的测试用例。
+        `buildRequest`、`parseResponse`、`parseStream`、`endStream`、`normalizeError`，带 `models.list`、`health.check` 能力与每个 Hook 的测试用例；
+        `custom-route`（“自定义路由”，plugin-route-handlers.md）生成带 `raw` 路由和处理函数的插件，每个环节各有一个测试用例。
         插件 ID 已存在 → `409 plugin_exists`。写审计 `plugin.create`。
       x-required-permission: plugins.manage
       parameters:
@@ -5465,7 +5466,7 @@ paths:
                   example: Acme 中转
                 template:
                   type: string
-                  enum: [openai-compatible, anthropic-compatible, blank, custom-protocol]
+                  enum: [openai-compatible, anthropic-compatible, blank, custom-protocol, custom-route]
                   default: openai-compatible
       responses:
         "201":
