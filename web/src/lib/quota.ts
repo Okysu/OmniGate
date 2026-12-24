@@ -293,6 +293,12 @@ export const QUOTA_OVERFLOW_SHORT: Record<QuotaOverflow, string> = {
   wallet: '改用钱包按量计费',
 }
 
+/** Badge beside the plan name: how the plan and the wallet are used together. */
+export const QUOTA_OVERFLOW_BADGE: Record<QuotaOverflow, string> = {
+  block: '仅用套餐，用完即止',
+  wallet: '先扣套餐，再扣余额',
+}
+
 /** API key policy select 「额度用完后」 ('' = follow the account). */
 export const KEY_QUOTA_OVERFLOW_LABELS: Record<KeyQuotaOverflow, string> = {
   '': '跟随账户设置',

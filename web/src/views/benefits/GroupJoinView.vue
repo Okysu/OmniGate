@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { ArrowLeft, Package, Wallet } from '@lucide/vue'
+import Disclosure from '@/components/Disclosure.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -93,16 +94,17 @@ async function submit() {
                   {{ ruleSummary(rule, money) }}<span v-if="rule.models?.length" class="text-muted-foreground"> · {{ rule.models.join('、') }}</span>
                 </li>
               </ul>
-              <details v-if="plan.models?.length" class="border-t pt-3 text-sm">
-                <summary class="cursor-pointer">
+              <Disclosure v-if="plan.models?.length">
+                <template #title>
                   查看支持的 {{ plan.models.length }} 个模型
-                </summary>
+                </template>
+
                 <ul class="mt-3 flex flex-wrap gap-2">
                   <li v-for="model in plan.models" :key="model" class="rounded-md bg-muted px-2 py-1 font-mono text-xs break-all">
                     {{ model }}
                   </li>
                 </ul>
-              </details>
+              </Disclosure>
               <p v-else class="text-sm text-muted-foreground">
                 适用全部模型
               </p>

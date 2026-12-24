@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Disclosure from '@/components/Disclosure.vue'
 import type { DrawRequest, DrawResult, LotteryStatus } from '@/lib/lottery'
 import { onMounted, ref } from 'vue'
 import { Button } from '@/components/ui/button'
@@ -80,16 +81,17 @@ async function draw(count: number) {
             </Button>
           </template>
         </div>
-        <details class="text-sm">
-          <summary class="cursor-pointer">
+        <Disclosure>
+          <template #title>
             奖项与概率
-          </summary>
+          </template>
+
           <ul class="mt-2 grid grid-cols-2 gap-1">
             <li v-for="(prize, index) in status.prizes" :key="index">
               {{ money(prize.amount) }} · {{ prize.percent }}%
             </li>
           </ul>
-        </details>
+        </Disclosure>
       </template>
       <div v-if="result" role="status" class="rounded-md border p-3">
         <strong>本次 {{ result.rewards.length }} 抽，{{ money(result.total) }} 已到账</strong>

@@ -2,6 +2,8 @@
 import type { AdminUserDetail, GroupRef, Plan, Role, Subscription, User } from '@/lib/types'
 import { computed, ref, watch } from 'vue'
 import { Ban, Cable, CalendarClock, Coins, ExternalLink, Hash, KeyRound, LogOut, Plus, RefreshCw, ShieldCheck, Sigma, UsersRound, Wallet } from '@lucide/vue'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import Disclosure from '@/components/Disclosure.vue'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import SendNotificationDialog from '@/components/notifications/SendNotificationDialog.vue'
@@ -394,11 +396,12 @@ function onGranted(s: Subscription, renewed: boolean) {
               <p v-else class="text-muted-foreground rounded-lg border border-dashed p-3 text-sm">
                 尚未创建钱包（首次计费或调整余额时自动创建）。
               </p>
-              <details v-if="canBilling && detail.wallet?.reservations?.length" class="rounded-lg border text-xs" open>
-                <summary class="cursor-pointer px-3 py-2 font-medium">
+              <Disclosure v-if="canBilling && detail.wallet?.reservations?.length" default-open>
+                <template #title>
                   预留明细（{{ detail.wallet.hasMoreReservations ? '最近 20 笔' : `${detail.wallet.reservations.length} 笔` }}）
-                </summary>
-                <ul class="divide-y border-t">
+                </template>
+
+                <ul class="divide-y rounded-lg border text-xs">
                   <li v-for="item in detail.wallet.reservations" :key="item.requestId" class="space-y-1 px-3 py-2">
                     <div class="flex items-center justify-between gap-2 font-medium">
                       <span class="break-all">{{ item.model || '未记录模型' }}</span>
@@ -413,7 +416,7 @@ function onGranted(s: Subscription, renewed: boolean) {
                     </p>
                   </li>
                 </ul>
-              </details>
+              </Disclosure>
             </section>
 
             <!-- 会话 -->
@@ -501,47 +504,47 @@ function onGranted(s: Subscription, renewed: boolean) {
               </Button>
             </div>
             <div v-if="detail.keys.length" class="overflow-x-auto rounded-lg border">
-              <table class="w-full text-sm">
-                <thead class="bg-muted/40 text-muted-foreground text-xs">
-                  <tr>
-                    <th class="px-3 py-2 text-left font-medium">
+              <Table>
+                <TableHeader class="bg-muted/40 text-muted-foreground text-xs">
+                  <TableRow>
+                    <TableHead>
                       名称
-                    </th>
-                    <th class="px-3 py-2 text-left font-medium">
+                    </TableHead>
+                    <TableHead>
                       状态
-                    </th>
-                    <th class="hidden px-3 py-2 text-left font-medium sm:table-cell">
+                    </TableHead>
+                    <TableHead class="hidden sm:table-cell">
                       最近使用
-                    </th>
-                    <th class="hidden px-3 py-2 text-left font-medium md:table-cell">
+                    </TableHead>
+                    <TableHead class="hidden md:table-cell">
                       创建时间
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="k in detail.keys" :key="k.id" class="border-t">
-                    <td class="max-w-56 px-3 py-2">
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow v-for="k in detail.keys" :key="k.id">
+                    <TableCell class="max-w-56 px-3 py-2">
                       <p class="truncate">
                         {{ k.name }}
                       </p>
                       <p class="text-muted-foreground truncate font-mono text-xs">
                         {{ k.prefix }}…
                       </p>
-                    </td>
-                    <td class="px-3 py-2">
+                    </TableCell>
+                    <TableCell class="px-3 whitespace-normal">
                       <Badge variant="outline" :class="k.status === 'enabled' ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'">
                         {{ k.status === 'enabled' ? '启用' : '已禁用' }}
                       </Badge>
-                    </td>
-                    <td class="text-muted-foreground hidden px-3 py-2 text-xs sm:table-cell" :title="formatDateTime(k.lastUsedAt)">
+                    </TableCell>
+                    <TableCell class="text-muted-foreground hidden px-3 py-2 text-xs sm:table-cell" :title="formatDateTime(k.lastUsedAt)">
                       {{ k.lastUsedAt ? formatRelative(k.lastUsedAt) : '从未使用' }}
-                    </td>
-                    <td class="text-muted-foreground hidden px-3 py-2 text-xs tabular-nums md:table-cell">
+                    </TableCell>
+                    <TableCell class="text-muted-foreground hidden px-3 py-2 text-xs tabular-nums md:table-cell">
                       {{ formatDateTime(k.createdAt) }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
             </div>
             <p v-else class="text-muted-foreground rounded-lg border border-dashed p-3 text-sm">
               没有 API Key。

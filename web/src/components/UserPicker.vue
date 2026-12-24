@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import type { User } from '@/lib/types'
 import { computed, ref, watch } from 'vue'
-import { Loader2, Search, X } from '@lucide/vue'
+import { Search, X } from '@lucide/vue'
 import { watchDebounced } from '@vueuse/core'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Spinner } from '@/components/ui/spinner'
 import { errorMessage } from '@/lib/api'
 import { adminApi } from '@/lib/endpoints'
 import { useAuthStore } from '@/stores/auth'
@@ -111,41 +114,48 @@ function display(id: string): string {
     <div v-if="model.length && !hideSelected" class="flex flex-wrap gap-1.5">
       <Badge v-for="uid in model" :key="uid" variant="secondary" class="h-6 max-w-full gap-1 pr-1" :title="uid">
         <span class="truncate" :class="known.has(uid) ? '' : 'font-mono text-[11px]'">{{ display(uid) }}</span>
-        <button type="button" class="hover:bg-foreground/10 rounded-sm p-0.5" :aria-label="`移除 ${display(uid)}`" :disabled="disabled" @click="remove(uid)">
-          <X class="size-3" />
-        </button>
+        <Button type="button" variant="ghost" size="icon-xs" class="size-4 rounded-sm" :aria-label="`移除 ${display(uid)}`" :disabled="disabled" @click="remove(uid)">
+          <X />
+        </Button>
       </Badge>
     </div>
 
     <template v-if="canSearch">
-      <div class="relative">
-        <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-        <Input :id="id" v-model="query" placeholder="搜索用户名称或邮箱" class="pl-8" :disabled="disabled" />
-        <Loader2 v-if="searching" class="text-muted-foreground absolute top-1/2 right-2.5 size-4 -translate-y-1/2 animate-spin" />
-      </div>
+      <InputGroup>
+        <InputGroupAddon><Search /></InputGroupAddon>
+        <InputGroupInput :id="id" v-model="query" placeholder="搜索用户名称或邮箱" :disabled="disabled" />
+        <InputGroupAddon v-if="searching" align="inline-end">
+          <Spinner />
+        </InputGroupAddon>
+      </InputGroup>
       <p v-if="searchError" class="text-destructive text-xs">
         {{ searchError }}
       </p>
       <ScrollArea v-else class="max-h-48 rounded-md border">
         <ul class="divide-y">
-        <li v-for="u in results" :key="u.id">
-          <button
-            type="button"
-            class="hover:bg-muted flex w-full items-center gap-2 px-2.5 py-1.5 text-left disabled:opacity-50"
-            :disabled="disabled || model.includes(u.id)"
-            @click="add(u.id, u)"
-          >
-            <UserAvatar :name="u.displayName" :src="u.avatarUrl" size="sm" />
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-sm">{{ u.displayName }}</span>
-              <span class="text-muted-foreground block truncate text-xs">{{ u.email ?? u.identities[0]?.login ?? u.id }}</span>
-            </span>
-            <span v-if="model.includes(u.id)" class="text-muted-foreground text-xs">已选</span>
-          </button>
-        </li>
-        <li v-if="!searching && results.length === 0" class="text-muted-foreground px-2.5 py-3 text-center text-xs">
-          没有匹配的用户
-        </li>
+          <li v-for="u in results" :key="u.id">
+            <Item as-child size="xs" class="hover:bg-muted rounded-none text-left disabled:opacity-50">
+              <button type="button" :disabled="disabled || model.includes(u.id)" @click="add(u.id, u)">
+                <ItemMedia>
+                  <UserAvatar :name="u.displayName" :src="u.avatarUrl" size="sm" />
+                </ItemMedia>
+                <ItemContent class="min-w-0 gap-0">
+                  <ItemTitle class="block w-full truncate">
+                    {{ u.displayName }}
+                  </ItemTitle>
+                  <ItemDescription class="line-clamp-1">
+                    {{ u.email ?? u.identities[0]?.login ?? u.id }}
+                  </ItemDescription>
+                </ItemContent>
+                <ItemActions v-if="model.includes(u.id)" class="text-muted-foreground text-xs">
+                  已选
+                </ItemActions>
+              </button>
+            </Item>
+          </li>
+          <li v-if="!searching && results.length === 0" class="text-muted-foreground px-2.5 py-3 text-center text-xs">
+            没有匹配的用户
+          </li>
         </ul>
       </ScrollArea>
     </template>

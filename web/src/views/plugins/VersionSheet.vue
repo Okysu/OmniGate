@@ -6,6 +6,7 @@ import type { PluginVersion } from '@/lib/types'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Check, Code2, Download, Loader2, X } from '@lucide/vue'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from 'vue-sonner'
 import ErrorState from '@/components/ErrorState.vue'
 import { Badge } from '@/components/ui/badge'
@@ -334,50 +335,50 @@ async function exportZip() {
                 <p v-if="!capabilities.length" class="text-muted-foreground text-sm">
                   未声明能力。
                 </p>
-                <div v-else class="overflow-x-auto rounded-lg border">
-                  <table class="w-full text-sm">
-                    <thead>
-                      <tr class="text-muted-foreground border-b text-left text-xs">
-                        <th class="px-3 py-2 font-medium">
+                <div v-else class="overflow-hidden rounded-lg border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>
                           能力
-                        </th>
-                        <th class="px-3 py-2 font-medium">
+                        </TableHead>
+                        <TableHead>
                           输出
-                        </th>
-                        <th class="px-3 py-2 font-medium">
+                        </TableHead>
+                        <TableHead>
                           手动触发
-                        </th>
-                        <th class="px-3 py-2 font-medium">
+                        </TableHead>
+                        <TableHead>
                           定时
-                        </th>
-                        <th class="px-3 py-2 font-medium">
+                        </TableHead>
+                        <TableHead>
                           超时 / 缓存
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="[name, c] in capabilities" :key="name" class="border-b last:border-0">
-                        <td class="px-3 py-2">
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      <TableRow v-for="[name, c] in capabilities" :key="name">
+                        <TableCell class="px-3 whitespace-normal">
                           <p>{{ c.label || CAPABILITY_LABELS[name] || name }}</p>
                           <p class="text-muted-foreground font-mono text-xs">
                             {{ name }}
                           </p>
-                        </td>
-                        <td class="px-3 py-2">
+                        </TableCell>
+                        <TableCell class="px-3 whitespace-normal">
                           {{ CAPABILITY_OUTPUT_LABELS[c.output as keyof typeof CAPABILITY_OUTPUT_LABELS] ?? c.output }}
-                        </td>
-                        <td class="px-3 py-2">
+                        </TableCell>
+                        <TableCell class="px-3 whitespace-normal">
                           {{ c.userTriggerable ? '允许' : '否' }}
-                        </td>
-                        <td class="px-3 py-2">
+                        </TableCell>
+                        <TableCell class="px-3 whitespace-normal">
                           {{ c.schedule?.minInterval ? `每 ${c.schedule.minInterval}` : '—' }}
-                        </td>
-                        <td class="text-muted-foreground px-3 py-2 text-xs">
+                        </TableCell>
+                        <TableCell class="text-muted-foreground px-3 py-2 text-xs">
                           {{ c.timeout || '10s' }} / {{ c.cacheTtl || '—' }}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+                        </TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
                 </div>
               </section>
             </TabsContent>

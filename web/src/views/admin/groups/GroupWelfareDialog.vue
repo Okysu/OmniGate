@@ -3,7 +3,18 @@ import type { Plan, UserGroup } from '@/lib/types'
 import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { useRouter } from 'vue-router'
-import { Layers, Unlink } from '@lucide/vue'
+import { Copy, Gift, Layers, Plus, Save, Trash2, Unlink, UserPlus } from '@lucide/vue'
+import { useCurrency } from '@/composables/useCurrency'
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
+import { Badge } from '@/components/ui/badge'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
+import UnitInput from '@/components/UnitInput.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import FormField from '@/components/FormField.vue'
+import SettingRow from '@/components/settings/SettingRow.vue'
+import SettingGroup from '@/components/settings/SettingGroup.vue'
+import SectionTabs from '@/components/settings/SectionTabs.vue'
+import type { SectionTab } from '@/components/settings/SectionTabs.vue'
 import UserPicker from '@/components/UserPicker.vue'
 import { Dialog, DialogScrollContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -18,6 +29,14 @@ import { enrollmentApi, type GroupForm, type PlanImpact } from '@/lib/groupEnrol
 const props = defineProps<{ group: UserGroup }>()
 const open = defineModel<boolean>('open',{required:true})
 const router = useRouter()
+const { currency } = useCurrency()
+const tab = ref<'enroll' | 'plans' | 'credit'>('enroll')
+const tabs: SectionTab<'enroll' | 'plans' | 'credit'>[] = [
+  { value: 'enroll', label: '入组申请', icon: UserPlus },
+  { value: 'plans', label: '组内订阅', icon: Layers },
+  { value: 'credit', label: '每月赠金', icon: Gift },
+]
+const openField = ref('')
 const form = ref<GroupForm>()
 const reviewers = ref<string[]>([])
 const plans = ref<Plan[]>([])
@@ -55,7 +74,9 @@ async function run(fn:()=>Promise<void>) {
 onMounted(() => run(load))
 watch([planId,adopt],()=>{impact.value=undefined}, {flush:'sync'})
 function addField() {
-  form.value?.fields.push({key:'f_'+crypto.randomUUID().replaceAll('-',''),label:'',kind:'text',required:true,unique:false})
+  const key = 'f_' + crypto.randomUUID().replaceAll('-', '')
+  openField.value = key
+  form.value?.fields.push({key,label:'',kind:'text',required:true,unique:false})
 }
 async function copyLink() {
   await navigator.clipboard.writeText(href)
@@ -99,114 +120,152 @@ async function saveCredit() {
       <p v-if="error" role="alert" class="text-destructive">
         {{ error }}
       </p>
-      <template v-if="form">
-        <section class="space-y-4">
-          <h3 class="font-semibold">
-            专属注册链接
-          </h3>
-          <div class="flex items-center gap-2">
-            <Switch id="enable-form" v-model="form.enabled" :disabled="group.isDefault" /><Label for="enable-form">开放入组申请</Label>
-          </div>
-          <div v-if="published" class="flex gap-2">
-            <Input :model-value="href" readonly aria-label="专属注册链接" /><Button variant="outline" @click="run(copyLink)">
-              复制
-            </Button>
-          </div>
-          <Label>本组审核员（可多选）</Label><UserPicker v-model="reviewers" multiple />
-          <div v-for="(f,i) in form.fields" :key="f.key" class="space-y-3 rounded-lg border p-4">
-            <div class="flex items-end gap-2">
-              <div class="flex-1 space-y-2">
-                <Label :for="f.key">字段名称</Label><Input :id="f.key" v-model="f.label" maxlength="80" />
-              </div><Button variant="ghost" @click="form.fields.splice(i,1)">
-                删除字段
+      <SectionTabs v-if="form" v-model="tab" :sections="tabs" :side="false" label="入组与福利">
+        <template #enroll>
+          <SettingGroup title="专属注册链接">
+            <SettingRow layout="switch" label="开放入组申请" for="enable-form" description="开放后，用户可通过专属链接填写资料申请加入。">
+              <Switch id="enable-form" v-model="form.enabled" :disabled="group.isDefault" />
+            </SettingRow>
+            <SettingRow v-if="published" layout="stacked" label="链接">
+              <InputGroup>
+                <InputGroupInput :model-value="href" readonly class="font-mono text-xs" aria-label="专属注册链接" />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton @click="run(copyLink)">
+                    <Copy />
+                    复制
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+            </SettingRow>
+            <SettingRow layout="stacked" label="本组审核员" description="可多选，负责审核本组的申请。">
+              <UserPicker v-model="reviewers" multiple />
+            </SettingRow>
+          </SettingGroup>
+          <SettingGroup title="申请资料" description="申请人需要填写的字段，最多 32 个。">
+            <EmptyState v-if="!form.fields.length" title="没有字段" description="申请人无需填写资料即可提交。" />
+            <Accordion v-else v-model="openField" type="single" collapsible>
+              <AccordionItem v-for="(f, i) in form.fields" :key="f.key" :value="f.key" class="px-6">
+                <AccordionTrigger class="items-center hover:no-underline">
+                  <span class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    <span class="truncate" :class="f.label ? '' : 'text-muted-foreground'">{{ f.label || '未命名字段' }}</span>
+                    <Badge variant="outline" class="font-normal">{{ kinds[f.kind] }}</Badge>
+                    <Badge v-if="f.required" variant="secondary">必填</Badge>
+                    <Badge v-if="f.unique" variant="secondary">唯一</Badge>
+                  </span>
+                </AccordionTrigger>
+                <AccordionContent class="space-y-4 pb-5">
+                  <div class="grid gap-4 sm:grid-cols-2">
+                    <FormField label="字段名称" :for="f.key">
+                      <Input :id="f.key" v-model="f.label" maxlength="80" />
+                    </FormField>
+                    <FormField label="类型" :for="`${f.key}kind`">
+                      <Select v-model="f.kind">
+                        <SelectTrigger :id="`${f.key}kind`" class="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem v-for="(name, kind) in kinds" :key="kind" :value="kind">
+                            {{ name }}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FormField>
+                    <FormField v-if="f.kind === 'select'" label="可选项" :for="`${f.key}options`" hint="每行一项。" class="sm:col-span-2">
+                      <Textarea :id="`${f.key}options`" :model-value="(f.options || []).join('\n')" @update:model-value="v => f.options = String(v).split('\n')" />
+                    </FormField>
+                    <FormField label="填写提示" :for="`${f.key}hint`">
+                      <Input :id="`${f.key}hint`" v-model="f.hint" maxlength="200" />
+                    </FormField>
+                    <FormField label="校验正则" :for="`${f.key}pattern`" hint="可选，整段匹配。">
+                      <Input :id="`${f.key}pattern`" v-model="f.pattern" class="font-mono text-xs" placeholder="例如 [A-Z]{2}[0-9]{4}" maxlength="500" />
+                    </FormField>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
+                    <Label class="gap-2"><Switch v-model="f.required" :disabled="f.unique" />必填</Label>
+                    <Label class="gap-2"><Switch :model-value="f.unique" @update:model-value="v => { f.unique = v; if (v) f.required = true }" />核验后唯一且固定</Label>
+                    <Button type="button" variant="ghost" size="sm" class="text-destructive hover:text-destructive ml-auto" @click="form.fields.splice(i, 1)">
+                      <Trash2 />
+                      删除字段
+                    </Button>
+                  </div>
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
+            <template #footer>
+              <Button variant="ghost" size="sm" class="mr-auto" as-child>
+                <RouterLink :to="{ name: 'group-review', params: { id: group.id } }">
+                  查看审核队列
+                </RouterLink>
               </Button>
-            </div>
-            <Select v-model="f.kind">
-              <SelectTrigger aria-label="字段类型">
-                <SelectValue />
-              </SelectTrigger><SelectContent>
-                <SelectItem v-for="(name,kind) in kinds" :key="kind" :value="kind">
-                  {{ name }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <template v-if="f.kind === 'select'">
-              <Label :for="f.key+'options'">可选项（每行一项）</Label><Textarea :id="f.key+'options'" :model-value="(f.options || []).join('\n')" @update:model-value="v => f.options=String(v).split('\n')" />
+              <Button variant="outline" size="sm" :disabled="form.fields.length >= 32" @click="addField">
+                <Plus />
+                添加字段
+              </Button>
+              <Button size="sm" :disabled="busy" @click="run(save)">
+                <Save />
+                保存申请设置
+              </Button>
             </template>
-            <Label :for="f.key+'pattern'">校验正则（可选，整段匹配）</Label><Input :id="f.key+'pattern'" v-model="f.pattern" placeholder="例如 [A-Z]{2}[0-9]{4}" maxlength="500" />
-            <Label :for="f.key+'hint'">填写提示</Label><Input :id="f.key+'hint'" v-model="f.hint" maxlength="200" />
-            <div class="flex flex-wrap items-center gap-2">
-              <Switch :id="f.key+'required'" v-model="f.required" :disabled="f.unique" /><Label :for="f.key+'required'">必填</Label><Switch :id="f.key+'unique'" :model-value="f.unique" @update:model-value="v => { f.unique=v; if(v) f.required=true }" /><Label :for="f.key+'unique'">核验后唯一且固定</Label>
-            </div>
-          </div>
-          <div class="flex flex-wrap gap-2">
-            <Button variant="outline" :disabled="form.fields.length>=32" @click="addField">
-              添加字段
-            </Button><Button :disabled="busy" @click="run(save)">
-              保存申请设置
-            </Button>
-            <Button variant="ghost" as-child>
-              <RouterLink :to="{name:'group-review',params:{id:group.id}}">
-                查看审核队列
-              </RouterLink>
-            </Button>
-          </div>
-        </section>
-        <section class="space-y-3 border-t pt-4">
-          <h3 class="font-semibold">
-            组内订阅
-          </h3>
-          <p class="text-sm text-muted-foreground">
-            可挂载多个套餐。每位成员分别获得每种套餐，各自计算用量和有效期。
-          </p>
-          <ul v-if="linked.length" class="divide-y rounded-md border px-3">
-            <li v-for="id in linked" :key="id" class="flex items-center gap-2 py-2">
-              <Layers class="size-4 shrink-0 text-muted-foreground" />
-              <span class="min-w-0 flex-1">{{ plans.find(p => p.id === id)?.name ?? id }}</span>
+          </SettingGroup>
+        </template>
+
+        <template #plans>
+          <SettingGroup title="组内订阅" description="可挂载多个套餐。每位成员分别获得每种套餐，各自计算用量和有效期。">
+            <EmptyState v-if="!linked.length" :icon="Layers" title="还没有挂载套餐" description="在下方选择套餐，预览影响后挂载。" />
+            <div v-for="id in linked" :key="id" class="flex items-center gap-3 px-6 py-3 text-sm">
+              <Layers class="text-muted-foreground size-4 shrink-0" />
+              <span class="min-w-0 flex-1 font-medium">{{ plans.find(p => p.id === id)?.name ?? id }}</span>
               <Button size="sm" variant="ghost" :disabled="busy" @click="run(() => previewRemoval(id))">
-                <Unlink /> 解除
+                <Unlink />
+                解除
               </Button>
-            </li>
-          </ul>
-          <Select v-if="availablePlans.length" :model-value="attaching ? planId : ''" :disabled="busy" @update:model-value="v => {planId=String(v); adopt=false}">
-            <SelectTrigger aria-label="选择福利套餐">
-              <SelectValue placeholder="选择要添加的套餐" />
-            </SelectTrigger><SelectContent>
-              <SelectItem v-for="p in availablePlans" :key="p.id" :value="p.id">
-                {{ p.name }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <div v-if="canAdopt" class="flex items-center gap-2">
-            <Switch id="adopt" v-model="adopt" :disabled="busy" /><Label for="adopt">接管同款有效的管理员赠送订阅，保留用量和到期时间</Label>
-          </div>
-          <p v-if="impact" role="status" class="text-sm">
-            {{ attaching ? `共 ${impact.members} 位成员，新开 ${impact.created} 份，接管 ${impact.adopted} 份，已有组订阅 ${impact.restored} 份。` : `将为本组解除「${plan?.name ?? planId}」，当前组成员 ${impact.members} 人。` }}
-          </p>
-          <Button v-if="impact" :variant="attaching ? 'default' : 'destructive'" :disabled="busy" @click="run(() => updatePlan(false))">
-            {{ attaching ? '确认挂载' : '确认解除' }}
-          </Button>
-          <Button v-else-if="planId" variant="outline" :disabled="busy" @click="run(() => updatePlan(true))">
-            {{ attaching ? '预览挂载影响' : '预览解除影响' }}
-          </Button>
-          <Button v-if="impact" variant="ghost" :disabled="busy" @click="planId=''">
-            取消
-          </Button>
-        </section>
-        <section class="space-y-3 border-t pt-4">
-          <h3 class="font-semibold">
-            每月钱包赠金
-          </h3>
-          <Label for="monthly-credit">每位成员的赠金金额（站内余额）</Label>
-          <Input id="monthly-credit" v-model="monthlyCredit" inputmode="decimal" :disabled="busy" />
-          <p class="text-sm text-muted-foreground">
-            保存后自动发至符合资格的成员钱包，月中入组也可领当月全额。按北京时间每个自然月发一次，已到账金额保留。设为 0 可停止后续发放。
-          </p>
-          <Button variant="outline" :disabled="busy || monthlyCredit === savedCredit || !monthlyCredit.trim()" @click="run(saveCredit)">
-            保存每月赠金
-          </Button>
-        </section>
-      </template>
+            </div>
+            <SettingRow v-if="availablePlans.length" label="添加套餐" for="welfare-plan">
+              <Select :model-value="attaching ? planId : ''" :disabled="busy" @update:model-value="v => { planId = String(v); adopt = false }">
+                <SelectTrigger id="welfare-plan" class="w-full">
+                  <SelectValue placeholder="选择要添加的套餐" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="p in availablePlans" :key="p.id" :value="p.id">
+                    {{ p.name }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </SettingRow>
+            <SettingRow v-if="canAdopt" layout="switch" label="接管管理员赠送的同款订阅" for="adopt" description="只接管仍然有效的订阅，保留用量和到期时间。">
+              <Switch id="adopt" v-model="adopt" :disabled="busy" />
+            </SettingRow>
+            <template v-if="planId" #footer>
+              <p v-if="impact" role="status" class="mr-auto text-sm">
+                {{ attaching ? `共 ${impact.members} 位成员，新开 ${impact.created} 份，接管 ${impact.adopted} 份，已有组订阅 ${impact.restored} 份。` : `将为本组解除「${plan?.name ?? planId}」，当前组成员 ${impact.members} 人。` }}
+              </p>
+              <Button v-if="impact" size="sm" variant="ghost" :disabled="busy" @click="planId = ''">
+                取消
+              </Button>
+              <Button v-if="impact" size="sm" :variant="attaching ? 'default' : 'destructive'" :disabled="busy" @click="run(() => updatePlan(false))">
+                {{ attaching ? '确认挂载' : '确认解除' }}
+              </Button>
+              <Button v-else size="sm" variant="outline" :disabled="busy" @click="run(() => updatePlan(true))">
+                {{ attaching ? '预览挂载影响' : '预览解除影响' }}
+              </Button>
+            </template>
+          </SettingGroup>
+        </template>
+
+        <template #credit>
+          <SettingGroup title="每月钱包赠金" description="保存后自动发至符合资格的成员钱包，月中入组也可领当月全额。按北京时间每个自然月发一次，已到账金额保留。">
+            <SettingRow label="每位成员的赠金金额" for="monthly-credit" description="站内余额。设为 0 可停止后续发放。">
+              <UnitInput id="monthly-credit" v-model="monthlyCredit" inputmode="decimal" :prefix="currency?.symbol" :disabled="busy" />
+            </SettingRow>
+            <template #footer>
+              <Button size="sm" :disabled="busy || monthlyCredit === savedCredit || !monthlyCredit.trim()" @click="run(saveCredit)">
+                <Save />
+                保存每月赠金
+              </Button>
+            </template>
+          </SettingGroup>
+        </template>
+      </SectionTabs>
     </DialogScrollContent>
   </Dialog>
 </template>

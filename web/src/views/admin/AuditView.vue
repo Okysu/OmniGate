@@ -220,11 +220,11 @@ function prettyJson(value: unknown): string {
                     <span v-else class="text-muted-foreground">系统</span>
                   </TableCell>
                   <TableCell>
-                    <button type="button" :title="`仅看此操作：${log.action}`" @click="filterByAction(log.action)">
-                      <Badge variant="outline" class="font-mono">
+                    <Badge as-child variant="outline" class="hover:bg-muted cursor-pointer font-mono">
+                      <button type="button" :title="`仅看此操作：${log.action}`" @click="filterByAction(log.action)">
                         {{ log.action }}
-                      </Badge>
-                    </button>
+                      </button>
+                    </Badge>
                   </TableCell>
                   <TableCell class="max-w-64">
                     <span class="text-muted-foreground">{{ log.resourceType }}</span>

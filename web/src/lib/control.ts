@@ -202,3 +202,5 @@ export const controlApi = {
   applyReview: (id: string, token: string, threshold?: number) => api.post<Pick<ControlEvent, 'reviewProbability' | 'reviewThreshold' | 'effectiveHit' | 'reviewedAt'>>(`/api/admin/control/events/${encodeURIComponent(id)}/apply-review`, { token, threshold }),
 }
 export function controlLines(value: string): string[] { return value.split('\n').map(s => s.trim()).filter(Boolean) }
+
+export const controlActions: Record<ControlRule['action'], string> = { audit: '仅审计', block: '拦截请求', notify: '通知用户', ban: '自动封禁账号', review_ban: '累计复审封禁' }

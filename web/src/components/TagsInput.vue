@@ -1,14 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { X } from '@lucide/vue'
-import { Badge } from '@/components/ui/badge'
-import { Input } from '@/components/ui/input'
+import { TagsInput, TagsInputInput, TagsInputItem, TagsInputItemDelete, TagsInputItemText } from '@/components/ui/tags-input'
 import { normalizeTags, parseTags } from '@/lib/modelInfoForm'
 
 /**
  * Free-text tags: Enter, comma or paste adds; Backspace on an empty input removes the
- * last tag. Duplicates (case-insensitive) are dropped. Over-long tags stay visible and
- * are highlighted so the validation message has something to point at.
+ * last tag. Duplicates (case-insensitive) are dropped. Tags that do not pass stay
+ * visible and are highlighted so the validation message has something to point at.
  */
 const props = withDefaults(defineProps<{
   id?: string
@@ -16,67 +13,57 @@ const props = withDefaults(defineProps<{
   placeholder?: string
   /** Highlight tags longer than this. */
   maxLength?: number
-}>(), { id: undefined, invalid: false, placeholder: '输入后回车添加', maxLength: undefined })
+  /** Highlight tags this rejects. */
+  valid?: (tag: string) => boolean
+  /** Splits typed / pasted text into tags. */
+  parse?: (text: string) => string[]
+  /** What ends a tag while typing. */
+  delimiter?: RegExp
+}>(), {
+  id: undefined,
+  invalid: false,
+  placeholder: '输入后回车添加',
+  maxLength: undefined,
+  valid: undefined,
+  parse: parseTags,
+  delimiter: () => /[,，;；\n]/,
+})
 const model = defineModel<string[]>({ required: true })
-const draft = ref('')
 
-function commit() {
-  const add = parseTags(draft.value)
-  if (add.length)
-    model.value = normalizeTags([...model.value, ...add])
-  draft.value = ''
-}
-function onKeydown(e: KeyboardEvent) {
-  if (e.isComposing)
-    return
-  if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
-    e.preventDefault()
-    commit()
-  }
-  else if (e.key === 'Backspace' && draft.value === '' && model.value.length) {
-    model.value = model.value.slice(0, -1)
-  }
+function update(tags: unknown[]) {
+  model.value = normalizeTags(tags.flatMap(t => props.parse(String(t))))
 }
 function onPaste(e: ClipboardEvent) {
   const text = e.clipboardData?.getData('text') ?? ''
-  if (/[,，;；\n]/.test(text)) {
-    e.preventDefault()
-    draft.value += text
-    commit()
-  }
+  if (!/[\s,，;；]/.test(text.trim()))
+    return
+  const input = e.target as HTMLInputElement
+  const add = props.parse(input.value + text)
+  if (add.length < 2 && !props.delimiter.test(text))
+    return
+  e.preventDefault()
+  update([...model.value, ...add])
+  input.value = ''
 }
-function remove(t: string) {
-  model.value = model.value.filter(x => x !== t)
-}
-function tooLong(t: string) {
-  return props.maxLength !== undefined && t.length > props.maxLength
+function bad(t: string) {
+  return (props.maxLength !== undefined && t.length > props.maxLength) || (props.valid ? !props.valid(t) : false)
 }
 </script>
 
 <template>
-  <div class="border-input focus-within:border-ring focus-within:ring-ring/50 dark:bg-input/30 flex min-h-9 flex-wrap items-center gap-1.5 rounded-md border px-2 py-1.5 shadow-xs focus-within:ring-3" :class="invalid ? 'border-destructive' : ''">
-    <Badge
-      v-for="t in model"
-      :key="t"
-      variant="secondary"
-      class="h-6 max-w-full gap-1 pr-1"
-      :class="tooLong(t) ? 'bg-destructive/10 text-destructive' : ''"
-    >
-      <span class="truncate">{{ t }}</span>
-      <button type="button" class="hover:bg-foreground/10 rounded-sm p-0.5" :aria-label="`移除 ${t}`" @click="remove(t)">
-        <X class="size-3" />
-      </button>
-    </Badge>
-    <Input
-      :id="id"
-      v-model="draft"
-      class="h-6 min-w-32 flex-1 border-0 px-1 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
-      :placeholder="placeholder"
-      autocomplete="off"
-      :aria-invalid="invalid"
-      @keydown="onKeydown"
-      @paste="onPaste"
-      @blur="commit"
-    />
-  </div>
+  <TagsInput
+    :model-value="model"
+    :delimiter="delimiter"
+    add-on-blur
+    class="dark:bg-input/30 min-h-9 w-full gap-1.5"
+    :aria-invalid="invalid || undefined"
+    @update:model-value="update"
+    @keydown.enter.prevent
+  >
+    <TagsInputItem v-for="t in model" :key="t" :value="t" class="h-6 max-w-full" :class="bad(t) ? 'bg-destructive/10 text-destructive' : ''">
+      <TagsInputItemText class="truncate" />
+      <TagsInputItemDelete :aria-label="`移除 ${t}`" />
+    </TagsInputItem>
+    <TagsInputInput :id="id" class="min-w-32" :placeholder="placeholder" autocomplete="off" :aria-invalid="invalid || undefined" @paste="onPaste" />
+  </TagsInput>
 </template>

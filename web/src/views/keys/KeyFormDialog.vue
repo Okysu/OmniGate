@@ -3,6 +3,7 @@ import type { MultiSelectOption } from '@/components/MultiSelect.vue'
 import type { CompatMode, GatewayKey, KeyCreated, KeyPatch, KeyPolicy, KeyQuotaOverflow, QuotaOverflow, SpendWindow } from '@/lib/types'
 import { computed, reactive, ref, watch } from 'vue'
 import { Loader2 } from '@lucide/vue'
+import ChoiceCards from '@/components/ChoiceCards.vue'
 import FormField from '@/components/FormField.vue'
 import MultiSelect from '@/components/MultiSelect.vue'
 import { Button } from '@/components/ui/button'
@@ -178,6 +179,7 @@ async function submit() {
 
 const minLocal = computed(() => toLocalInput(new Date()))
 const COMPAT_MODES: CompatMode[] = ['strict', 'lenient']
+const compatOptions = COMPAT_MODES.map(m => ({ value: m, title: COMPAT_MODE_LABELS[m], description: COMPAT_MODE_DESCRIPTIONS[m] }))
 </script>
 
 <template>
@@ -218,19 +220,7 @@ const COMPAT_MODES: CompatMode[] = ['strict', 'lenient']
 
         <div class="space-y-2">
           <Label>跨协议兼容模式</Label>
-          <div class="grid gap-2 sm:grid-cols-2">
-            <label
-              v-for="m in COMPAT_MODES"
-              :key="m"
-              class="hover:bg-muted/50 flex cursor-pointer gap-2 rounded-lg border p-3 text-sm has-checked:border-primary has-checked:bg-muted/50"
-            >
-              <input v-model="form.compatMode" type="radio" name="compat" :value="m" class="accent-primary mt-0.5">
-              <span class="space-y-1">
-                <span class="block font-medium">{{ COMPAT_MODE_LABELS[m] }}</span>
-                <span class="text-muted-foreground block text-xs">{{ COMPAT_MODE_DESCRIPTIONS[m] }}</span>
-              </span>
-            </label>
-          </div>
+          <ChoiceCards v-model="form.compatMode" class="sm:grid-cols-2" label="跨协议兼容模式" :options="compatOptions" />
           <p v-if="errors['policy.compatMode']" class="text-destructive text-xs">
             {{ errors['policy.compatMode'] }}
           </p>

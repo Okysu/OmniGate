@@ -4,6 +4,7 @@ import type { BillingMode, PriceFieldKey, PriceFormAmounts } from '@/lib/billing
 import type { Channel, Price, PriceInput, PriceKind } from '@/lib/types'
 import { computed, reactive, ref, watch } from 'vue'
 import { AudioLines, Binary, Image, Info, Loader2, SlidersHorizontal, Zap } from '@lucide/vue'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { toast } from 'vue-sonner'
 import FormField from '@/components/FormField.vue'
 import SuggestInput from '@/components/SuggestInput.vue'
@@ -336,20 +337,20 @@ function setKind(v: unknown) {
           <legend class="mb-2 text-sm font-medium">
             计费方式
           </legend>
-          <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <RadioGroup v-model="mode" aria-label="计费方式" class="grid grid-cols-2 gap-2 sm:grid-cols-5">
             <label
               v-for="m in BILLING_MODES"
               :key="m"
-              class="hover:bg-muted/50 has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:focus-visible]:ring-ring/50 relative flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-lg border px-2 py-2.5 text-center transition-colors has-[:checked]:ring-1 has-[:checked]:ring-primary has-[:focus-visible]:ring-3"
+              class="hover:bg-muted/50 has-data-checked:border-action has-data-checked:bg-action/5 has-[:focus-visible]:ring-ring/50 relative flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-lg border px-2 py-2.5 text-center transition-colors has-data-checked:ring-action has-data-checked:ring-1 has-[:focus-visible]:ring-3"
               :class="m === 'custom' ? 'col-span-2 sm:col-span-1' : ''"
               :data-mode="m"
             >
-              <input v-model="mode" type="radio" name="pr-mode" :value="m" class="sr-only">
-              <component :is="MODE_ICONS[m]" class="size-4" :class="mode === m ? 'text-primary' : 'text-muted-foreground'" aria-hidden="true" />
+              <RadioGroupItem :value="m" class="sr-only" :aria-label="BILLING_MODE_META[m].label" />
+              <component :is="MODE_ICONS[m]" class="size-4" :class="mode === m ? 'text-action' : 'text-muted-foreground'" aria-hidden="true" />
               <span class="text-sm leading-tight font-medium whitespace-nowrap">{{ BILLING_MODE_META[m].label }}</span>
               <span class="text-muted-foreground text-[11px] leading-tight whitespace-nowrap">{{ MODE_UNITS[m] }}</span>
             </label>
-          </div>
+          </RadioGroup>
           <p class="text-muted-foreground text-xs" data-testid="billing-mode-description">
             {{ BILLING_MODE_META[mode].description }}
           </p>

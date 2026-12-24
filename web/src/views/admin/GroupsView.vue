@@ -161,9 +161,9 @@ const defaultName = computed(() => store.defaultGroup?.name ?? '默认')
                 <TableCell>
                   <div class="flex max-w-72 min-w-36 flex-col gap-0.5">
                     <div class="flex min-w-0 items-center gap-1.5">
-                      <button v-if="canWrite" type="button" class="hover:text-primary truncate text-left font-medium hover:underline" @click="openEdit(g)">
-                        {{ g.name }}
-                      </button>
+                      <Button v-if="canWrite" type="button" variant="link" class="text-foreground hover:text-action h-auto max-w-full justify-start p-0" @click="openEdit(g)">
+                        <span class="truncate">{{ g.name }}</span>
+                      </Button>
                       <span v-else class="truncate font-medium">{{ g.name }}</span>
                       <Badge v-if="g.isDefault" variant="secondary" class="h-4 shrink-0 px-1.5 text-[10px]" title="新用户加入此分组；不能删除" data-testid="default-badge">
                         默认

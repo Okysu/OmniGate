@@ -445,9 +445,9 @@ function planLabel(id: string): string {
                   />
                 </TableCell>
                 <TableCell class="max-w-56">
-                  <button type="button" class="hover:text-primary block max-w-full truncate text-left font-medium hover:underline" :title="`只看 ${s.user.displayName} 的订阅`" @click="filterUser(s)">
-                    {{ s.user.displayName }}
-                  </button>
+                  <Button type="button" variant="link" class="text-foreground hover:text-action h-auto max-w-full justify-start p-0" :title="`只看 ${s.user.displayName} 的订阅`" @click="filterUser(s)">
+                    <span class="truncate">{{ s.user.displayName }}</span>
+                  </Button>
                   <p class="text-muted-foreground truncate text-xs" :title="s.plan.name">
                     {{ s.plan.name }}
                   </p>

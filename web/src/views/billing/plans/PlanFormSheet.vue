@@ -2,15 +2,21 @@
 import type { PlanFormState, PlanPresetKey } from '@/lib/planForm'
 import type { Plan } from '@/lib/types'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { CircleAlert, Loader2, Plus, RefreshCw, Sparkles } from '@lucide/vue'
+import { Boxes, CircleAlert, Gauge, Loader2, Plus, RefreshCw, Settings2, Sparkles, Users } from '@lucide/vue'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { FieldError } from '@/components/ui/field'
+import { Badge } from '@/components/ui/badge'
+import UnitInput from '@/components/UnitInput.vue'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import SettingRow from '@/components/settings/SettingRow.vue'
+import SettingGroup from '@/components/settings/SettingGroup.vue'
+import SectionTabs from '@/components/settings/SectionTabs.vue'
+import type { SectionTab } from '@/components/settings/SectionTabs.vue'
 import { toast } from 'vue-sonner'
-import FormField from '@/components/FormField.vue'
 import MultiSelect from '@/components/MultiSelect.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
@@ -47,6 +53,7 @@ const syncRules = ref(false)
 const syncWeights = ref(false)
 
 function reset(p: Plan | null) {
+  tab.value = 'basic'
   current.value = p
   syncModels.value = false
   syncLimits.value = false
@@ -92,6 +99,8 @@ function setDurationUnit(v: unknown) {
 }
 
 // ---------- rules ----------
+/** Uid of the rule just added, shown expanded. */
+const freshRule = ref<number | null>(null)
 function takenIds(uid: number): string[] {
   return form.rules.filter(r => r.uid !== uid).map(r => r.id.trim())
 }
@@ -110,7 +119,9 @@ function clearRuleErrors() {
 function addRule() {
   if (form.rules.length >= MAX_RULES)
     return
-  form.rules.push(emptyRuleForm(form.rules.map(r => r.id.trim())))
+  const rule = emptyRuleForm(form.rules.map(r => r.id.trim()))
+  freshRule.value = rule.uid
+  form.rules.push(rule)
 }
 function removeRule(i: number) {
   form.rules.splice(i, 1)
@@ -145,9 +156,27 @@ const otherErrors = computed(() => Object.entries(errors.value).filter(([k]) => 
   return !(m && m.index < form.rules.length)
 }))
 
+type Tab = 'basic' | 'models' | 'rules' | 'sync'
+const tab = ref<Tab>('basic')
+const tabs = computed<SectionTab<Tab>[]>(() => {
+  const keys = Object.keys(errors.value)
+  const mark = (bad: boolean) => (bad ? 'error' as const : null)
+  const sync = syncModels.value || syncLimits.value || syncRules.value || syncWeights.value
+  return [
+    { value: 'basic', label: '基本信息', icon: Settings2, mark: mark(keys.some(k => KNOWN.has(k) && k !== 'models' && k !== 'rules')) },
+    { value: 'models', label: '覆盖模型', icon: Boxes, mark: mark(keys.includes('models')) },
+    { value: 'rules', label: '配额规则', icon: Gauge, mark: mark(keys.some(k => k === 'rules' || ruleErrorKey(k))) },
+    ...(isEdit.value ? [{ value: 'sync' as const, label: '已有订阅', icon: Users, mark: sync ? 'dirty' as const : null }] : []),
+  ]
+})
+
 function revealFirstError() {
+  if (!tabs.value.find(t => t.value === tab.value)?.mark)
+    tab.value = tabs.value.find(t => t.mark)?.value ?? tab.value
   void nextTick(() => {
-    document.querySelector('#plan-form [role=alert]')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    Array.from(document.querySelectorAll<HTMLElement>('#plan-form [role=alert]'))
+      .find(el => el.offsetParent !== null)
+      ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   })
 }
 
@@ -212,7 +241,7 @@ async function reloadLatest() {
 
 <template>
   <Sheet v-model:open="open">
-    <SheetContent class="w-full gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[90vw] data-[side=right]:xl:max-w-6xl" @interact-outside="(e: Event) => saving && e.preventDefault()">
+    <SheetContent class="w-full gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[90vw] data-[side=right]:lg:max-w-5xl" @interact-outside="(e: Event) => saving && e.preventDefault()">
       <SheetHeader class="border-b">
         <SheetTitle>{{ isEdit ? `编辑套餐：${current?.name}` : '新建套餐' }}</SheetTitle>
         <SheetDescription>
@@ -220,191 +249,146 @@ async function reloadLatest() {
         </SheetDescription>
       </SheetHeader>
 
-      <form id="plan-form" class="flex-1 space-y-6 overflow-y-auto p-4" novalidate @submit.prevent="submit">
-        <div v-if="conflict" class="border-destructive/40 bg-destructive/5 space-y-2 rounded-lg border p-3 text-sm" role="alert">
-          <p class="text-destructive flex items-center gap-1.5 font-medium">
-            <CircleAlert class="size-4" />
-            该套餐已被他人修改
-          </p>
-          <p class="text-muted-foreground">
-            你的修改尚未保存。加载最新数据会丢弃当前表单中的修改。
-          </p>
-          <Button type="button" variant="outline" size="sm" :disabled="reloading" @click="reloadLatest">
-            <RefreshCw :class="reloading ? 'animate-spin' : ''" />
-            加载最新数据
-          </Button>
-        </div>
-
-        <!-- 基本信息 -->
-        <section class="space-y-4">
-          <h3 class="text-sm font-semibold">
-            基本信息
-          </h3>
-          <div class="grid gap-4 xl:grid-cols-2">
-            <div class="space-y-4">
-              <FormField label="名称" for="plan-name" required :error="errors.name">
-                <Input id="plan-name" v-model="form.name" maxlength="100" placeholder="例如：Pro 月度套餐" :aria-invalid="!!errors.name" />
-              </FormField>
-              <FormField label="描述" for="plan-desc" :error="errors.description" hint="展示在用户的套餐购买页中，最多 2000 字。">
-                <Textarea id="plan-desc" v-model="form.description" rows="3" maxlength="2000" placeholder="套餐包含的内容与适用场景" :aria-invalid="!!errors.description" />
-              </FormField>
-            </div>
-            <div class="space-y-4">
-              <div class="grid gap-4 sm:grid-cols-2">
-                <FormField :label="`售价（${currency?.code ?? '结算币种'}）`" for="plan-price" :error="errors.listPrice" hint="售价：用户用余额购买 / 续费的价格（升级时从现在起开始新周期，旧套餐剩余天数按价值抵扣）；留空或 0 表示不可购买，仅能通过兑换码或管理员开通。">
-                  <div class="relative">
-                    <span class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-sm">{{ currency?.symbol ?? '' }}</span>
-                    <Input id="plan-price" v-model="form.listPrice" inputmode="decimal" placeholder="可选" class="pl-7 font-mono tabular-nums" :aria-invalid="!!errors.listPrice" />
-                  </div>
-                </FormField>
-                <FormField label="每份有效期" for="plan-duration" required :error="errors.duration" hint="开通 N 份即 N × 有效期；1 小时到 366 天。">
-                  <div class="flex gap-2">
-                    <Input id="plan-duration" v-model="form.durationN" type="number" min="1" step="1" class="min-w-16 tabular-nums" :aria-invalid="!!errors.duration" />
-                    <Select :model-value="form.durationUnit" @update:model-value="setDurationUnit">
-                      <SelectTrigger class="w-24 shrink-0" aria-label="有效期单位">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem v-for="u in DURATION_UNITS" :key="u.v" :value="u.v">
-                          {{ u.label }}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </FormField>
-              </div>
-              <FormField label="剩余库存" for="plan-stock" :error="errors.stock" hint="-1 表示不限量；0 为售罄。购买或活动领取成功后扣减库存。">
-                <Input id="plan-stock" v-model="form.stock" type="number" min="-1" step="1" />
-              </FormField>
-              <div class="flex items-center justify-between gap-4 rounded-lg border p-3">
-                <div>
-                  <Label for="plan-hidden">仅用于活动</Label><p class="text-muted-foreground text-xs">
-                    隐藏于正式购买页，用户只能通过活动领取或购买。
-                  </p>
-                </div>
-                <Switch id="plan-hidden" v-model="form.hidden" :disabled="props.activity" />
-              </div>
-              <FormField label="分组" for="plan-group" :error="errors.group" hint="同一分组内的套餐可以互相补差价升级，不同分组之间不能（例如「GPT」与「国模」）。购买页按分组展示；留空为未分组。">
-                <Input id="plan-group" v-model="form.group" maxlength="50" placeholder="例如 GPT" :aria-invalid="!!errors.group" />
-              </FormField>
-              <div class="flex items-start justify-between gap-4 rounded-lg border p-3">
-                <div class="space-y-1">
-                  <Label for="plan-stackable">可叠加</Label>
-                  <p class="text-muted-foreground text-xs">
-                    <template v-if="form.stackable">
-                      开启：每次开通（余额购买、兑换或管理员开通）都会生成一份新的独立订阅，额度相互叠加。
-                    </template>
-                    <template v-else>
-                      关闭：用户已有该套餐的有效订阅时，再次开通（含余额续费）只会延长现有订阅的到期时间，额度不叠加；用户也可以从其他套餐补差价升级到该套餐。
-                    </template>
-                  </p>
-                </div>
-                <Switch id="plan-stackable" v-model="form.stackable" :disabled="props.activity" />
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <Separator />
-
-        <!-- 覆盖模型 -->
-        <section class="space-y-3">
-          <h3 class="text-sm font-semibold">
-            覆盖模型
-          </h3>
-          <FormField for="plan-models" :error="errors.models" hint="订阅只覆盖这些逻辑模型的请求；留空表示全部模型。未覆盖的模型照常从钱包扣费。可输入列表外的模型名。">
-            <MultiSelect id="plan-models" v-model="form.models" :options="planModelOptions" :loading="modelsLoading" allow-custom empty-label="全部模型" placeholder="搜索或输入模型名" />
-          </FormField>
-          <div v-if="isEdit" class="flex items-start justify-between gap-4 rounded-lg border p-3" data-testid="plan-sync-models">
-            <div class="space-y-1">
-              <Label for="plan-sync-models">同时更新已开通的有效订阅</Label>
-              <p class="text-muted-foreground text-xs">
-                开启后，这个套餐现有的有效订阅也改用新的模型列表（例如新加的模型老用户也能用）；配额规则不变。不开启则只影响之后的新订阅。
-              </p>
-            </div>
-            <Switch id="plan-sync-models" v-model="syncModels" />
-          </div>
-        </section>
-
-        <Separator />
-
-        <!-- 配额规则 -->
-        <section class="space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold">
-              配额规则
-              <span class="text-muted-foreground font-normal">（{{ form.rules.length }} / {{ MAX_RULES }}）</span>
-            </h3>
-          </div>
-          <p class="text-muted-foreground text-xs">
-            所有适用规则都未超限时，请求才使用套餐额度（不扣钱包）。规则按其计量与窗口独立统计；失败的请求不计入。额度用完后是阻断（429）还是改用钱包按量计费，由用户在「钱包与订阅」中自行设置（默认阻断），API Key 也可单独覆盖。
-          </p>
-          <div v-if="isEdit" class="flex items-start justify-between gap-4 rounded-lg border p-3">
-            <div class="space-y-1">
-              <Label for="plan-sync-rules">为已有订阅补充新增额度规则</Label>
-              <p class="text-muted-foreground text-xs">
-                按规则 ID 补入有效订阅缺少的规则，保留原有规则、已用额度、刷新时间与有效期。新增规则从同步后开始计量，不追溯历史；重复同步不会清零。新增模型时请同时开启模型同步。
-              </p>
-            </div>
-            <Switch id="plan-sync-rules" v-model="syncRules" />
-          </div>
-          <div v-if="isEdit" class="flex items-start justify-between gap-4 rounded-lg border p-3" data-testid="plan-sync-limits">
-            <div class="space-y-1">
-              <Label for="plan-sync-limits">同步已有订阅的额度上限</Label>
-              <p class="text-muted-foreground text-xs">
-                将同 ID、同计量和窗口规则的上限同步给该套餐现有的有效订阅，保留已用量、刷新时间和到期时间。可用于已下架的老套餐。
-              </p>
-            </div>
-            <Switch id="plan-sync-limits" v-model="syncLimits" />
-          </div>
-          <div v-if="isEdit" class="flex items-center justify-between gap-4 rounded-lg border p-3">
-            <div class="space-y-1">
-              <Label for="plan-sync-weights">同步已有订阅的模型倍率</Label>
-              <p class="text-muted-foreground text-xs">
-                新倍率对有效订阅的后续用量生效，保留已用额度与到期时间。
-              </p>
-            </div>
-            <Switch id="plan-sync-weights" v-model="syncWeights" />
-          </div>
-          <div class="bg-muted/40 space-y-2 rounded-lg border border-dashed p-3">
-            <p class="flex items-center gap-1.5 text-xs font-medium">
-              <Sparkles class="size-3.5" />
-              预设（替换当前规则）
+      <form id="plan-form" class="bg-muted/30 flex-1 space-y-6 overflow-y-auto p-4 [--section-top:0px] sm:p-6" novalidate @submit.prevent="submit">
+        <Alert v-if="conflict" variant="destructive">
+          <CircleAlert />
+          <AlertTitle>该套餐已被他人修改</AlertTitle>
+          <AlertDescription>你的修改尚未保存。加载最新数据会丢弃当前表单中的修改。</AlertDescription>
+          <AlertAction>
+            <Button type="button" variant="outline" size="sm" :disabled="reloading" @click="reloadLatest">
+              <RefreshCw :class="reloading ? 'animate-spin' : ''" />
+              加载最新数据
+            </Button>
+          </AlertAction>
+        </Alert>
+        <Alert v-if="otherErrors.length" variant="destructive">
+          <CircleAlert />
+          <AlertDescription>
+            <p v-for="[k, v] in otherErrors" :key="k">
+              {{ k }}：{{ v }}
             </p>
-            <div class="flex flex-wrap gap-2">
-              <Button v-for="p in PLAN_PRESETS" :key="p.key" type="button" variant="outline" size="sm" class="h-auto min-h-8 py-1.5 text-left whitespace-normal" :title="p.description" @click="applyPreset(p.key)">
-                {{ p.label }}
-              </Button>
-            </div>
-          </div>
-          <p v-if="errors.rules" class="text-destructive text-xs" role="alert">
-            {{ errors.rules }}
-          </p>
-          <div class="space-y-3">
-            <RuleEditor
-              v-for="(r, i) in form.rules"
-              :key="r.uid"
-              v-model:rule="form.rules[i]!"
-              :index="i"
-              :errors="ruleErrors(i)"
-              :taken-ids="takenIds(r.uid)"
-              :model-options="ruleModelOptions"
-              :weight-model-options="weightModelOptions"
-              :can-remove="form.rules.length > 1"
-              @remove="removeRule(i)"
-            />
-          </div>
-          <Button type="button" variant="outline" size="sm" :disabled="form.rules.length >= MAX_RULES" @click="addRule">
-            <Plus />
-            添加规则
-          </Button>
-        </section>
+          </AlertDescription>
+        </Alert>
 
-        <div v-if="otherErrors.length" class="text-destructive space-y-1 text-xs" role="alert">
-          <p v-for="[k, v] in otherErrors" :key="k">
-            {{ k }}：{{ v }}
-          </p>
-        </div>
+        <SectionTabs v-model="tab" :sections="tabs" label="套餐设置分组">
+          <template #basic>
+            <SettingGroup title="展示" description="用户在购买页看到的内容。">
+              <SettingRow label="名称" for="plan-name" :error="errors.name">
+                <Input id="plan-name" v-model="form.name" maxlength="100" required placeholder="例如：Pro 月度套餐" :aria-invalid="!!errors.name" />
+              </SettingRow>
+              <SettingRow label="分组" for="plan-group" :error="errors.group" description="同一分组内的套餐可以互相补差价升级，不同分组之间不能（例如「GPT」与「国模」）。购买页按分组展示；留空为未分组。">
+                <Input id="plan-group" v-model="form.group" maxlength="50" placeholder="例如 GPT" :aria-invalid="!!errors.group" />
+              </SettingRow>
+              <SettingRow layout="stacked" label="描述" for="plan-desc" :error="errors.description" description="最多 2000 字。">
+                <Textarea id="plan-desc" v-model="form.description" rows="4" maxlength="2000" placeholder="套餐包含的内容与适用场景" :aria-invalid="!!errors.description" />
+              </SettingRow>
+            </SettingGroup>
+            <SettingGroup title="售卖">
+              <SettingRow label="售价" for="plan-price" :error="errors.listPrice" description="用户用余额购买或续费的价格。升级时从现在起开始新周期，旧套餐剩余天数按价值抵扣。留空或 0 表示不可购买，仅能通过兑换码或管理员开通。">
+                <UnitInput id="plan-price" v-model="form.listPrice" inputmode="decimal" placeholder="不可购买" :prefix="currency?.symbol" :suffix="currency?.code" :aria-invalid="!!errors.listPrice" />
+              </SettingRow>
+              <SettingRow label="每份有效期" for="plan-duration" :error="errors.duration" description="开通 N 份即 N × 有效期；1 小时到 366 天。">
+                <div class="flex gap-2">
+                  <Input id="plan-duration" v-model="form.durationN" type="number" min="1" step="1" required class="min-w-16 tabular-nums" :aria-invalid="!!errors.duration" />
+                  <Select :model-value="form.durationUnit" @update:model-value="setDurationUnit">
+                    <SelectTrigger class="w-24 shrink-0" aria-label="有效期单位">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="u in DURATION_UNITS" :key="u.v" :value="u.v">
+                        {{ u.label }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </SettingRow>
+              <SettingRow label="剩余库存" for="plan-stock" :error="errors.stock" description="-1 表示不限量；0 为售罄。购买或活动领取成功后扣减库存。">
+                <UnitInput id="plan-stock" v-model="form.stock" type="number" min="-1" step="1" suffix="份" :aria-invalid="!!errors.stock" />
+              </SettingRow>
+              <SettingRow layout="switch" label="可叠加" for="plan-stackable" :description="form.stackable ? '每次开通（余额购买、兑换或管理员开通）都会生成一份新的独立订阅，额度相互叠加。' : '用户已有该套餐的有效订阅时，再次开通（含余额续费）只会延长现有订阅的到期时间，额度不叠加；用户也可以从其他套餐补差价升级到该套餐。'">
+                <Switch id="plan-stackable" v-model="form.stackable" :disabled="props.activity" />
+              </SettingRow>
+              <SettingRow layout="switch" label="仅用于活动" for="plan-hidden" description="隐藏于正式购买页，用户只能通过活动领取或购买。">
+                <Switch id="plan-hidden" v-model="form.hidden" :disabled="props.activity" />
+              </SettingRow>
+            </SettingGroup>
+          </template>
+
+          <template #models>
+            <SettingGroup title="覆盖模型">
+              <SettingRow layout="stacked" label="模型" for="plan-models" :error="errors.models" description="订阅只覆盖这些逻辑模型的请求；留空表示全部模型。未覆盖的模型照常从钱包扣费。可输入列表外的模型名。">
+                <MultiSelect id="plan-models" v-model="form.models" :options="planModelOptions" :loading="modelsLoading" allow-custom empty-label="全部模型" placeholder="搜索或输入模型名" />
+              </SettingRow>
+            </SettingGroup>
+          </template>
+
+          <template #rules>
+            <SettingGroup description="所有适用规则都未超限时，请求才使用套餐额度（不扣钱包）。规则按其计量与窗口独立统计；失败的请求不计入。额度用完后是阻断（429）还是改用钱包按量计费，由用户在「钱包与订阅」中自行设置（默认阻断），API Key 也可单独覆盖。">
+              <template #title>
+                配额规则
+                <Badge variant="secondary" class="tabular-nums">
+                  {{ form.rules.length }} / {{ MAX_RULES }}
+                </Badge>
+              </template>
+              <template #action>
+                <DropdownMenu>
+                  <DropdownMenuTrigger as-child>
+                    <Button type="button" variant="outline" size="sm">
+                      <Sparkles />
+                      使用预设
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" class="w-80">
+                    <DropdownMenuLabel>预设会替换当前规则</DropdownMenuLabel>
+                    <DropdownMenuItem v-for="p in PLAN_PRESETS" :key="p.key" class="flex-col items-start gap-0.5" @select="applyPreset(p.key)">
+                      <span class="font-medium">{{ p.label }}</span>
+                      <span class="text-muted-foreground text-xs">{{ p.description }}</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </template>
+              <FieldError v-if="errors.rules" class="px-6 py-4">
+                {{ errors.rules }}
+              </FieldError>
+              <RuleEditor
+                v-for="(r, i) in form.rules"
+                :key="r.uid"
+                v-model:rule="form.rules[i]!"
+                :index="i"
+                :errors="ruleErrors(i)"
+                :taken-ids="takenIds(r.uid)"
+                :model-options="ruleModelOptions"
+                :weight-model-options="weightModelOptions"
+                :can-remove="form.rules.length > 1"
+                :default-open="r.uid === freshRule || (!isEdit && form.rules.length === 1)"
+                @remove="removeRule(i)"
+              />
+              <template #footer>
+                <Button type="button" variant="outline" size="sm" :disabled="form.rules.length >= MAX_RULES" @click="addRule">
+                  <Plus />
+                  添加规则
+                </Button>
+              </template>
+            </SettingGroup>
+          </template>
+
+          <template v-if="isEdit" #sync>
+            <SettingGroup title="同步到已有订阅" description="默认只影响之后的新订阅。开启的项目会在保存时更新这个套餐现有的有效订阅，已用额度、刷新时间和到期时间都会保留。">
+              <SettingRow layout="switch" label="模型列表" for="plan-sync-models" data-testid="plan-sync-models" description="现有的有效订阅也改用新的模型列表，例如新加的模型老用户也能用；配额规则不变。">
+                <Switch id="plan-sync-models" v-model="syncModels" />
+              </SettingRow>
+              <SettingRow layout="switch" label="补充新增的额度规则" for="plan-sync-rules" description="按规则 ID 补入有效订阅缺少的规则，保留原有规则。新增规则从同步后开始计量，不追溯历史；重复同步不会清零。新增模型时请同时开启模型列表同步。">
+                <Switch id="plan-sync-rules" v-model="syncRules" />
+              </SettingRow>
+              <SettingRow layout="switch" label="额度上限" for="plan-sync-limits" data-testid="plan-sync-limits" description="将同 ID、同计量和窗口规则的上限同步给有效订阅。可用于已下架的老套餐。">
+                <Switch id="plan-sync-limits" v-model="syncLimits" />
+              </SettingRow>
+              <SettingRow layout="switch" label="模型倍率" for="plan-sync-weights" description="新倍率对有效订阅的后续用量生效。">
+                <Switch id="plan-sync-weights" v-model="syncWeights" />
+              </SettingRow>
+            </SettingGroup>
+          </template>
+        </SectionTabs>
       </form>
 
       <SheetFooter class="border-t sm:flex-row sm:items-center sm:justify-end">

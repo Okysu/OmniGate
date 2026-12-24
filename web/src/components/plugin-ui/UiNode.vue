@@ -6,6 +6,7 @@ import type { ResultMap } from './bindings'
 import type { UiColumn, UiNode as UiNodeT } from '@/lib/types'
 import { computed } from 'vue'
 import { CircleAlert, CircleCheck, ExternalLink, Info, TriangleAlert } from '@lucide/vue'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { resolveBind, resolvePointer } from '@/lib/jsonPointer'
 import { formatUiValue } from '@/lib/pluginFormat'
@@ -147,27 +148,27 @@ const paragraphs = computed(() => (props.node.type === 'markdown' ? plainParagra
     <p v-if="node.label" class="mb-2 text-sm font-medium">
       {{ node.label }}
     </p>
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b">
-          <th v-for="col in columns" :key="col.key" class="text-muted-foreground h-8 px-2 text-left text-xs font-medium whitespace-nowrap">
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead v-for="col in columns" :key="col.key" class="text-muted-foreground h-8 px-2 text-left text-xs font-medium whitespace-nowrap">
             {{ col.label }}
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="(row, ri) in rows ?? []" :key="ri" class="border-b last:border-0">
-          <td v-for="col in columns" :key="col.key" class="px-2 py-1.5 align-top tabular-nums">
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <TableRow v-for="(row, ri) in rows ?? []" :key="ri">
+          <TableCell v-for="col in columns" :key="col.key" class="px-2 py-1.5 align-top tabular-nums">
             <UiValue :value="cell(row, col)" :format="col.format" :currency="rowCurrency(row)" />
-          </td>
-        </tr>
-        <tr v-if="!rows?.length">
-          <td :colspan="Math.max(1, columns.length)" class="text-muted-foreground px-2 py-3 text-center text-xs">
+          </TableCell>
+        </TableRow>
+        <TableRow v-if="!rows?.length">
+          <TableCell :colspan="Math.max(1, columns.length)" class="text-muted-foreground px-2 py-3 text-center text-xs">
             {{ rows ? '没有数据' : '—' }}
-          </td>
-        </tr>
-      </tbody>
-    </table>
+          </TableCell>
+        </TableRow>
+      </TableBody>
+    </Table>
   </div>
 
   <!-- progress -->

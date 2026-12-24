@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { UsageLevel } from '@/lib/quota'
 import { computed } from 'vue'
+import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
 
 const props = withDefaults(defineProps<{
@@ -16,22 +17,22 @@ const props = withDefaults(defineProps<{
 const pct = computed(() => Math.round(Math.min(1, Math.max(0, props.ratio)) * 1000) / 10)
 const fill = computed(() => {
   if (props.level === 'exceeded')
-    return 'bg-destructive'
+    return '*:data-[slot=progress-indicator]:bg-destructive'
   if (props.level === 'warn')
-    return 'bg-amber-500 dark:bg-amber-400'
-  return 'bg-primary'
+    return '*:data-[slot=progress-indicator]:bg-amber-500 dark:*:data-[slot=progress-indicator]:bg-amber-400'
+  return '*:data-[slot=progress-indicator]:bg-action'
 })
+const track = computed(() => ({
+  ok: 'bg-action/12',
+  warn: 'bg-amber-500/15',
+  exceeded: 'bg-destructive/12',
+}[props.level]))
 </script>
 
 <template>
-  <div
-    role="progressbar"
+  <Progress
+    :model-value="pct"
     :aria-label="label"
-    aria-valuemin="0"
-    aria-valuemax="100"
-    :aria-valuenow="pct"
-    :class="cn('bg-muted w-full overflow-hidden rounded-full', size === 'sm' ? 'h-1.5' : 'h-2', props.class)"
-  >
-    <div class="h-full rounded-full transition-[width] duration-300" :class="fill" :style="{ width: `${pct}%` }" />
-  </div>
+    :class="cn('*:data-[slot=progress-indicator]:rounded-full *:data-[slot=progress-indicator]:duration-300', track, fill, size === 'sm' ? 'h-1.5' : 'h-2', props.class)"
+  />
 </template>

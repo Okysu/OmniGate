@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import type { StatsSummary, Subscription, Wallet as WalletInfo } from '@/lib/types'
+import type { NormalizedLimits } from '@/lib/limits'
+import type { QuotaOverflow, StatsSummary, Subscription, Wallet as WalletInfo } from '@/lib/types'
 import { computed, onMounted, ref } from 'vue'
-import { Activity, ArrowRight, Boxes, CircleCheck, Coins, KeyRound, Package, ScrollText, Timer, Wallet } from '@lucide/vue'
+import { Activity, ArrowRight, Boxes, CircleCheck, Coins, KeyRound, ScrollText, Timer, Wallet } from '@lucide/vue'
 import WorkspacePanel from '@/components/WorkspacePanel.vue'
 import PageHeader from '@/components/PageHeader.vue'
-import QuotaBar from '@/components/quota/QuotaBar.vue'
+import AccountSummaryCard from '@/components/quota/AccountSummaryCard.vue'
 import AlertsSummaryCard from '@/components/notifications/AlertsSummaryCard.vue'
 import StatTile from '@/components/StatTile.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -16,7 +17,8 @@ import { useCurrency } from '@/composables/useCurrency'
 import { errorMessage } from '@/lib/api'
 import { billingApi, logsApi } from '@/lib/endpoints'
 import { formatCompact, formatDateTime, formatMs, formatNumber, formatPercent, ROLE_LABELS } from '@/lib/format'
-import { formatMeterAmount, meterUnit, mostUsedRule, resetInfo, ruleTitle, usageLevel } from '@/lib/quota'
+import { normalizeBillingLimits } from '@/lib/limits'
+import { isQuotaOverflow, sortSubscriptions } from '@/lib/quota'
 import { presetRange } from '@/lib/timeRange'
 import { useAuthStore } from '@/stores/auth'
 import { useSystemStore } from '@/stores/system'
@@ -58,17 +60,18 @@ async function loadWallet() {
   }
 }
 
-const subscriptions = ref<Subscription[]>([])
-async function loadSubscriptions() {
-  try {
-    subscriptions.value = (await billingApi.subscriptions()).items
-  }
-  catch {
-    // The tile is optional; the billing page shows the error.
-  }
+const subscriptions = ref<Subscription[] | null>(null)
+const limits = ref<NormalizedLimits | null>(null)
+const overflow = ref<QuotaOverflow | null>(null)
+// Optional parts of the account card; the billing page shows their errors.
+async function loadPlanUsage() {
+  await Promise.allSettled([
+    billingApi.subscriptions().then((r) => { subscriptions.value = sortSubscriptions(r.items) }),
+    billingApi.limits().then((r) => { limits.value = normalizeBillingLimits(r) }),
+    billingApi.preferences().then((r) => { overflow.value = isQuotaOverflow(r.quotaOverflow) ? r.quotaOverflow : null }),
+  ])
 }
-const activeSubs = computed(() => subscriptions.value.filter(s => s.status === 'active'))
-const topRule = computed(() => mostUsedRule(activeSubs.value))
+const activeSubs = computed(() => subscriptions.value?.filter(s => s.status === 'active') ?? null)
 
 onMounted(() => {
   void system.ensureLoaded()
@@ -76,7 +79,7 @@ onMounted(() => {
     void loadStats()
   if (canBilling.value) {
     void loadWallet()
-    void loadSubscriptions()
+    void loadPlanUsage()
   }
 })
 
@@ -110,7 +113,7 @@ const quickLinks = computed(() => [
     <WorkspacePanel />
 
     <!-- Quick command strip -->
-    <nav v-if="quickLinks.length" class="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="快捷入口">
+    <nav v-if="quickLinks.length" class="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="快捷入口">
       <RouterLink
         v-for="item in quickLinks"
         :key="item.to"
@@ -132,12 +135,14 @@ const quickLinks = computed(() => [
       </RouterLink>
     </nav>
 
-    <section v-if="canStats || canBilling" class="space-y-3">
+    <AccountSummaryCard v-if="canBilling" :wallet="wallet" :wallet-error="walletError" :subscriptions="activeSubs" :limits="limits" :overflow="overflow" />
+
+    <section v-if="canStats" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
         <h2 class="text-[15px] font-semibold tracking-tight">
           近 24 小时{{ auth.can('stats.all') ? '（全部用户）' : '' }}
         </h2>
-        <Button v-if="canStats" variant="ghost" size="sm" as-child>
+        <Button variant="ghost" size="sm" as-child>
           <RouterLink to="/console/stats?range=24h">
             查看统计
             <ArrowRight class="m-arrow" />
@@ -150,8 +155,8 @@ const quickLinks = computed(() => [
           重试
         </Button>
       </p>
-      <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <template v-if="canStats && !statsError">
+      <div v-if="!statsError" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <template v-if="canStats">
           <StatTile label="请求数" :icon="Activity" :value="formatNumber(totals?.requests)" :hint="totals ? `4xx 拒绝 ${formatNumber(totals.rejected ?? 0)} · 5xx 失败 ${formatNumber(totals.errors)}` : undefined" :loading="statsLoading && !totals" />
           <StatTile label="服务失败率" hint="仅统计 5xx，占全部请求的比例" :icon="CircleCheck" :value="totals && totals.requests > 0 ? formatPercent(totals.errors / totals.requests) : '—'" :loading="statsLoading && !totals" />
           <StatTile label="P95 延迟" :icon="Timer" :value="formatMs(totals?.latencyP95Ms)" :loading="statsLoading && !totals" />
@@ -163,33 +168,6 @@ const quickLinks = computed(() => [
             :loading="statsLoading && !totals"
           />
         </template>
-        <RouterLink v-if="canBilling" to="/console/billing" class="focus-visible:ring-ring block rounded-xl outline-none focus-visible:ring-2">
-          <StatTile
-            label="钱包可用余额"
-            :icon="Wallet"
-            :value="wallet ? money(wallet.available) : (walletError ? '加载失败' : '—')"
-            :title="walletError ?? undefined"
-            :hint="wallet ? `余额 ${money(wallet.balance)} · 预留 ${money(wallet.reserved)}` : undefined"
-            :loading="!wallet && !walletError"
-            class="m-card-lift h-full"
-          />
-        </RouterLink>
-        <RouterLink v-if="topRule" to="/console/billing" class="focus-visible:ring-ring block rounded-xl outline-none focus-visible:ring-2" aria-label="套餐额度，查看我的订阅">
-          <div class="m-card-lift surface-card-highlight bg-card text-card-foreground border-border flex h-full min-w-0 flex-col gap-2 rounded-xl border p-4 sm:p-5">
-            <div class="text-muted-foreground flex items-center justify-between gap-2 text-[13px] font-medium">
-              <span class="truncate">套餐额度{{ activeSubs.length > 1 ? `（${activeSubs.length} 个订阅）` : '' }}</span>
-              <Package class="text-muted-foreground/75 size-4 shrink-0" aria-hidden="true" />
-            </div>
-            <p class="truncate text-2xl leading-none font-semibold tracking-tight tabular-nums sm:text-[26px]" :class="topRule.rule.exceeded ? 'text-destructive' : ''" :title="`${topRule.subscription.plan.name} · ${ruleTitle(topRule.rule)}`">
-              {{ topRule.rule.window.kind === 'flow' ? `可用 ${money(topRule.rule.remaining)}` : topRule.rule.exceeded ? '已达上限' : `${Math.min(100, Math.round(topRule.ratio * 100))}%` }}
-            </p>
-            <QuotaBar :ratio="topRule.rule.window.kind === 'flow' ? 1 - topRule.ratio : topRule.ratio" :level="usageLevel(topRule.rule)" :label="ruleTitle(topRule.rule)" size="sm" />
-            <p class="text-muted-foreground truncate text-xs" :title="resetInfo(topRule.rule).absolute ?? undefined">
-              <span v-if="topRule.rule.window.kind === 'flow'">每小时恢复 {{ money(topRule.rule.window.perHour ?? '0') }} · 上限 {{ money(topRule.rule.limit) }}</span>
-              <span v-else>{{ ruleTitle(topRule.rule) }} {{ formatMeterAmount(topRule.rule.meter, topRule.rule.used, money) }} / {{ formatMeterAmount(topRule.rule.meter, topRule.rule.limit, money) }}{{ meterUnit(topRule.rule.meter, topRule.rule) ? ` ${meterUnit(topRule.rule.meter, topRule.rule)}` : '' }}</span> · {{ resetInfo(topRule.rule).text }}
-            </p>
-          </div>
-        </RouterLink>
       </div>
     </section>
 

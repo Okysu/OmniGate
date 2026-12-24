@@ -3,6 +3,7 @@ import type { CurrencyInfo } from '@/lib/money'
 import type { PlazaModel } from '@/lib/types'
 import { computed, ref, watch } from 'vue'
 import { Calculator, Check, Minus } from '@lucide/vue'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import CopyButton from '@/components/CopyButton.vue'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -302,257 +303,257 @@ const sampleCode = computed(() => (snippets.value ? snippets.value[sample.value]
 
         <ScrollArea class="min-h-0 flex-1">
           <div class="space-y-6 p-4 sm:p-6">
-          <!-- 简介 -->
-          <section class="space-y-2" aria-labelledby="pm-desc">
-            <h3 id="pm-desc" class="text-sm font-semibold">
-              简介
-            </h3>
-            <p v-if="m.description" class="text-muted-foreground text-sm leading-relaxed whitespace-pre-line">
-              {{ m.description }}
-            </p>
-            <p v-else class="text-muted-foreground text-sm">
-              暂无简介。
-            </p>
-            <div v-if="m.tags.length" class="flex flex-wrap gap-1">
-              <Badge v-for="t in m.tags" :key="t" variant="secondary" class="font-normal">
-                {{ t }}
-              </Badge>
-            </div>
-          </section>
-
-          <!-- 我的模型：来源与计费 -->
-          <section v-if="mine" class="space-y-2" aria-labelledby="pm-src">
-            <h3 id="pm-src" class="text-sm font-semibold">
-              渠道来源与计费
-            </h3>
-            <MyModelBadges :model="mine" />
-            <ol class="text-muted-foreground space-y-1 text-xs">
-              <li v-for="s in sourceEntries(mine)" :key="s.tier">
-                <span class="text-foreground font-medium">{{ s.label }}渠道 {{ s.count }} 个</span>
-                ：{{ s.tier === 'platform' ? '按平台价格计费，有效订阅时计入套餐额度' : '不计费，不计入套餐额度' }}
-              </li>
-            </ol>
-            <p v-if="mine.billing === 'free'" class="text-xs text-emerald-700 dark:text-emerald-400">
-              {{ freeBillingLabel(mine) }}<template v-if="mine.sources.platform > 0">
-                ；全部失败后回退到平台渠道时按下方价格计费。
-              </template>
-            </p>
-          </section>
-
-          <!-- 规格 -->
-          <section class="space-y-3" aria-labelledby="pm-spec">
-            <h3 id="pm-spec" class="text-sm font-semibold">
-              规格
-            </h3>
-            <dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div class="bg-muted/40 rounded-lg border p-3">
-                <dt class="text-muted-foreground text-xs">
-                  上下文长度
-                </dt>
-                <dd class="mt-1 font-semibold tabular-nums" :title="m.contextWindow ? `${m.contextWindow.toLocaleString('zh-CN')} tokens` : undefined">
-                  {{ formatTokenCount(m.contextWindow) }}
-                </dd>
-              </div>
-              <div class="bg-muted/40 rounded-lg border p-3">
-                <dt class="text-muted-foreground text-xs">
-                  最大输出
-                </dt>
-                <dd class="mt-1 font-semibold tabular-nums" :title="m.maxOutput ? `${m.maxOutput.toLocaleString('zh-CN')} tokens` : undefined">
-                  {{ formatTokenCount(m.maxOutput) }}
-                </dd>
-              </div>
-              <div class="bg-muted/40 col-span-2 rounded-lg border p-3">
-                <dt class="text-muted-foreground text-xs">
-                  能力
-                </dt>
-                <dd class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm">
-                  <span v-for="c in CAPABILITIES" :key="c.key" class="flex items-center gap-1" :class="m.capabilities[c.key] ? '' : 'text-muted-foreground/70'" :title="c.description">
-                    <Check v-if="m.capabilities[c.key]" class="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                    <Minus v-else class="size-3.5" aria-hidden="true" />
-                    {{ c.label }}<span class="sr-only">{{ m.capabilities[c.key] ? '：支持' : '：不支持' }}</span>
-                  </span>
-                </dd>
-              </div>
-            </dl>
-            <div v-if="protocols.length" class="flex flex-wrap items-center gap-1.5 text-xs">
-              <span class="text-muted-foreground">可用协议</span>
-              <Badge v-for="p in protocols" :key="p" variant="outline" class="font-mono text-[10px] font-normal" :title="PROTOCOL_DESCRIPTIONS[p] ?? p">
-                {{ PROTOCOL_LABELS[p] ?? p }}
-              </Badge>
-            </div>
-          </section>
-
-          <!-- 价格 -->
-          <section v-if="!platformPriced" class="space-y-2" aria-labelledby="pm-price">
-            <h3 id="pm-price" class="text-sm font-semibold">
-              价格
-            </h3>
-            <p class="bg-muted/40 text-muted-foreground rounded-lg border p-3 text-sm">
-              该模型只由你的自有 / 共享渠道提供，不经过平台渠道，<span class="text-foreground font-medium">不计费</span>。
-            </p>
-          </section>
-          <section v-else class="space-y-3" aria-labelledby="pm-price">
-            <div class="flex items-baseline justify-between gap-2">
-              <h3 id="pm-price" class="text-sm font-semibold">
-                {{ priceHeading }}
+            <!-- 简介 -->
+            <section class="space-y-2" aria-labelledby="pm-desc">
+              <h3 id="pm-desc" class="text-sm font-semibold">
+                简介
               </h3>
-              <span class="text-muted-foreground text-xs" data-testid="sheet-price-caption">{{ priceUnitCaption }}<template v-if="currency"> · {{ currency.code }}</template></span>
-            </div>
-            <p v-if="!m.price" class="bg-muted/40 text-muted-foreground rounded-lg border p-3 text-sm">
-              <span class="text-foreground font-medium">未定价</span>：平台未设置售价，调用不计费。
-            </p>
-            <div v-else class="overflow-hidden rounded-lg border" data-testid="sheet-price-table" :data-mode="summary?.mode" :data-tiers="tiers.length">
-              <table class="w-full text-sm">
-                <thead v-if="tierColumns.length" class="bg-muted/40 text-muted-foreground text-xs">
-                  <tr class="border-b">
-                    <th scope="col" class="px-3 py-1.5 text-left font-normal">
-                      输入 + 缓存 token
-                    </th>
-                    <th v-for="(c, j) in tierColumns" :key="c" scope="col" class="px-3 py-1.5 text-right font-medium whitespace-nowrap" :class="j > 0 ? 'text-indigo-700 dark:text-indigo-300' : ''" data-testid="tier-column">
-                      {{ c }}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="r in allPriceRows" :key="r.key" class="border-b last:border-0" :data-price="r.key">
-                    <th scope="row" class="px-3 py-2 text-left font-normal">
-                      {{ r.label }}
-                      <span class="text-muted-foreground ml-1 hidden text-xs sm:inline">{{ r.hint }}</span>
-                    </th>
-                    <template v-if="tierColumns.length && r.tierKey">
-                      <td v-for="(c, j) in tierColumns" :key="c" class="px-3 py-2 text-right font-medium whitespace-nowrap tabular-nums" :data-tier-col="j">
-                        <span v-if="tierCell(r, j).value == null" class="text-muted-foreground font-normal">{{ r.fallback }}</span>
-                        <template v-else>
-                          <s v-if="tierCell(r, j).base != null && tierCell(r, j).base !== tierCell(r, j).value" class="text-muted-foreground mr-1.5 text-xs font-normal" title="分组倍率前的原价" data-testid="base-price">{{ money(tierCell(r, j).base) }}</s>
-                          {{ money(tierCell(r, j).value) }}
-                        </template>
-                      </td>
-                    </template>
-                    <td v-else class="px-3 py-2 text-right font-medium whitespace-nowrap tabular-nums" :colspan="tierColumns.length || undefined" :title="r.value == null ? '未设置' : undefined">
-                      <span v-if="r.value == null" class="text-muted-foreground font-normal">{{ r.fallback }}</span>
-                      <template v-else>
-                        <s v-if="r.base != null && r.base !== r.value" class="text-muted-foreground mr-1.5 text-xs font-normal" title="分组倍率前的原价" data-testid="base-price">{{ money(r.base) }}</s>
-                        {{ money(r.value) }}<span v-if="r.unit" class="text-muted-foreground text-xs font-normal"> / {{ r.unit }}</span>
-                      </template>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <p v-if="tierColumns.length" class="text-muted-foreground text-xs" data-testid="sheet-tier-line">
-              阶梯价格：按每次请求的输入 + 缓存 token 总数选档，超过阈值时整次请求的全部 token 按该档单价计费。
-            </p>
-            <p v-if="groupLine" class="text-muted-foreground text-xs" data-testid="sheet-group-line">
-              {{ groupLine }}
-            </p>
-            <ScheduleNote :price="m.price" />
-            <TierNote v-if="!tierColumns.length" :price="m.price" :money="money" />
-            <div v-if="m.plans.length" class="flex flex-wrap items-center gap-1.5 text-xs">
-              <span class="text-muted-foreground">覆盖该模型的套餐</span>
-              <Badge v-for="p in m.plans" :key="p.id" variant="outline" class="border-violet-500/40 font-normal text-violet-700 dark:text-violet-300">
-                {{ p.name }}
-              </Badge>
-            </div>
-          </section>
-
-          <!-- 费用估算 -->
-          <section v-if="m.price && platformPriced && showCalculator" class="space-y-3" aria-labelledby="pm-calc" data-testid="plaza-calculator">
-            <h3 id="pm-calc" class="flex items-center gap-1.5 text-sm font-semibold">
-              <Calculator class="size-4" aria-hidden="true" />
-              费用估算
-            </h3>
-            <template v-if="callCalc">
-              <div class="grid gap-3 sm:grid-cols-2">
-                <div class="space-y-1.5">
-                  <Label for="pm-req">请求次数</Label>
-                  <Input id="pm-req" v-model="requestCount" inputmode="numeric" class="tabular-nums" :aria-invalid="reqN === null" data-testid="calc-requests" />
-                </div>
-                <div v-if="summary?.mode === 'image'" class="space-y-1.5">
-                  <Label for="pm-img">每次生成图片张数</Label>
-                  <Input id="pm-img" v-model="imagesPerRequest" inputmode="numeric" class="tabular-nums" :aria-invalid="imgN === null" data-testid="calc-images" />
-                </div>
-              </div>
-              <div class="bg-muted/40 flex flex-wrap items-end justify-between gap-3 rounded-lg border p-3" aria-live="polite">
-                <p class="text-muted-foreground text-xs">
-                  {{ summary?.mode === 'image' ? '按每张图片（及每次请求费用）估算' : '按每次请求价格估算' }}，不含套餐抵扣。
-                </p>
-                <p class="text-right">
-                  <span class="text-muted-foreground block text-xs">预估费用</span>
-                  <span class="text-xl font-semibold tabular-nums" data-testid="calc-result">
-                    {{ callEstimate === null ? '请输入非负整数' : money(callEstimate) }}
-                  </span>
-                </p>
-              </div>
-            </template>
-            <template v-else>
-              <div class="grid gap-3 sm:grid-cols-2">
-                <div class="space-y-1.5">
-                  <Label for="pm-in">输入 tokens</Label>
-                  <Input id="pm-in" v-model="inputTokens" inputmode="numeric" class="tabular-nums" :aria-invalid="inN === null" data-testid="calc-input" />
-                </div>
-                <div class="space-y-1.5">
-                  <Label for="pm-out">输出 tokens</Label>
-                  <Input id="pm-out" v-model="outputTokens" inputmode="numeric" class="tabular-nums" :aria-invalid="outN === null" data-testid="calc-output" />
-                </div>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  v-for="p in presets"
-                  :key="p.label"
-                  type="button"
-                  class="hover:bg-muted focus-visible:ring-ring/50 rounded-md border px-2 py-0.5 text-xs outline-none focus-visible:ring-3"
-                  @click="applyPreset(p)"
-                >
-                  {{ p.label }}
-                </button>
-              </div>
-              <div class="bg-muted/40 flex flex-wrap items-end justify-between gap-3 rounded-lg border p-3" aria-live="polite">
-                <div class="text-muted-foreground space-y-0.5 text-xs tabular-nums">
-                  <p>输入 {{ inputPart === null ? '—' : money(inputPart) }} + 输出 {{ outputPart === null ? '—' : money(outputPart) }}</p>
-                  <p v-if="calcTier" class="text-indigo-700 dark:text-indigo-300" data-testid="calc-tier">
-                    输入超过 {{ formatTokenThreshold(calcTier.aboveInputTokens) }}，按长上下文档单价：输入 {{ money(calcTier.inputPerM) }} · 输出 {{ money(calcTier.outputPerM) }} / 1M
-                  </p>
-                  <p>按输入、输出价格估算，不含缓存折扣与套餐抵扣{{ tokenPerRequest ? `，每次请求另收 ${money(tokenPerRequest)}` : '' }}。</p>
-                </div>
-                <p class="text-right">
-                  <span class="text-muted-foreground block text-xs">预估费用</span>
-                  <span class="text-xl font-semibold tabular-nums" data-testid="calc-result">
-                    {{ estimate === null ? '请输入非负整数' : money(estimate) }}
-                  </span>
-                </p>
-              </div>
-            </template>
-          </section>
-
-          <!-- 调用示例 -->
-          <section class="space-y-3" aria-labelledby="pm-code">
-            <h3 id="pm-code" class="text-sm font-semibold">
-              调用示例
-            </h3>
-            <div class="pm-code min-w-0 overflow-hidden rounded-lg border">
-              <div class="flex items-center gap-1 overflow-x-auto border-b border-white/10 px-2 py-1.5" role="tablist" aria-label="示例">
-                <button
-                  v-for="t in sampleTabs"
-                  :key="t.key"
-                  type="button"
-                  role="tab"
-                  :aria-selected="sample === t.key"
-                  class="shrink-0 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:outline-none"
-                  :class="sample === t.key ? 'bg-white/10 text-white' : 'text-zinc-400 hover:text-zinc-200'"
-                  @click="sample = t.key"
-                >
-                  {{ t.label }}
-                </button>
-                <CopyButton :value="sampleCode" label="复制代码" class="ml-auto shrink-0 text-zinc-300 hover:bg-white/10 hover:text-white" />
-              </div>
-              <ScrollArea orientation="horizontal" class="w-full">
-                <pre class="p-4 font-mono text-xs leading-relaxed text-zinc-100" data-testid="plaza-snippet"><code>{{ sampleCode }}</code></pre>
-              </ScrollArea>
-              <p class="border-t border-white/10 px-4 py-2 text-[11px] text-zinc-400">
-                将占位密钥替换为你在「API Keys」中创建的密钥。
+              <p v-if="m.description" class="text-muted-foreground text-sm leading-relaxed whitespace-pre-line">
+                {{ m.description }}
               </p>
-            </div>
-          </section>
+              <p v-else class="text-muted-foreground text-sm">
+                暂无简介。
+              </p>
+              <div v-if="m.tags.length" class="flex flex-wrap gap-1">
+                <Badge v-for="t in m.tags" :key="t" variant="secondary" class="font-normal">
+                  {{ t }}
+                </Badge>
+              </div>
+            </section>
+
+            <!-- 我的模型：来源与计费 -->
+            <section v-if="mine" class="space-y-2" aria-labelledby="pm-src">
+              <h3 id="pm-src" class="text-sm font-semibold">
+                渠道来源与计费
+              </h3>
+              <MyModelBadges :model="mine" />
+              <ol class="text-muted-foreground space-y-1 text-xs">
+                <li v-for="s in sourceEntries(mine)" :key="s.tier">
+                  <span class="text-foreground font-medium">{{ s.label }}渠道 {{ s.count }} 个</span>
+                  ：{{ s.tier === 'platform' ? '按平台价格计费，有效订阅时计入套餐额度' : '不计费，不计入套餐额度' }}
+                </li>
+              </ol>
+              <p v-if="mine.billing === 'free'" class="text-xs text-emerald-700 dark:text-emerald-400">
+                {{ freeBillingLabel(mine) }}<template v-if="mine.sources.platform > 0">
+                  ；全部失败后回退到平台渠道时按下方价格计费。
+                </template>
+              </p>
+            </section>
+
+            <!-- 规格 -->
+            <section class="space-y-3" aria-labelledby="pm-spec">
+              <h3 id="pm-spec" class="text-sm font-semibold">
+                规格
+              </h3>
+              <dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div class="bg-muted/40 rounded-lg border p-3">
+                  <dt class="text-muted-foreground text-xs">
+                    上下文长度
+                  </dt>
+                  <dd class="mt-1 font-semibold tabular-nums" :title="m.contextWindow ? `${m.contextWindow.toLocaleString('zh-CN')} tokens` : undefined">
+                    {{ formatTokenCount(m.contextWindow) }}
+                  </dd>
+                </div>
+                <div class="bg-muted/40 rounded-lg border p-3">
+                  <dt class="text-muted-foreground text-xs">
+                    最大输出
+                  </dt>
+                  <dd class="mt-1 font-semibold tabular-nums" :title="m.maxOutput ? `${m.maxOutput.toLocaleString('zh-CN')} tokens` : undefined">
+                    {{ formatTokenCount(m.maxOutput) }}
+                  </dd>
+                </div>
+                <div class="bg-muted/40 col-span-2 rounded-lg border p-3">
+                  <dt class="text-muted-foreground text-xs">
+                    能力
+                  </dt>
+                  <dd class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                    <span v-for="c in CAPABILITIES" :key="c.key" class="flex items-center gap-1" :class="m.capabilities[c.key] ? '' : 'text-muted-foreground/70'" :title="c.description">
+                      <Check v-if="m.capabilities[c.key]" class="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                      <Minus v-else class="size-3.5" aria-hidden="true" />
+                      {{ c.label }}<span class="sr-only">{{ m.capabilities[c.key] ? '：支持' : '：不支持' }}</span>
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+              <div v-if="protocols.length" class="flex flex-wrap items-center gap-1.5 text-xs">
+                <span class="text-muted-foreground">可用协议</span>
+                <Badge v-for="p in protocols" :key="p" variant="outline" class="font-mono text-[10px] font-normal" :title="PROTOCOL_DESCRIPTIONS[p] ?? p">
+                  {{ PROTOCOL_LABELS[p] ?? p }}
+                </Badge>
+              </div>
+            </section>
+
+            <!-- 价格 -->
+            <section v-if="!platformPriced" class="space-y-2" aria-labelledby="pm-price">
+              <h3 id="pm-price" class="text-sm font-semibold">
+                价格
+              </h3>
+              <p class="bg-muted/40 text-muted-foreground rounded-lg border p-3 text-sm">
+                该模型只由你的自有 / 共享渠道提供，不经过平台渠道，<span class="text-foreground font-medium">不计费</span>。
+              </p>
+            </section>
+            <section v-else class="space-y-3" aria-labelledby="pm-price">
+              <div class="flex items-baseline justify-between gap-2">
+                <h3 id="pm-price" class="text-sm font-semibold">
+                  {{ priceHeading }}
+                </h3>
+                <span class="text-muted-foreground text-xs" data-testid="sheet-price-caption">{{ priceUnitCaption }}<template v-if="currency"> · {{ currency.code }}</template></span>
+              </div>
+              <p v-if="!m.price" class="bg-muted/40 text-muted-foreground rounded-lg border p-3 text-sm">
+                <span class="text-foreground font-medium">未定价</span>：平台未设置售价，调用不计费。
+              </p>
+              <div v-else class="overflow-hidden rounded-lg border" data-testid="sheet-price-table" :data-mode="summary?.mode" :data-tiers="tiers.length">
+                <Table>
+                  <TableHeader v-if="tierColumns.length" class="bg-muted/40 text-muted-foreground text-xs">
+                    <TableRow>
+                      <TableHead scope="col" class="px-3 py-1.5 text-left font-normal">
+                        输入 + 缓存 token
+                      </TableHead>
+                      <TableHead v-for="(c, j) in tierColumns" :key="c" scope="col" class="px-3 py-1.5 text-right font-medium whitespace-nowrap" :class="j > 0 ? 'text-indigo-700 dark:text-indigo-300' : ''" data-testid="tier-column">
+                        {{ c }}
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    <TableRow v-for="r in allPriceRows" :key="r.key" :data-price="r.key">
+                      <TableHead scope="row" class="text-foreground whitespace-normal font-normal">
+                        {{ r.label }}
+                        <span class="text-muted-foreground ml-1 hidden text-xs sm:inline">{{ r.hint }}</span>
+                      </TableHead>
+                      <template v-if="tierColumns.length && r.tierKey">
+                        <TableCell v-for="(c, j) in tierColumns" :key="c" class="px-3 py-2 text-right font-medium whitespace-nowrap tabular-nums" :data-tier-col="j">
+                          <span v-if="tierCell(r, j).value == null" class="text-muted-foreground font-normal">{{ r.fallback }}</span>
+                          <template v-else>
+                            <s v-if="tierCell(r, j).base != null && tierCell(r, j).base !== tierCell(r, j).value" class="text-muted-foreground mr-1.5 text-xs font-normal" title="分组倍率前的原价" data-testid="base-price">{{ money(tierCell(r, j).base) }}</s>
+                            {{ money(tierCell(r, j).value) }}
+                          </template>
+                        </TableCell>
+                      </template>
+                      <TableCell v-else class="px-3 py-2 text-right font-medium whitespace-nowrap tabular-nums" :colspan="tierColumns.length || undefined" :title="r.value == null ? '未设置' : undefined">
+                        <span v-if="r.value == null" class="text-muted-foreground font-normal">{{ r.fallback }}</span>
+                        <template v-else>
+                          <s v-if="r.base != null && r.base !== r.value" class="text-muted-foreground mr-1.5 text-xs font-normal" title="分组倍率前的原价" data-testid="base-price">{{ money(r.base) }}</s>
+                          {{ money(r.value) }}<span v-if="r.unit" class="text-muted-foreground text-xs font-normal"> / {{ r.unit }}</span>
+                        </template>
+                      </TableCell>
+                    </TableRow>
+                  </TableBody>
+                </Table>
+              </div>
+              <p v-if="tierColumns.length" class="text-muted-foreground text-xs" data-testid="sheet-tier-line">
+                阶梯价格：按每次请求的输入 + 缓存 token 总数选档，超过阈值时整次请求的全部 token 按该档单价计费。
+              </p>
+              <p v-if="groupLine" class="text-muted-foreground text-xs" data-testid="sheet-group-line">
+                {{ groupLine }}
+              </p>
+              <ScheduleNote :price="m.price" />
+              <TierNote v-if="!tierColumns.length" :price="m.price" :money="money" />
+              <div v-if="m.plans.length" class="flex flex-wrap items-center gap-1.5 text-xs">
+                <span class="text-muted-foreground">覆盖该模型的套餐</span>
+                <Badge v-for="p in m.plans" :key="p.id" variant="outline" class="border-violet-500/40 font-normal text-violet-700 dark:text-violet-300">
+                  {{ p.name }}
+                </Badge>
+              </div>
+            </section>
+
+            <!-- 费用估算 -->
+            <section v-if="m.price && platformPriced && showCalculator" class="space-y-3" aria-labelledby="pm-calc" data-testid="plaza-calculator">
+              <h3 id="pm-calc" class="flex items-center gap-1.5 text-sm font-semibold">
+                <Calculator class="size-4" aria-hidden="true" />
+                费用估算
+              </h3>
+              <template v-if="callCalc">
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <div class="space-y-1.5">
+                    <Label for="pm-req">请求次数</Label>
+                    <Input id="pm-req" v-model="requestCount" inputmode="numeric" class="tabular-nums" :aria-invalid="reqN === null" data-testid="calc-requests" />
+                  </div>
+                  <div v-if="summary?.mode === 'image'" class="space-y-1.5">
+                    <Label for="pm-img">每次生成图片张数</Label>
+                    <Input id="pm-img" v-model="imagesPerRequest" inputmode="numeric" class="tabular-nums" :aria-invalid="imgN === null" data-testid="calc-images" />
+                  </div>
+                </div>
+                <div class="bg-muted/40 flex flex-wrap items-end justify-between gap-3 rounded-lg border p-3" aria-live="polite">
+                  <p class="text-muted-foreground text-xs">
+                    {{ summary?.mode === 'image' ? '按每张图片（及每次请求费用）估算' : '按每次请求价格估算' }}，不含套餐抵扣。
+                  </p>
+                  <p class="text-right">
+                    <span class="text-muted-foreground block text-xs">预估费用</span>
+                    <span class="text-xl font-semibold tabular-nums" data-testid="calc-result">
+                      {{ callEstimate === null ? '请输入非负整数' : money(callEstimate) }}
+                    </span>
+                  </p>
+                </div>
+              </template>
+              <template v-else>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <div class="space-y-1.5">
+                    <Label for="pm-in">输入 tokens</Label>
+                    <Input id="pm-in" v-model="inputTokens" inputmode="numeric" class="tabular-nums" :aria-invalid="inN === null" data-testid="calc-input" />
+                  </div>
+                  <div class="space-y-1.5">
+                    <Label for="pm-out">输出 tokens</Label>
+                    <Input id="pm-out" v-model="outputTokens" inputmode="numeric" class="tabular-nums" :aria-invalid="outN === null" data-testid="calc-output" />
+                  </div>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  <button
+                    v-for="p in presets"
+                    :key="p.label"
+                    type="button"
+                    class="hover:bg-muted focus-visible:ring-ring/50 rounded-md border px-2 py-0.5 text-xs outline-none focus-visible:ring-3"
+                    @click="applyPreset(p)"
+                  >
+                    {{ p.label }}
+                  </button>
+                </div>
+                <div class="bg-muted/40 flex flex-wrap items-end justify-between gap-3 rounded-lg border p-3" aria-live="polite">
+                  <div class="text-muted-foreground space-y-0.5 text-xs tabular-nums">
+                    <p>输入 {{ inputPart === null ? '—' : money(inputPart) }} + 输出 {{ outputPart === null ? '—' : money(outputPart) }}</p>
+                    <p v-if="calcTier" class="text-indigo-700 dark:text-indigo-300" data-testid="calc-tier">
+                      输入超过 {{ formatTokenThreshold(calcTier.aboveInputTokens) }}，按长上下文档单价：输入 {{ money(calcTier.inputPerM) }} · 输出 {{ money(calcTier.outputPerM) }} / 1M
+                    </p>
+                    <p>按输入、输出价格估算，不含缓存折扣与套餐抵扣{{ tokenPerRequest ? `，每次请求另收 ${money(tokenPerRequest)}` : '' }}。</p>
+                  </div>
+                  <p class="text-right">
+                    <span class="text-muted-foreground block text-xs">预估费用</span>
+                    <span class="text-xl font-semibold tabular-nums" data-testid="calc-result">
+                      {{ estimate === null ? '请输入非负整数' : money(estimate) }}
+                    </span>
+                  </p>
+                </div>
+              </template>
+            </section>
+
+            <!-- 调用示例 -->
+            <section class="space-y-3" aria-labelledby="pm-code">
+              <h3 id="pm-code" class="text-sm font-semibold">
+                调用示例
+              </h3>
+              <div class="pm-code min-w-0 overflow-hidden rounded-lg border">
+                <div class="flex items-center gap-1 overflow-x-auto border-b border-white/10 px-2 py-1.5" role="tablist" aria-label="示例">
+                  <button
+                    v-for="t in sampleTabs"
+                    :key="t.key"
+                    type="button"
+                    role="tab"
+                    :aria-selected="sample === t.key"
+                    class="shrink-0 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:outline-none"
+                    :class="sample === t.key ? 'bg-white/10 text-white' : 'text-zinc-400 hover:text-zinc-200'"
+                    @click="sample = t.key"
+                  >
+                    {{ t.label }}
+                  </button>
+                  <CopyButton :value="sampleCode" label="复制代码" class="ml-auto shrink-0 text-zinc-300 hover:bg-white/10 hover:text-white" />
+                </div>
+                <ScrollArea orientation="horizontal" class="w-full">
+                  <pre class="p-4 font-mono text-xs leading-relaxed text-zinc-100" data-testid="plaza-snippet"><code>{{ sampleCode }}</code></pre>
+                </ScrollArea>
+                <p class="border-t border-white/10 px-4 py-2 text-[11px] text-zinc-400">
+                  将占位密钥替换为你在「API Keys」中创建的密钥。
+                </p>
+              </div>
+            </section>
           </div>
         </ScrollArea>
       </template>

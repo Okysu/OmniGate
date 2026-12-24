@@ -190,29 +190,29 @@ const memberTotal = computed(() => model.value.groups.reduce((n, id) => n + (gro
         <template v-if="canListGroups">
           <ScrollArea class="max-h-48 rounded-md border">
             <ul class="divide-y" data-testid="share-groups">
-            <li v-for="g in groups.sorted" :key="g.id">
-              <button
-                type="button"
-                class="hover:bg-muted flex w-full items-center gap-2 px-2.5 py-1.5 text-left disabled:opacity-50"
-                :disabled="disabled"
-                :aria-pressed="model.groups.includes(g.id)"
-                @click="toggleGroup(g.id)"
-              >
-                <span class="flex size-4 shrink-0 items-center justify-center rounded-[4px] border" :class="model.groups.includes(g.id) ? 'border-primary bg-primary text-primary-foreground' : ''">
-                  <Check v-if="model.groups.includes(g.id)" class="size-3" />
-                </span>
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate text-sm">{{ g.name }}<span v-if="g.isDefault" class="text-muted-foreground text-xs">（默认分组）</span></span>
-                  <span class="text-muted-foreground block truncate text-xs">{{ g.members }} 位成员 · 倍率 {{ multiplierShort(g.priceMultiplier) }}</span>
-                </span>
-              </button>
-            </li>
-            <li v-if="groups.loading && !groups.items" class="text-muted-foreground px-2.5 py-3 text-center text-xs">
-              加载中…
-            </li>
-            <li v-else-if="groups.items && groups.items.length === 0" class="text-muted-foreground px-2.5 py-3 text-center text-xs">
-              没有用户组
-            </li>
+              <li v-for="g in groups.sorted" :key="g.id">
+                <button
+                  type="button"
+                  class="hover:bg-muted flex w-full items-center gap-2 px-2.5 py-1.5 text-left disabled:opacity-50"
+                  :disabled="disabled"
+                  :aria-pressed="model.groups.includes(g.id)"
+                  @click="toggleGroup(g.id)"
+                >
+                  <span class="flex size-4 shrink-0 items-center justify-center rounded-[4px] border" :class="model.groups.includes(g.id) ? 'border-primary bg-primary text-primary-foreground' : ''">
+                    <Check v-if="model.groups.includes(g.id)" class="size-3" />
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate text-sm">{{ g.name }}<span v-if="g.isDefault" class="text-muted-foreground text-xs">（默认分组）</span></span>
+                    <span class="text-muted-foreground block truncate text-xs">{{ g.members }} 位成员 · 倍率 {{ multiplierShort(g.priceMultiplier) }}</span>
+                  </span>
+                </button>
+              </li>
+              <li v-if="groups.loading && !groups.items" class="text-muted-foreground px-2.5 py-3 text-center text-xs">
+                加载中…
+              </li>
+              <li v-else-if="groups.items && groups.items.length === 0" class="text-muted-foreground px-2.5 py-3 text-center text-xs">
+                没有用户组
+              </li>
             </ul>
           </ScrollArea>
           <p class="text-muted-foreground mt-1.5 text-xs">

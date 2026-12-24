@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { ChevronDown, Plus, Search, X } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { ChevronDown, Plus, X } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
+import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { ScrollArea } from '@/components/ui/scroll-area'
+import { Spinner } from '@/components/ui/spinner'
 
 export interface MultiSelectOption {
   value: string
@@ -40,6 +40,10 @@ const props = withDefaults(defineProps<{
 const model = defineModel<string[]>({ required: true })
 const open = ref(false)
 const query = ref('')
+watch(open, (v) => {
+  if (!v)
+    query.value = ''
+})
 
 const labelOf = computed(() => new Map(props.options.map(o => [o.value, o.label])))
 const selected = computed(() => new Set(model.value))
@@ -60,18 +64,10 @@ const canAddCustom = computed(() => {
   return props.allowCustom && q !== '' && !labelOf.value.has(q) && !selected.value.has(q)
 })
 
-function toggle(value: string, on: boolean | 'indeterminate') {
-  if (on === true && !selected.value.has(value))
-    model.value = [...model.value, value]
-  else if (on !== true)
-    model.value = model.value.filter(v => v !== value)
-}
-
 function addCustom() {
   const q = query.value.trim()
   if (q && !selected.value.has(q))
     model.value = [...model.value, q]
-  query.value = ''
 }
 
 function remove(value: string) {
@@ -100,66 +96,55 @@ function remove(value: string) {
           <ChevronDown v-if="!compact || !model.length" class="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" class="w-(--reka-popover-trigger-width) min-w-64 gap-2 p-2">
-        <div class="relative">
-          <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-          <Input v-model="query" :placeholder="placeholder" class="h-8 pl-8" @keydown.enter.prevent="canAddCustom && addCustom()" />
-        </div>
-        <ScrollArea
-          :style="{ maxHeight: `min(16rem, max(0px, var(--reka-popover-content-available-height) - ${model.length ? '6.25rem' : '3.5rem'}))` }"
-          viewport-class="overscroll-contain"
-        >
-          <div class="pr-2">
-            <p v-if="loading" class="text-muted-foreground px-2 py-3 text-center text-xs">
+      <PopoverContent align="start" class="w-(--reka-popover-trigger-width) min-w-64 gap-0 p-0">
+        <Command multiple :model-value="model" class="bg-transparent" @update:model-value="(v) => (model = v as string[])">
+          <CommandInput :placeholder="placeholder" @update:model-value="(v: string) => (query = v)" />
+          <CommandList class="mt-1 max-h-[min(16rem,calc(var(--reka-popover-content-available-height)-6rem))]">
+            <p v-if="loading" class="text-muted-foreground flex items-center justify-center gap-2 py-4 text-xs">
+              <Spinner />
               加载中…
             </p>
-            <template v-else>
-              <button
-                v-if="canAddCustom"
-                type="button"
-                class="hover:bg-muted flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm"
-                @click="addCustom"
-              >
-                <Plus class="size-4" />
+            <CommandGroup v-else>
+              <CommandItem v-if="canAddCustom" :key="`custom:${query}`" :value="`custom:${query}`" keep-search class="[&>svg:last-child]:hidden" @select.prevent="addCustom">
+                <Plus />
                 添加「{{ query.trim() }}」
-              </button>
-              <label
-                v-for="o in filtered"
-                :key="o.value"
-                class="hover:bg-muted flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5"
-              >
-                <Checkbox :model-value="selected.has(o.value)" @update:model-value="(v) => toggle(o.value, v)" />
+              </CommandItem>
+              <CommandItem v-for="o in filtered" :key="o.value" :value="o.value" keep-search class="[&>svg:last-child]:hidden">
+                <Checkbox :model-value="selected.has(o.value)" class="pointer-events-none" tabindex="-1" aria-hidden="true" />
                 <span class="min-w-0 flex-1">
-                  <span class="block truncate text-sm">{{ o.label }}</span>
+                  <span class="block truncate">{{ o.label }}</span>
                   <span v-if="o.hint" class="text-muted-foreground block truncate text-xs">{{ o.hint }}</span>
+                  <!-- Matched by the search box, never shown. -->
+                  <span v-if="o.value !== o.label" class="hidden">{{ o.value }}</span>
                 </span>
-              </label>
-              <p v-if="filtered.length === 0 && !canAddCustom" class="text-muted-foreground px-2 py-3 text-center text-xs">
+              </CommandItem>
+              <p v-if="filtered.length === 0 && !canAddCustom" class="text-muted-foreground py-4 text-center text-xs">
                 没有可选项
               </p>
-            </template>
-          </div>
-        </ScrollArea>
-        <div v-if="model.length" class="flex justify-end border-t pt-2">
+            </CommandGroup>
+          </CommandList>
+        </Command>
+        <div v-if="model.length" class="flex items-center justify-between border-t px-3 py-2">
+          <span class="text-muted-foreground text-xs">已选 {{ model.length }} 项</span>
           <Button type="button" variant="ghost" size="xs" @click="model = []">
             清空选择
           </Button>
         </div>
       </PopoverContent>
     </Popover>
-    <button
-      v-if="compact && model.length" type="button" :disabled="disabled"
-      class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-sm"
+    <Button
+      v-if="compact && model.length" type="button" variant="ghost" size="icon-xs" :disabled="disabled"
+      class="text-muted-foreground absolute top-1/2 right-1.5 -translate-y-1/2"
       :aria-label="`清空选择（${emptyLabel}）`" @click="model = []"
     >
-      <X class="size-4" />
-    </button>
+      <X />
+    </Button>
     <div v-if="!compact && model.length" class="flex flex-wrap gap-1.5">
       <Badge v-for="v in visibleTags" :key="v" variant="secondary" class="h-6 max-w-full gap-1 pr-1">
         <span class="truncate">{{ labelOf.get(v) ?? v }}</span>
-        <button type="button" class="hover:bg-foreground/10 rounded-sm p-0.5" :aria-label="`移除 ${labelOf.get(v) ?? v}`" :disabled="disabled" @click="remove(v)">
-          <X class="size-3" />
-        </button>
+        <Button type="button" variant="ghost" size="icon-xs" class="size-4 rounded-sm" :aria-label="`移除 ${labelOf.get(v) ?? v}`" :disabled="disabled" @click="remove(v)">
+          <X />
+        </Button>
       </Badge>
       <Button
         v-if="maxVisibleTags != null && model.length > maxVisibleTags"

@@ -86,18 +86,18 @@ const quick = computed(() => QUICK.filter(q => !model.value.includes(q)))
     </div>
     <div v-if="quick.length" class="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
       快速添加：
-      <button v-for="q in quick" :key="q" type="button" class="hover:bg-muted hover:text-foreground rounded border px-1.5 py-0.5 font-mono" @click="add(q)">
+      <Button v-for="q in quick" :key="q" type="button" variant="outline" size="xs" class="font-mono" @click="add(q)">
         {{ q }}
-      </button>
+      </Button>
     </div>
     <ul v-if="chips.length" class="space-y-1.5" aria-label="已添加的模型匹配">
       <li v-for="c in chips" :key="c.value" class="flex min-w-0 flex-wrap items-center gap-2 rounded-md border px-2 py-1.5">
         <Badge variant="secondary" class="h-6 max-w-full gap-1 pr-1 font-mono">
           <Asterisk v-if="c.glob" class="text-violet-600 dark:text-violet-400" aria-label="通配" />
           <span class="truncate">{{ c.value }}</span>
-          <button type="button" class="hover:bg-foreground/10 rounded-sm p-0.5" :aria-label="`移除 ${c.value}`" @click="remove(c.value)">
-            <X class="size-3" />
-          </button>
+          <Button type="button" variant="ghost" size="icon-xs" class="size-5" :aria-label="`移除 ${c.value}`" @click="remove(c.value)">
+            <X />
+          </Button>
         </Badge>
         <span v-if="c.glob" class="text-muted-foreground min-w-0 flex-1 truncate text-xs" :title="c.matches.join('\n')">
           <template v-if="c.matches.length">匹配当前 {{ c.matches.length }} 个模型：<span class="font-mono">{{ c.matches.slice(0, 6).join('、') }}</span><template v-if="c.matches.length > 6"> 等</template></template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Label } from '@/components/ui/label'
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 
 defineProps<{
   label?: string
@@ -12,18 +12,21 @@ defineProps<{
 </script>
 
 <template>
-  <div class="space-y-1.5">
-    <Label v-if="label" :for="$props.for" class="gap-1">
+  <Field class="gap-2" :data-invalid="error ? true : undefined">
+    <FieldLabel v-if="label" :for="$props.for" class="gap-1">
       {{ label }}<span v-if="required" class="text-destructive" aria-hidden="true">*</span>
-    </Label>
-    <slot />
-    <p v-if="error" class="text-destructive text-xs" role="alert">
+    </FieldLabel>
+    <!-- Keeps switches and buttons at their own width inside the stretched field. -->
+    <div class="min-w-0 space-y-2">
+      <slot />
+    </div>
+    <FieldError v-if="error" class="text-xs">
       {{ error }}
-    </p>
-    <p v-else-if="hint || $slots.hint" class="text-muted-foreground text-xs">
+    </FieldError>
+    <FieldDescription v-else-if="hint || $slots.hint" class="mt-0! text-xs leading-relaxed">
       <slot name="hint">
         {{ hint }}
       </slot>
-    </p>
-  </div>
+    </FieldDescription>
+  </Field>
 </template>

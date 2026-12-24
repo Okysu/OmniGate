@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Pencil, Plus, RefreshCw, Trash2 } from '@lucide/vue'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import CopyButton from '@/components/CopyButton.vue'
@@ -235,21 +236,26 @@ function confirmRemove(row: Edge) {
               <span v-else>—</span>
             </TableCell>
             <TableCell class="tabular-nums">
-              <details v-if="row.status.traffic">
-                <summary class="cursor-pointer" :class="{ 'text-emerald-600': total(row.status.traffic) > 0 }">
-                  {{ bytes(total(row.status.traffic)) }}
-                </summary>
-                <div class="mt-1 space-y-1 text-xs text-muted-foreground">
-                  <template v-if="row.status.traffic.linkUpSaved != null">
-                    <div>Edge → 主站 {{ bytes(row.status.traffic.linkUpSaved) }}</div>
-                    <div>主站 → Edge {{ bytes(row.status.traffic.linkDownSaved ?? 0) }}</div>
-                  </template>
-                  <div>客户端请求 {{ bytes(row.status.traffic.clientSaved) }}</div>
-                  <div>上游请求 {{ bytes(row.status.traffic.upstreamSaved) }}</div>
-                  <div>流式响应 {{ bytes(row.status.traffic.streamSaved) }}</div>
-                  <div>自 {{ new Date(row.status.traffic.startedAt).toLocaleString() }} 起</div>
-                </div>
-              </details>
+              <HoverCard v-if="row.status.traffic" :open-delay="150">
+                <HoverCardTrigger as-child>
+                  <Button type="button" variant="link" class="h-auto p-0 tabular-nums" :class="total(row.status.traffic) > 0 ? 'text-emerald-600' : 'text-foreground'">
+                    0 }">
+                    {{ bytes(total(row.status.traffic)) }}
+                  </Button>
+                </HoverCardTrigger>
+                <HoverCardContent class="w-auto min-w-52">
+                  <div class="space-y-1 text-xs text-muted-foreground">
+                    <template v-if="row.status.traffic.linkUpSaved != null">
+                      <div>Edge → 主站 {{ bytes(row.status.traffic.linkUpSaved) }}</div>
+                      <div>主站 → Edge {{ bytes(row.status.traffic.linkDownSaved ?? 0) }}</div>
+                    </template>
+                    <div>客户端请求 {{ bytes(row.status.traffic.clientSaved) }}</div>
+                    <div>上游请求 {{ bytes(row.status.traffic.upstreamSaved) }}</div>
+                    <div>流式响应 {{ bytes(row.status.traffic.streamSaved) }}</div>
+                    <div>自 {{ new Date(row.status.traffic.startedAt).toLocaleString() }} 起</div>
+                  </div>
+                </HoverCardContent>
+              </HoverCard>
               <span v-else>—</span>
             </TableCell>
             <TableCell class="tabular-nums" :class="{ 'text-amber-600': row.status.pending }">

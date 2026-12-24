@@ -3,6 +3,7 @@ import type { DiscoverDiff } from '@/lib/channelForm'
 import type { ModelMapping } from '@/lib/types'
 import { computed, ref, watch } from 'vue'
 import { Loader2, RefreshCw, Search } from '@lucide/vue'
+import Disclosure from '@/components/Disclosure.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -140,14 +141,15 @@ function confirm() {
             上游返回的模型都已在映射中。
           </p>
 
-          <details v-if="diff.existing.length" class="text-xs">
-            <summary class="text-muted-foreground cursor-pointer">
+          <Disclosure v-if="diff.existing.length">
+            <template #title>
               已映射的模型（{{ diff.existing.length }}）
-            </summary>
+            </template>
+
             <p class="mt-1 font-mono break-all">
               {{ diff.existing.join('、') }}
             </p>
-          </details>
+          </Disclosure>
           <div v-if="diff.missing.length" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5 text-xs">
             <p class="font-medium text-amber-700 dark:text-amber-400">
               以下已映射的上游模型不在上游列表中：

@@ -318,12 +318,12 @@ function openDetail(u: User) {
                   <div class="flex min-w-48 items-center gap-3">
                     <UserAvatar :name="u.displayName" :src="u.avatarUrl" />
                     <div class="min-w-0">
-                      <button type="button" class="hover:text-primary flex max-w-full items-center gap-1.5 truncate text-left font-medium hover:underline" @click.stop="openDetail(u)">
+                      <Button type="button" variant="link" class="text-foreground hover:text-action h-auto max-w-full justify-start gap-1.5 p-0" @click.stop="openDetail(u)">
                         <span class="truncate">{{ u.displayName }}</span>
                         <Badge v-if="isSelf(u)" variant="secondary" class="h-4 px-1.5 text-[10px]">
                           我
                         </Badge>
-                      </button>
+                      </Button>
                       <p class="text-muted-foreground truncate text-xs">
                         {{ u.email ?? u.identities[0]?.login ?? '—' }}
                       </p>

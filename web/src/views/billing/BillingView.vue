@@ -10,6 +10,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import SubscriptionCard from '@/components/quota/SubscriptionCard.vue'
+import WalletPanel from '@/components/quota/WalletPanel.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -24,6 +25,7 @@ import { formatDateTime } from '@/lib/format'
 import { LEDGER_KIND_LABELS, REF_TYPE_LABELS } from '@/lib/labels'
 import { amountSign } from '@/lib/money'
 import { isAbortError, queryInt } from '@/lib/query'
+import ChoiceCards from '@/components/ChoiceCards.vue'
 import { isQuotaOverflow, PLAN_ERROR_MESSAGES, QUOTA_OVERFLOW_OPTIONS, QUOTA_OVERFLOW_SHORT, sortSubscriptions } from '@/lib/quota'
 import { normalizeRedeemCode, REDEEM_ERROR_MESSAGES } from '@/lib/redeem'
 import ResetCardsSection from './reset-cards/ResetCardsSection.vue'
@@ -225,49 +227,18 @@ function amountClass(v: string): string {
     </PageHeader>
 
     <div class="grid gap-4 lg:grid-cols-3">
-      <Card class="lg:col-span-2">
-        <CardHeader>
-          <CardTitle class="text-base">
-            钱包
-          </CardTitle>
-          <CardDescription>可用余额 = 余额 − 进行中请求的预留金额</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ErrorState v-if="walletError" :error="walletError" @retry="loadWallet" />
-          <div v-else class="grid gap-4 sm:grid-cols-3">
-            <div class="space-y-1">
-              <p class="text-muted-foreground text-xs">
-                可用余额
-              </p>
-              <Skeleton v-if="!wallet" class="h-9 w-32" />
-              <p v-else class="text-3xl font-semibold tabular-nums" :class="amountSign(wallet.available) < 0 ? 'text-destructive' : ''">
-                {{ money(wallet.available) }}
-              </p>
-            </div>
-            <div class="space-y-1">
-              <p class="text-muted-foreground text-xs">
-                余额
-              </p>
-              <Skeleton v-if="!wallet" class="h-6 w-24" />
-              <p v-else class="text-lg font-medium tabular-nums">
-                {{ money(wallet.balance) }}
-              </p>
-            </div>
-            <div class="space-y-1">
-              <p class="text-muted-foreground text-xs">
-                预留中
-              </p>
-              <Skeleton v-if="!wallet" class="h-6 w-24" />
-              <p v-else class="text-lg font-medium tabular-nums">
-                {{ money(wallet.reserved) }}
-              </p>
-            </div>
-            <p v-if="wallet" class="text-muted-foreground text-xs sm:col-span-3">
-              结算币种：{{ wallet.currency }}
-            </p>
-          </div>
-        </CardContent>
-      </Card>
+      <section class="flex overflow-hidden rounded-xl lg:col-span-2" aria-label="钱包">
+        <div v-if="walletError" class="bg-card flex-1 rounded-xl border p-5">
+          <ErrorState :error="walletError" @retry="loadWallet" />
+        </div>
+        <WalletPanel
+          v-else
+          class="flex-1"
+          :wallet="wallet"
+          :details="wallet ? [{ label: '余额', value: money(wallet.balance) }, { label: '预留中', value: money(wallet.reserved) }, { label: '结算币种', value: wallet.currency }] : []"
+          title="可用余额 = 余额 − 进行中请求的预留金额"
+        />
+      </section>
 
       <Card>
         <CardHeader>
@@ -320,7 +291,7 @@ function amountClass(v: string): string {
           </RouterLink>
         </Button>
       </div>
-      <div class="bg-card ring-foreground/10 space-y-3 rounded-xl p-4 ring-1" data-testid="overflow-setting">
+      <div class="bg-card space-y-4 rounded-xl border p-5 sm:p-6" data-testid="overflow-setting">
         <div class="flex items-start justify-between gap-2">
           <div class="space-y-1">
             <h3 id="overflow-title" class="text-sm font-medium">
@@ -336,27 +307,16 @@ function amountClass(v: string): string {
         <div v-else-if="overflow === null" class="grid gap-2 sm:grid-cols-2">
           <Skeleton v-for="i in 2" :key="i" class="h-16 w-full" />
         </div>
-        <div v-else class="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-labelledby="overflow-title" :aria-busy="prefSaving">
-          <label
-            v-for="opt in QUOTA_OVERFLOW_OPTIONS"
-            :key="opt.value"
-            class="hover:bg-muted/50 has-checked:border-primary has-checked:bg-primary/5 flex cursor-pointer gap-2.5 rounded-lg border p-3 text-sm has-disabled:cursor-wait"
-          >
-            <input
-              type="radio"
-              name="quota-overflow"
-              class="accent-primary mt-0.5"
-              :value="opt.value"
-              :checked="overflow === opt.value"
-              :disabled="prefSaving"
-              @change="setOverflow(opt.value)"
-            >
-            <span class="space-y-1">
-              <span class="block font-medium">{{ opt.title }}</span>
-              <span class="text-muted-foreground block text-xs">{{ opt.description }}</span>
-            </span>
-          </label>
-        </div>
+        <ChoiceCards
+          v-else
+          :model-value="overflow"
+          label="套餐额度用完后"
+          class="sm:grid-cols-2"
+          :options="QUOTA_OVERFLOW_OPTIONS"
+          :disabled="prefSaving"
+          :aria-busy="prefSaving"
+          @update:model-value="v => v && setOverflow(v)"
+        />
       </div>
       <ErrorState v-if="subsError" :error="subsError" @retry="loadSubscriptions" />
       <div v-else-if="subscriptions === null" class="grid gap-4 lg:grid-cols-2">

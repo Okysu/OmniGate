@@ -405,9 +405,9 @@ const STRATEGY_CLASSES: Record<string, string> = {
                   </div>
                 </TableCell>
                 <TableCell class="max-w-64 min-w-28 whitespace-normal sm:min-w-40">
-                  <button type="button" class="hover:text-primary block max-w-full truncate text-left font-medium hover:underline" :title="r.name" @click="openEdit(r)">
-                    {{ r.name }}
-                  </button>
+                  <Button type="button" variant="link" class="text-foreground hover:text-action h-auto max-w-full justify-start p-0" :title="r.name" @click="openEdit(r)">
+                    <span class="truncate">{{ r.name }}</span>
+                  </Button>
                   <p v-if="r.description" class="text-muted-foreground truncate text-xs" :title="r.description">
                     {{ r.description }}
                   </p>

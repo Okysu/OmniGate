@@ -224,9 +224,9 @@ async function applyStatus() {
             <TableBody>
               <TableRow v-for="p in plans" :key="p.id" :class="p.status === 'archived' ? 'text-muted-foreground' : ''">
                 <TableCell class="max-w-56">
-                  <button type="button" class="hover:text-primary block max-w-full truncate text-left font-medium hover:underline" :title="p.name" @click="openEdit(p)">
-                    {{ p.name }}
-                  </button>
+                  <Button type="button" variant="link" class="text-foreground hover:text-action h-auto max-w-full justify-start p-0" :title="p.name" @click="openEdit(p)">
+                    <span class="truncate">{{ p.name }}</span>
+                  </Button>
                   <Badge v-if="p.group" variant="outline" class="mt-1 font-normal">
                     {{ p.group }}
                   </Badge>

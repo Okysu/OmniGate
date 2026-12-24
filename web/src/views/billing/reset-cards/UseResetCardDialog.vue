@@ -2,6 +2,7 @@
 import type { ResetCard, ResetCardPreview, ResetCardUseResult } from '@/lib/types'
 import { computed, ref, watch } from 'vue'
 import { ArrowRight, Loader2, TriangleAlert } from '@lucide/vue'
+import ChoiceCards from '@/components/ChoiceCards.vue'
 import { toast } from 'vue-sonner'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
@@ -118,18 +119,7 @@ async function submit() {
           <legend class="mb-2 text-sm font-medium">
             选择订阅
           </legend>
-          <label
-            v-for="s in preview.subscriptions"
-            :key="s.id"
-            class="hover:bg-muted/50 has-checked:border-primary has-checked:bg-primary/5 flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm"
-            data-testid="use-card-sub"
-          >
-            <input v-model="selected" type="radio" name="reset-card-sub" class="accent-primary mt-0.5" :value="s.id">
-            <span class="min-w-0 flex-1">
-              <span class="block truncate font-medium">{{ s.plan.name }}</span>
-              <span class="text-muted-foreground block text-xs">有效期至 {{ formatDateTime(s.endsAt) }} · 可重置 {{ s.rules.length }} 项额度</span>
-            </span>
-          </label>
+          <ChoiceCards v-model="selected" label="选择订阅" testid="use-card-sub" :options="preview.subscriptions.map(s => ({ value: s.id, title: s.plan.name, description: `有效期至 ${formatDateTime(s.endsAt)} · 可重置 ${s.rules.length} 项额度` }))" />
         </fieldset>
 
         <div v-if="target" class="space-y-2 rounded-lg border p-3" data-testid="use-card-changes">

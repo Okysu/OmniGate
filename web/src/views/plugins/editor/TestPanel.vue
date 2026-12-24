@@ -6,6 +6,7 @@ import type { StreamCaseForm } from '@/lib/pluginStream'
 import type { BuildResult, PluginTestCase, PluginTestResult } from '@/lib/types'
 import { computed, ref, watch } from 'vue'
 import { CircleCheck, CircleX, FlaskConical, Loader2, Play } from '@lucide/vue'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -275,44 +276,44 @@ const streamView = computed(() => normalizeStreamResult(result.value, { streamCa
           <p v-if="!result.fetches?.length" class="text-muted-foreground text-xs">
             无
           </p>
-          <div v-else class="overflow-x-auto rounded-md border">
-            <table class="w-full text-xs">
-              <thead>
-                <tr class="text-muted-foreground border-b text-left">
-                  <th class="px-2 py-1 font-medium">
+          <div v-else class="overflow-hidden rounded-md border">
+            <Table class="text-xs">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>
                     方法
-                  </th>
-                  <th class="px-2 py-1 font-medium">
+                  </TableHead>
+                  <TableHead>
                     URL
-                  </th>
-                  <th class="px-2 py-1 font-medium">
+                  </TableHead>
+                  <TableHead>
                     状态
-                  </th>
-                  <th class="px-2 py-1 text-right font-medium">
+                  </TableHead>
+                  <TableHead class="px-2 py-1 text-right font-medium">
                     耗时
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(f, i) in result.fetches" :key="i" class="border-b font-mono last:border-0">
-                  <td class="px-2 py-1">
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="(f, i) in result.fetches" :key="i" class="font-mono">
+                  <TableCell class="px-3 whitespace-normal">
                     {{ f.method }}
-                  </td>
-                  <td class="px-2 py-1 break-all">
+                  </TableCell>
+                  <TableCell class="px-3 break-all whitespace-normal">
                     {{ f.url }}
                     <span v-if="f.error" class="text-destructive block font-sans">{{ f.error }}</span>
-                  </td>
-                  <td class="px-2 py-1">
+                  </TableCell>
+                  <TableCell class="px-3 whitespace-normal">
                     <Badge variant="outline" :class="f.status >= 400 || !f.status ? 'text-destructive' : ''">
                       {{ f.status || '—' }}
                     </Badge>
-                  </td>
-                  <td class="px-2 py-1 text-right tabular-nums">
+                  </TableCell>
+                  <TableCell class="px-2 py-1 text-right tabular-nums">
                     {{ formatMs(f.durationMs) }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
           </div>
         </section>
 

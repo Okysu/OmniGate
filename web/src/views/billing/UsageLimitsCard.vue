@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 import { Gauge, RefreshCw } from '@lucide/vue'
 import ErrorState from '@/components/ErrorState.vue'
 import QuotaBar from '@/components/quota/QuotaBar.vue'
+import QuotaWindow from '@/components/quota/QuotaWindow.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -124,30 +125,23 @@ const description = computed(() => {
         <Skeleton v-for="i in 3" :key="i" class="h-20 w-full" />
       </div>
       <template v-else>
-        <div class="grid gap-3 md:grid-cols-3">
-          <div v-for="r in rows" :key="r.key" class="space-y-2 rounded-lg border p-3" :data-testid="`limit-${r.key}`">
-            <div class="flex items-baseline justify-between gap-2">
-              <span class="text-muted-foreground text-xs">{{ r.label }}</span>
-              <span v-if="r.ratio !== null" class="text-xs tabular-nums" :class="levelOf(r.ratio) === 'exceeded' ? 'text-destructive' : levelOf(r.ratio) === 'warn' ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'">
-                {{ percentText(r.ratio) }}
-              </span>
-            </div>
-            <p class="text-sm tabular-nums">
-              <span class="text-lg font-semibold">{{ r.used }}</span>
-              <span class="text-muted-foreground"> / </span>
-              <span v-if="r.limit">{{ r.limit }}</span>
-              <span v-else class="text-muted-foreground">不限</span>
-            </p>
-            <QuotaBar v-if="r.ratio !== null" :ratio="r.ratio" :level="levelOf(r.ratio)" size="sm" :label="`${r.label}用量`" />
-            <p class="text-muted-foreground text-xs" :title="r.resetsAt ? formatDateTime(r.resetsAt) : undefined">
-              <template v-if="r.resetsAt">
-                {{ formatUntil(r.resetsAt) }}重置
-              </template>
-              <template v-else>
-                {{ r.key === 'monthly' ? '每月 1 日零点重置' : '每天零点重置' }}
-              </template>
-            </p>
-          </div>
+        <div class="grid gap-x-8 gap-y-5 md:grid-cols-3">
+          <QuotaWindow
+            v-for="r in rows"
+            :key="r.key"
+            :title="r.label"
+            :used="r.used"
+            :limit="r.limit ?? '不限'"
+            :ratio="r.ratio"
+            :level="r.ratio === null ? 'ok' : levelOf(r.ratio)"
+            :bar-label="`${r.label}用量`"
+            :data-testid="`limit-${r.key}`"
+          >
+            <span v-if="r.resetsAt" :title="formatDateTime(r.resetsAt)">{{ formatUntil(r.resetsAt) }}重置</span>
+            <template v-else>
+              {{ r.key === 'monthly' ? '每月 1 日零点重置' : '每天零点重置' }}
+            </template>
+          </QuotaWindow>
         </div>
         <p v-if="data.group.limits.rpm !== null" class="text-muted-foreground text-xs" data-testid="limit-rpm">
           每分钟最多 {{ formatNumber(data.group.limits.rpm) }} 次请求（所有 API Key 合计）。

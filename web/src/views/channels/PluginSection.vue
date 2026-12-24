@@ -5,9 +5,10 @@
 import type { PluginFormState } from './pluginForm'
 import type { Channel, Plugin, PluginManifest, PluginVersionSummary } from '@/lib/types'
 import { computed, onMounted, ref } from 'vue'
-import { Blocks, Loader2, Workflow } from '@lucide/vue'
+import { Loader2, Workflow } from '@lucide/vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import FormField from '@/components/FormField.vue'
+import SettingGroup from '@/components/settings/SettingGroup.vue'
 import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -204,114 +205,111 @@ const currentVersionLabel = computed(() => versions.value.find(v => v.id === sta
 </script>
 
 <template>
-  <section class="space-y-4">
-    <h3 class="flex items-center gap-1.5 text-sm font-semibold">
-      <Blocks class="size-4" />
-      插件
-    </h3>
-
-    <p v-if="listError" class="text-destructive text-sm" role="alert">
-      {{ listError }}
-    </p>
-
-    <!-- The same official selectors are available for create and edit. -->
-    <div class="space-y-4">
-      <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,10rem)]">
-        <FormField label="插件" for="ch-plugin" required :error="errors.pluginVersionId" class="min-w-0">
-          <Select :model-value="state.pluginId ?? undefined" @update:model-value="(v) => v && selectPlugin(String(v))">
-            <SelectTrigger id="ch-plugin" class="w-full">
-              <SelectValue placeholder="选择插件" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="p in plugins" :key="p.id" :value="p.id">
-                {{ p.name }}
-                <span class="text-muted-foreground text-xs">· {{ protocolInfo(p).label }}</span>
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </FormField>
-        <FormField label="版本" for="ch-plugin-version" required class="min-w-0">
-          <Select :model-value="state.versionId ?? undefined" :disabled="!versionOptions.length || state.loading" @update:model-value="(v) => v && requestVersion(String(v))">
-            <SelectTrigger id="ch-plugin-version" class="w-full font-mono">
-              <SelectValue placeholder="—" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="(v, i) in versionOptions" :key="v.id" :value="v.id" class="font-mono">
-                v{{ v.version }}{{ samePlugin && v.id === state.originalVersionId ? '（当前）' : i === 0 ? ' · 最新' : '' }}{{ v.approval !== 'approved' ? '（未批准）' : '' }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </FormField>
-      </div>
-      <p v-if="selectedPlugin" class="text-muted-foreground -mt-2 text-xs">
-        {{ protocolInfo(state.manifest ?? selectedPlugin).label }}<template v-if="selectedPlugin.description">
-          · {{ selectedPlugin.description }}
-        </template>
+  <SettingGroup title="插件" description="决定渠道使用的协议，以及需要额外填写的配置。">
+    <div class="space-y-4 px-6 py-5">
+      <p v-if="listError" class="text-destructive text-sm" role="alert">
+        {{ listError }}
       </p>
-    </div>
-    <p v-if="channel?.plugin" class="text-muted-foreground text-xs">
-      当前：{{ channel.plugin.name }} · v{{ channel.plugin.version }}
-    </p>
-    <Alert v-if="changingPlugin || switching">
-      <AlertDescription v-if="changingPlugin">
-        保存后切换到 {{ selectedPlugin?.name }} v{{ currentVersionLabel }}。渠道类型随插件更新；原插件的配置和专属密钥会清除，请填写新插件所需字段。API Key、地址和模型映射沿用当前表单。
-      </AlertDescription>
-      <AlertDescription v-else>
-        保存后切换到 v{{ currentVersionLabel }}。未修改下方配置时，由服务端用新版本的 migrateConfig（如有）迁移现有配置；修改配置后则以表单内容整体替换。
-      </AlertDescription>
-    </Alert>
 
-    <div v-if="customProtocol" class="space-y-1 rounded-lg border border-violet-500/40 bg-violet-500/5 p-3 text-sm" data-testid="custom-protocol-channel-note">
-      <p class="flex items-center gap-1.5 font-medium">
-        <Workflow class="size-4" />
-        自定义协议插件
-      </p>
-      <p class="text-muted-foreground">
-        该渠道接受 OpenAI Chat、Anthropic Messages 与 OpenAI Responses 客户端（网关先转换为 Chat Completions，再由插件构造上游请求并解析响应）；{{ CUSTOM_PROTOCOL_REJECTS.join('、') }}接口不会路由到此渠道。
-      </p>
-    </div>
-
-    <p v-if="state.error" class="text-destructive text-sm" role="alert">
-      {{ state.error }}
-    </p>
-    <div v-if="state.loading" class="text-muted-foreground flex items-center gap-2 text-sm">
-      <Loader2 class="size-4 animate-spin" />
-      正在加载插件信息…
-    </div>
-    <template v-else-if="state.manifest">
-      <div v-if="state.manifest.configSchema?.properties && Object.keys(state.manifest.configSchema.properties).length" class="space-y-2">
-        <p class="text-sm font-medium">
-          插件配置
-          <Badge variant="outline" class="ml-1 font-mono font-normal">
-            v{{ state.manifest.version }}
-          </Badge>
+      <!-- The same official selectors are available for create and edit. -->
+      <div class="space-y-4">
+        <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,10rem)]">
+          <FormField label="插件" for="ch-plugin" required :error="errors.pluginVersionId" class="min-w-0">
+            <Select :model-value="state.pluginId ?? undefined" @update:model-value="(v) => v && selectPlugin(String(v))">
+              <SelectTrigger id="ch-plugin" class="w-full">
+                <SelectValue placeholder="选择插件" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="p in plugins" :key="p.id" :value="p.id">
+                  {{ p.name }}
+                  <span class="text-muted-foreground text-xs">· {{ protocolInfo(p).label }}</span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </FormField>
+          <FormField label="版本" for="ch-plugin-version" required class="min-w-0">
+            <Select :model-value="state.versionId ?? undefined" :disabled="!versionOptions.length || state.loading" @update:model-value="(v) => v && requestVersion(String(v))">
+              <SelectTrigger id="ch-plugin-version" class="w-full font-mono">
+                <SelectValue placeholder="—" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="(v, i) in versionOptions" :key="v.id" :value="v.id" class="font-mono">
+                  v{{ v.version }}{{ samePlugin && v.id === state.originalVersionId ? '（当前）' : i === 0 ? ' · 最新' : '' }}{{ v.approval !== 'approved' ? '（未批准）' : '' }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </FormField>
+        </div>
+        <p v-if="selectedPlugin" class="text-muted-foreground -mt-2 text-xs">
+          {{ protocolInfo(state.manifest ?? selectedPlugin).label }}<template v-if="selectedPlugin.description">
+            · {{ selectedPlugin.description }}
+          </template>
         </p>
-        <PluginConfigFields
-          v-model:values="state.config"
-          v-model:secrets="state.secrets"
-          :schema="state.manifest.configSchema"
-          :secret-state="samePlugin ? channel?.secretFields : null"
-          :errors="errors"
-          @touch="state.configTouched = true"
-        />
       </div>
-    </template>
+      <p v-if="channel?.plugin" class="text-muted-foreground text-xs">
+        当前：{{ channel.plugin.name }} · v{{ channel.plugin.version }}
+      </p>
+      <Alert v-if="changingPlugin || switching">
+        <AlertDescription v-if="changingPlugin">
+          保存后切换到 {{ selectedPlugin?.name }} v{{ currentVersionLabel }}。渠道类型随插件更新；原插件的配置和专属密钥会清除，请填写新插件所需字段。API Key、地址和模型映射沿用当前表单。
+        </AlertDescription>
+        <AlertDescription v-else>
+          保存后切换到 v{{ currentVersionLabel }}。未修改下方配置时，由服务端用新版本的 migrateConfig（如有）迁移现有配置；修改配置后则以表单内容整体替换。
+        </AlertDescription>
+      </Alert>
 
-    <ConfirmDialog
-      v-model:open="switchOpen"
-      :title="switchKind === 'rollback' ? `回滚到 v${switchTarget?.version}？` : `升级到 v${switchTarget?.version}？`"
-      :confirm-text="switchKind === 'rollback' ? '回滚' : '升级'"
-      @confirm="confirmSwitch"
-    >
-      <p>
-        {{ `当前固定在 v${pinnedVersion?.version ?? channel?.plugin?.version ?? ''}，保存渠道后切换到 v${switchTarget?.version ?? ''}${switchTarget ? `（发布于 ${formatDateTime(switchTarget.publishedAt)}）` : ''}。` }}
+      <div v-if="customProtocol" class="space-y-1 rounded-lg border border-violet-500/40 bg-violet-500/5 p-3 text-sm" data-testid="custom-protocol-channel-note">
+        <p class="flex items-center gap-1.5 font-medium">
+          <Workflow class="size-4" />
+          自定义协议插件
+        </p>
+        <p class="text-muted-foreground">
+          该渠道接受 OpenAI Chat、Anthropic Messages 与 OpenAI Responses 客户端（网关先转换为 Chat Completions，再由插件构造上游请求并解析响应）；{{ CUSTOM_PROTOCOL_REJECTS.join('、') }}接口不会路由到此渠道。
+        </p>
+      </div>
+
+      <p v-if="state.error" class="text-destructive text-sm" role="alert">
+        {{ state.error }}
       </p>
-      <p v-if="switchKind === 'rollback'">
-        回滚是安全的：已发布的版本不可变，回滚只是把渠道重新固定到旧版本，随时可以再升级回来。
-      </p>
-      <p>
-        保存时，如果目标版本导出了 <code class="font-mono">migrateConfig</code>，网关会先用它迁移现有插件配置，再按目标版本的配置项校验；目标版本不再声明的插件密钥会被删除。迁移失败时保存会被拒绝，渠道保持原版本。
-      </p>
-    </ConfirmDialog>
-  </section>
+      <div v-if="state.loading" class="text-muted-foreground flex items-center gap-2 text-sm">
+        <Loader2 class="size-4 animate-spin" />
+        正在加载插件信息…
+      </div>
+      <template v-else-if="state.manifest">
+        <div v-if="state.manifest.configSchema?.properties && Object.keys(state.manifest.configSchema.properties).length" class="space-y-2">
+          <p class="text-sm font-medium">
+            插件配置
+            <Badge variant="outline" class="ml-1 font-mono font-normal">
+              v{{ state.manifest.version }}
+            </Badge>
+          </p>
+          <PluginConfigFields
+            v-model:values="state.config"
+            v-model:secrets="state.secrets"
+            :schema="state.manifest.configSchema"
+            :secret-state="samePlugin ? channel?.secretFields : null"
+            :errors="errors"
+            @touch="state.configTouched = true"
+          />
+        </div>
+      </template>
+
+      <ConfirmDialog
+        v-model:open="switchOpen"
+        :title="switchKind === 'rollback' ? `回滚到 v${switchTarget?.version}？` : `升级到 v${switchTarget?.version}？`"
+        :confirm-text="switchKind === 'rollback' ? '回滚' : '升级'"
+        @confirm="confirmSwitch"
+      >
+        <p>
+          {{ `当前固定在 v${pinnedVersion?.version ?? channel?.plugin?.version ?? ''}，保存渠道后切换到 v${switchTarget?.version ?? ''}${switchTarget ? `（发布于 ${formatDateTime(switchTarget.publishedAt)}）` : ''}。` }}
+        </p>
+        <p v-if="switchKind === 'rollback'">
+          回滚是安全的：已发布的版本不可变，回滚只是把渠道重新固定到旧版本，随时可以再升级回来。
+        </p>
+        <p>
+          保存时，如果目标版本导出了 <code class="font-mono">migrateConfig</code>，网关会先用它迁移现有插件配置，再按目标版本的配置项校验；目标版本不再声明的插件密钥会被删除。迁移失败时保存会被拒绝，渠道保持原版本。
+        </p>
+      </ConfirmDialog>
+    </div>
+  </SettingGroup>
 </template>

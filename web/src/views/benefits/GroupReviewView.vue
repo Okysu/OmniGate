@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { RefreshCw, Search } from '@lucide/vue'
+import Disclosure from '@/components/Disclosure.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -158,10 +159,11 @@ async function decide(a: Application, action: string) {
               <span v-else-if="a.fields.length === 1 && (a.answers[a.fields[0]!.key]?.length ?? 0) <= 40">
                 {{ fieldLabels.length > 1 ? a.fields[0]!.label + ' · ' : '' }}{{ a.answers[a.fields[0]!.key] || '—' }}
               </span>
-              <details v-else>
-                <summary class="cursor-pointer text-sm">
+              <Disclosure v-else>
+                <template #title>
                   查看资料（{{ a.fields.length }} 项）
-                </summary>
+                </template>
+
                 <dl class="mt-2 grid gap-1.5">
                   <div v-for="f in a.fields" :key="f.key">
                     <dt class="text-xs text-muted-foreground">
@@ -172,7 +174,7 @@ async function decide(a: Application, action: string) {
                     </dd>
                   </div>
                 </dl>
-              </details>
+              </Disclosure>
             </TableCell>
             <TableCell>
               <Input v-if="a.status === 'pending' && canDecide(a)" v-model="dates[a.userId]" type="date" class="h-8 w-36" :aria-label="a.name + ' 的资格有效至，可留空'" title="可留空" />

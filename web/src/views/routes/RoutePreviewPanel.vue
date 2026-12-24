@@ -168,9 +168,9 @@ const BREAKER_DOT: Record<string, string> = {
         <div class="bg-muted/40 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border p-3 text-sm">
           <span class="flex min-w-0 items-center gap-2">
             <span class="text-muted-foreground">命中规则</span>
-            <button v-if="result.rule" type="button" class="text-primary truncate font-medium hover:underline" @click="emit('openRule', result.rule.id)">
-              {{ result.rule.name }}
-            </button>
+            <Button v-if="result.rule" type="button" variant="link" class="h-auto max-w-full justify-start p-0" @click="emit('openRule', result.rule.id)">
+              <span class="truncate">{{ result.rule.name }}</span>
+            </Button>
             <span v-else class="font-medium">未命中规则，使用默认路由</span>
           </span>
           <span class="flex items-center gap-2">

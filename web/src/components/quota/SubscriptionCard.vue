@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import type { QuotaOverflow, Subscription } from '@/lib/types'
 import { computed } from 'vue'
-import { ArrowUpRight, ShieldBan, WalletCards } from '@lucide/vue'
+import { ArrowUpRight } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { formatDateTime } from '@/lib/format'
-import { formatRemaining, modelsSummary, QUOTA_OVERFLOW_SHORT, SUBSCRIPTION_SOURCE_LABELS, SUBSCRIPTION_STATUS_LABELS } from '@/lib/quota'
+import { formatRemaining, modelsSummary, QUOTA_OVERFLOW_BADGE, SUBSCRIPTION_SOURCE_LABELS } from '@/lib/quota'
 import RuleUsageItem from './RuleUsageItem.vue'
 import SubscriptionStatusBadge from './SubscriptionStatusBadge.vue'
 
@@ -23,41 +23,35 @@ const exceeded = computed(() => live.value && props.subscription.rules.some(r =>
 
 <template>
   <article
-    class="bg-card text-card-foreground ring-foreground/10 flex min-w-0 flex-col gap-4 rounded-xl p-4 ring-1"
-    :class="exceeded ? 'ring-destructive/40' : ''"
+    class="bg-card text-card-foreground @container flex min-w-0 flex-col gap-5 rounded-xl border p-5 sm:p-6"
+    :class="exceeded ? 'border-destructive/40' : ''"
     :aria-label="`订阅：${subscription.plan.name}`"
   >
     <header class="flex flex-wrap items-start justify-between gap-2">
-      <div class="min-w-0 space-y-1">
-        <h3 class="truncate font-medium">
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <h3 class="truncate font-semibold">
           {{ subscription.plan.name }}
         </h3>
-        <p class="text-muted-foreground text-xs tabular-nums">
-          {{ formatDateTime(subscription.startsAt) }} 至 {{ formatDateTime(subscription.endsAt) }}
-          <template v-if="live">
-            （{{ formatRemaining(subscription.endsAt, now) }}）
-          </template>
-        </p>
-      </div>
-      <div class="flex shrink-0 items-center gap-1.5">
+        <Badge v-if="live && overflow" class="bg-action/10 text-action border-transparent font-normal" data-testid="overflow-note">
+          {{ QUOTA_OVERFLOW_BADGE[overflow] }}
+        </Badge>
         <Badge v-if="exceeded" variant="destructive">
           已达上限
         </Badge>
-        <SubscriptionStatusBadge :status="subscription.status" />
+        <SubscriptionStatusBadge v-if="!live" :status="subscription.status" />
       </div>
+      <p class="text-muted-foreground text-sm tabular-nums" :title="`${formatDateTime(subscription.startsAt)} 至 ${formatDateTime(subscription.endsAt)}`">
+        {{ formatDateTime(subscription.endsAt).slice(0, 10) }} 到期<template v-if="live">
+          · {{ formatRemaining(subscription.endsAt, now) }}
+        </template>
+      </p>
     </header>
-    <div class="space-y-4">
+    <div class="grid gap-x-8 gap-y-5" :class="subscription.rules.length > 1 ? '@md:grid-cols-2' : ''">
       <RuleUsageItem v-for="r in subscription.rules" :key="r.id" :rule="r" :now="now" :live="live" :overflow="overflow" />
     </div>
     <footer class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 border-t pt-3 text-xs">
-      <span v-if="live && overflow" class="text-foreground inline-flex items-center gap-1" data-testid="overflow-note">
-        <WalletCards v-if="overflow === 'wallet'" class="size-3.5" aria-hidden="true" />
-        <ShieldBan v-else class="size-3.5" aria-hidden="true" />
-        额度用完后：{{ QUOTA_OVERFLOW_SHORT[overflow] }}
-      </span>
       <span>适用模型：{{ modelsSummary(subscription.models, 3) }}</span>
       <span>来源：{{ subscription.benefitGroupId ? '用户组福利' : SUBSCRIPTION_SOURCE_LABELS[subscription.source] ?? subscription.source }}</span>
-      <span v-if="!live">状态：{{ SUBSCRIPTION_STATUS_LABELS[subscription.status] ?? subscription.status }}</span>
       <RouterLink
         v-if="live && storeLink"
         to="/console/store"

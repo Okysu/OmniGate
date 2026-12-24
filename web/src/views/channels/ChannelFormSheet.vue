@@ -1,17 +1,22 @@
 <script setup lang="ts">
+import type { SectionTab } from '@/components/settings/SectionTabs.vue'
 import type { ChannelFormState } from '@/lib/channelForm'
 import type { PluginFormState } from './pluginForm'
 import type { AnthropicAuthHeader, Channel, ChannelScope, ChannelType, MaxTokensField, PluginManifest } from '@/lib/types'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { CircleAlert, Download, KeyRound, Loader2, Plus, RefreshCw, Trash2 } from '@lucide/vue'
+import { Boxes, CircleAlert, Download, KeyRound, Loader2, Plus, RefreshCw, Route, Settings2, Share2, SlidersHorizontal, Trash2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
-import FormField from '@/components/FormField.vue'
 import SharePicker from '@/components/SharePicker.vue'
+import UnitInput from '@/components/UnitInput.vue'
+import SectionTabs from '@/components/settings/SectionTabs.vue'
+import SettingGroup from '@/components/settings/SettingGroup.vue'
+import SettingRow from '@/components/settings/SettingRow.vue'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { api, errorMessage, fieldErrors, isApiError, isVersionConflict } from '@/lib/api'
@@ -68,6 +73,34 @@ watch(() => open.value && ownPrivate.value ? current.value?.id || 'new' : '', as
 })
 const isEdit = computed(() => current.value !== null)
 
+// ---------- sections ----------
+type Tab = 'basic' | 'models' | 'routing' | 'advanced' | 'sharing'
+const tab = ref<Tab>('basic')
+function tabOf(key: string): Tab | null {
+  if (key === 'models')
+    return 'models'
+  if (['priority', 'weight', 'alerts', 'alerts.balanceBelow'].includes(key))
+    return 'routing'
+  if (['config.headers', 'config.timeoutSeconds', 'config.maxTokensField', 'config.authHeader'].includes(key))
+    return 'advanced'
+  if (key === 'scope' || key.startsWith('sharedWith'))
+    return 'sharing'
+  if (['name', 'type', 'baseUrl', 'status', 'apiKey', 'pluginVersionId'].includes(key) || /^(?:pluginConfig|secrets)\./.test(key))
+    return 'basic'
+  return null
+}
+const tabs = computed<SectionTab<Tab>[]>(() => {
+  const bad = new Set(Object.keys(errors.value).map(tabOf))
+  const mark = (t: Tab) => (bad.has(t) ? 'error' as const : null)
+  return [
+    { value: 'basic', label: '基本与凭据', icon: Settings2, mark: mark('basic') },
+    { value: 'models', label: '模型映射', icon: Boxes, mark: mark('models') },
+    { value: 'routing', label: '路由与告警', icon: Route, mark: mark('routing') },
+    { value: 'advanced', label: '高级', icon: SlidersHorizontal, mark: mark('advanced') },
+    { value: 'sharing', label: '共享', icon: Share2, mark: mark('sharing') },
+  ]
+})
+
 // ---------- plugin ----------
 const pluginState = ref<PluginFormState>(emptyPluginForm())
 /** Remounts the plugin section (fresh load) on every open / reload. */
@@ -77,6 +110,7 @@ let prefilledBaseUrl = ''
 let prefilledModels = ''
 
 function reset(c: Channel | null) {
+  tab.value = 'basic'
   current.value = c
   Object.assign(form, c ? formFromChannel(c) : emptyChannelForm())
   errors.value = {}
@@ -217,10 +251,14 @@ const otherErrors = computed(() => {
   return Object.entries(errors.value).filter(([k]) => !known.has(k) && !inline(k))
 })
 
-/** Brings the first inline error (or the conflict banner) into view. */
+/** Opens the first section with an error and brings the message (or the conflict banner) into view. */
 function revealFirstError() {
+  if (!tabs.value.find(t => t.value === tab.value)?.mark)
+    tab.value = tabs.value.find(t => t.mark)?.value ?? tab.value
   void nextTick(() => {
-    document.querySelector('#channel-form [role=alert]')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    Array.from(document.querySelectorAll<HTMLElement>('#channel-form [role=alert]'))
+      .find(el => el.offsetParent !== null)
+      ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   })
 }
 
@@ -228,6 +266,7 @@ async function submit() {
   formError.value = null
   if (pluginState.value.error || (pluginState.value.pluginId && !pluginState.value.loading && (!pluginState.value.versionId || !pluginState.value.manifest))) {
     formError.value = pluginState.value.error || '请选择有效的插件与版本'
+    tab.value = 'basic'
     return
   }
   errors.value = validate()
@@ -242,6 +281,7 @@ async function submit() {
   }
   if (!current.value && !pluginState.value.versionId) {
     formError.value = '请选择插件与版本'
+    tab.value = 'basic'
     return
   }
   saving.value = true
@@ -341,7 +381,7 @@ function setScope(v: unknown) {
 
 <template>
   <Sheet v-model:open="open">
-    <SheetContent class="w-full gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[90vw] data-[side=right]:xl:max-w-6xl" @interact-outside="(e: Event) => saving && e.preventDefault()">
+    <SheetContent class="w-full gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[90vw] data-[side=right]:lg:max-w-5xl" @interact-outside="(e: Event) => saving && e.preventDefault()">
       <SheetHeader class="border-b">
         <SheetTitle>{{ isEdit ? `编辑渠道：${current?.name}` : '新建渠道' }}</SheetTitle>
         <SheetDescription>
@@ -349,353 +389,259 @@ function setScope(v: unknown) {
         </SheetDescription>
       </SheetHeader>
 
-      <form id="channel-form" class="flex-1 space-y-6 overflow-y-auto p-4" novalidate @submit.prevent="submit">
-        <div v-if="conflict" class="border-destructive/40 bg-destructive/5 space-y-2 rounded-lg border p-3 text-sm" role="alert">
-          <p class="text-destructive flex items-center gap-1.5 font-medium">
-            <CircleAlert class="size-4" />
-            该渠道已被他人修改
-          </p>
-          <p class="text-muted-foreground">
-            你的修改尚未保存。加载最新数据会丢弃当前表单中的修改。
-          </p>
-          <Button type="button" variant="outline" size="sm" :disabled="reloading" @click="reloadLatest">
-            <RefreshCw :class="reloading ? 'animate-spin' : ''" />
-            加载最新数据
-          </Button>
-        </div>
+      <form id="channel-form" class="bg-muted/30 flex-1 space-y-6 overflow-y-auto p-4 [--section-top:0px] sm:p-6" novalidate @submit.prevent="submit">
+        <Alert v-if="conflict" variant="destructive">
+          <CircleAlert />
+          <AlertTitle>该渠道已被他人修改</AlertTitle>
+          <AlertDescription>你的修改尚未保存。加载最新数据会丢弃当前表单中的修改。</AlertDescription>
+          <AlertAction>
+            <Button type="button" variant="outline" size="sm" :disabled="reloading" @click="reloadLatest">
+              <RefreshCw :class="reloading ? 'animate-spin' : ''" />
+              加载最新数据
+            </Button>
+          </AlertAction>
+        </Alert>
+        <Alert v-if="otherErrors.length" variant="destructive">
+          <CircleAlert />
+          <AlertDescription>
+            <p v-for="[k, v] in otherErrors" :key="k">
+              {{ k }}：{{ v }}
+            </p>
+          </AlertDescription>
+        </Alert>
 
-        <PluginSection
-          :key="pluginKey"
-          v-model:state="pluginState"
-          :channel="current"
-          :errors="errors"
-          @manifest="onPluginManifest"
-        />
+        <SectionTabs v-model="tab" :sections="tabs" label="渠道设置分组">
+          <template #basic>
+            <PluginSection
+              :key="pluginKey"
+              v-model:state="pluginState"
+              :channel="current"
+              :errors="errors"
+              @manifest="onPluginManifest"
+            />
 
-        <Separator />
-
-        <!-- 基本信息 -->
-        <section class="space-y-4">
-          <h3 class="text-sm font-semibold">
-            基本信息
-          </h3>
-          <FormField label="名称" for="ch-name" required :error="errors.name">
-            <Input id="ch-name" v-model="form.name" maxlength="64" placeholder="例如：OpenAI 主账号" :aria-invalid="!!errors.name" />
-          </FormField>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <FormField label="类型" for="ch-type" required :error="errors.type" :hint="typeLockedBy ? `由插件「${typeLockedBy}」决定；可在插件区域切换` : isEdit ? '请通过切换插件修改协议类型' : undefined">
-              <Select :model-value="form.type" :disabled="isEdit || !!typeLockedBy" @update:model-value="setType">
-                <SelectTrigger id="ch-type" class="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="t in typeOptions" :key="t" :value="t">
-                    {{ CHANNEL_TYPE_LABELS[t] }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </FormField>
-            <FormField label="启用" for="ch-status">
-              <div class="flex h-9 items-center gap-2">
+            <SettingGroup title="基本信息">
+              <SettingRow label="名称" for="ch-name" :error="errors.name">
+                <Input id="ch-name" v-model="form.name" maxlength="64" required placeholder="例如：OpenAI 主账号" :aria-invalid="!!errors.name" />
+              </SettingRow>
+              <SettingRow layout="switch" label="启用" for="ch-status" :description="form.status === 'enabled' ? '正在参与路由。' : '已停用，不参与路由。'">
                 <Switch id="ch-status" :model-value="form.status === 'enabled'" @update:model-value="(v: boolean) => (form.status = v ? 'enabled' : 'disabled')" />
-                <span class="text-muted-foreground text-sm">{{ form.status === 'enabled' ? '已启用' : '已停用（不参与路由）' }}</span>
-              </div>
-            </FormField>
-          </div>
-          <FormField label="Base URL" for="ch-base" required :error="errors.baseUrl" :hint="baseUrlHint.hint">
-            <Input id="ch-base" v-model="form.baseUrl" type="url" :placeholder="baseUrlHint.example" class="font-mono text-xs" :aria-invalid="!!errors.baseUrl" />
-          </FormField>
-        </section>
+              </SettingRow>
+              <SettingRow label="类型" for="ch-type" :error="errors.type" :description="typeLockedBy ? `由插件「${typeLockedBy}」决定，切换插件可更改。` : isEdit ? '请通过切换插件修改协议类型。' : undefined">
+                <Select :model-value="form.type" :disabled="isEdit || !!typeLockedBy" @update:model-value="setType">
+                  <SelectTrigger id="ch-type" class="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="t in typeOptions" :key="t" :value="t">
+                      {{ CHANNEL_TYPE_LABELS[t] }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </SettingRow>
+            </SettingGroup>
 
-        <Separator />
+            <SettingGroup title="地址与凭据">
+              <SettingRow layout="stacked" label="Base URL" for="ch-base" :error="errors.baseUrl" :description="baseUrlHint.hint">
+                <Input id="ch-base" v-model="form.baseUrl" type="url" required :placeholder="baseUrlHint.example" class="font-mono text-xs" :aria-invalid="!!errors.baseUrl" />
+              </SettingRow>
+              <SettingRow v-if="isEdit && current?.secret.set" layout="switch" label="更换 API Key" for="ch-replace-key">
+                <template #badge>
+                  <Badge variant="outline" class="font-mono font-normal">
+                    <KeyRound />
+                    {{ current.secret.hint || '已设置' }}
+                  </Badge>
+                </template>
+                <Switch id="ch-replace-key" :model-value="form.replaceKey" @update:model-value="(v: boolean) => { form.replaceKey = v; if (!v) form.apiKey = '' }" />
+              </SettingRow>
+              <SettingRow v-if="!isEdit || form.replaceKey" layout="stacked" :label="isEdit ? '新的 API Key' : 'API Key'" for="ch-key" :error="errors.apiKey" description="加密存储，保存后不再显示明文。">
+                <Input id="ch-key" v-model="form.apiKey" type="password" autocomplete="new-password" placeholder="sk-…" class="font-mono text-xs" :aria-invalid="!!errors.apiKey" />
+              </SettingRow>
+            </SettingGroup>
+          </template>
 
-        <!-- 凭据 -->
-        <section class="space-y-4">
-          <h3 class="text-sm font-semibold">
-            凭据
-          </h3>
-          <div v-if="isEdit && current?.secret.set" class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
-            <div class="flex items-center gap-2 text-sm">
-              <KeyRound class="text-muted-foreground size-4" />
-              <span>已设置</span>
-              <span class="font-mono text-xs">{{ current.secret.hint ?? '' }}</span>
-            </div>
-            <label class="flex items-center gap-2 text-sm">
-              <Switch :model-value="form.replaceKey" @update:model-value="(v: boolean) => { form.replaceKey = v; if (!v) form.apiKey = '' }" />
-              更换 API Key
-            </label>
-          </div>
-          <FormField
-            v-if="!isEdit || form.replaceKey"
-            :label="isEdit ? '新的 API Key' : 'API Key'"
-            for="ch-key"
-            required
-            :error="errors.apiKey"
-            hint="加密存储，保存后不再显示明文。"
-          >
-            <Input id="ch-key" v-model="form.apiKey" type="password" autocomplete="new-password" placeholder="sk-…" class="font-mono text-xs" :aria-invalid="!!errors.apiKey" />
-          </FormField>
-        </section>
-
-        <Separator />
-
-        <!-- 模型映射 -->
-        <section class="space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold">
-              模型映射
-            </h3>
-            <Button
-              v-if="isEdit"
-              type="button"
-              variant="outline"
-              size="sm"
-              title="使用已保存的 Base URL 与 API Key 请求上游模型列表"
-              @click="discoverOpen = true"
-            >
-              <Download />
-              从上游获取模型
-            </Button>
-          </div>
-          <p class="text-muted-foreground text-xs">
-            左侧为对外的逻辑模型名（客户端请求中的 model），右侧为发往上游的模型名；右侧留空表示与逻辑名相同。
-            <template v-if="form.type === 'openai'">
-              「上游协议」选择该模型在上游使用的 OpenAI 接口：只支持 Responses 的模型（如部分 GPT 新模型）选 Responses，网关会在 Chat / Anthropic / Responses 之间自动转换。
-            </template>
-            <template v-if="!isEdit">
-              保存渠道后可从上游自动获取模型列表。
-            </template>
-          </p>
-          <div class="space-y-2">
-            <div class="text-muted-foreground hidden gap-2 text-xs sm:grid" :class="modelGridClass">
-              <span>逻辑模型</span><span>上游模型</span><span v-if="form.type === 'openai'">上游协议</span><span class="w-8" />
-            </div>
-            <div v-for="(m, i) in form.models" :key="i" class="grid gap-2" :class="modelGridClass">
-              <Input v-model="m.model" placeholder="gpt-4o" class="font-mono text-xs" :aria-label="`第 ${i + 1} 行逻辑模型`" />
-              <Input v-model="m.upstreamModel" :placeholder="m.model || '同逻辑名'" class="font-mono text-xs" :aria-label="`第 ${i + 1} 行上游模型`" />
-              <Select v-if="form.type === 'openai'" :model-value="m.upstreamProtocol ?? 'chat'" @update:model-value="(v) => { m.upstreamProtocol = v === 'responses' ? 'responses' : undefined }">
-                <SelectTrigger class="w-full text-xs" :aria-label="`第 ${i + 1} 行上游协议`">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="chat">
-                    Chat Completions
-                  </SelectItem>
-                  <SelectItem value="responses">
-                    Responses
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-              <Button type="button" variant="ghost" size="icon" :aria-label="`删除第 ${i + 1} 行`" @click="removeModelRow(i)">
-                <Trash2 />
-              </Button>
-            </div>
-          </div>
-          <p v-if="errors.models" class="text-destructive text-xs" role="alert">
-            {{ errors.models }}
-          </p>
-          <Button type="button" variant="ghost" size="sm" @click="addModelRow">
-            <Plus />
-            添加一行
-          </Button>
-        </section>
-
-        <Separator />
-
-        <!-- 路由 -->
-        <section class="space-y-4">
-          <h3 class="text-sm font-semibold">
-            路由
-          </h3>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <FormField label="优先级" for="ch-priority" :error="errors.priority" hint="越大越优先；失败时回退到下一优先级。">
-              <Input id="ch-priority" v-model.number="form.priority" type="number" min="-1000" max="1000" step="1" />
-            </FormField>
-            <FormField label="权重" for="ch-weight" :error="errors.weight" hint="同优先级内按权重加权随机（1–1000）。">
-              <Input id="ch-weight" v-model.number="form.weight" type="number" min="1" max="1000" step="1" />
-            </FormField>
-          </div>
-        </section>
-
-        <Separator />
-
-        <!-- 告警 -->
-        <section class="space-y-4" data-testid="channel-alerts">
-          <h3 class="text-sm font-semibold">
-            告警
-          </h3>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <FormField label="上游余额告警阈值" for="ch-balance-below" :error="errors['alerts.balanceBelow'] ?? errors.alerts">
-              <Input id="ch-balance-below" v-model="form.balanceBelow" inputmode="decimal" placeholder="不告警" class="font-mono tabular-nums" :aria-invalid="!!(errors['alerts.balanceBelow'] ?? errors.alerts)" data-testid="channel-balance-below" />
-              <template #hint>
-                渠道插件 balance 能力返回的余额低于此值时，通知渠道所有者（平台渠道另通知渠道管理员）。按插件返回的币种比较，币种不同时不比较；留空表示不告警。
-                <span v-if="hasBalanceCapability === false" class="text-amber-700 dark:text-amber-400">当前插件没有 balance 能力，此阈值不会生效。</span>
+          <template #models>
+            <SettingGroup title="模型映射">
+              <template #description>
+                左侧为对外的逻辑模型名（客户端请求中的 model），右侧为发往上游的模型名；右侧留空表示与逻辑名相同。
+                <template v-if="form.type === 'openai'">
+                  「上游协议」选择该模型在上游使用的 OpenAI 接口：只支持 Responses 的模型（如部分 GPT 新模型）选 Responses，网关会在 Chat / Anthropic / Responses 之间自动转换。
+                </template>
+                <template v-if="!isEdit">
+                  保存渠道后可从上游自动获取模型列表。
+                </template>
               </template>
-            </FormField>
-          </div>
-        </section>
+              <template v-if="isEdit" #action>
+                <Button type="button" variant="outline" size="sm" title="使用已保存的 Base URL 与 API Key 请求上游模型列表" @click="discoverOpen = true">
+                  <Download />
+                  从上游获取模型
+                </Button>
+              </template>
+              <div class="space-y-2 px-6 py-5">
+                <div class="text-muted-foreground hidden gap-2 text-xs font-medium sm:grid" :class="modelGridClass">
+                  <span>逻辑模型</span><span>上游模型</span><span v-if="form.type === 'openai'">上游协议</span><span class="w-9" />
+                </div>
+                <div v-for="(m, i) in form.models" :key="i" class="grid gap-2 max-sm:grid-cols-[1fr_auto] max-sm:border-b max-sm:pb-3 max-sm:*:col-start-1" :class="modelGridClass">
+                  <Input v-model="m.model" placeholder="gpt-4o" class="font-mono text-xs" :aria-label="`第 ${i + 1} 行逻辑模型`" />
+                  <Input v-model="m.upstreamModel" :placeholder="m.model || '同逻辑名'" class="font-mono text-xs" :aria-label="`第 ${i + 1} 行上游模型`" />
+                  <Select v-if="form.type === 'openai'" :model-value="m.upstreamProtocol ?? 'chat'" @update:model-value="(v) => { m.upstreamProtocol = v === 'responses' ? 'responses' : undefined }">
+                    <SelectTrigger class="w-full text-xs" :aria-label="`第 ${i + 1} 行上游协议`">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="chat">
+                        Chat Completions
+                      </SelectItem>
+                      <SelectItem value="responses">
+                        Responses
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Button type="button" variant="ghost" size="icon" class="max-sm:col-start-2! max-sm:row-start-1" :aria-label="`删除第 ${i + 1} 行`" @click="removeModelRow(i)">
+                    <Trash2 />
+                  </Button>
+                </div>
+                <FieldError v-if="errors.models">
+                  {{ errors.models }}
+                </FieldError>
+              </div>
+              <template #footer>
+                <span class="text-muted-foreground mr-auto text-xs tabular-nums">共 {{ form.models.filter(m => m.model.trim()).length }} 个模型</span>
+                <Button type="button" variant="outline" size="sm" @click="addModelRow">
+                  <Plus />
+                  添加一行
+                </Button>
+              </template>
+            </SettingGroup>
+          </template>
 
-        <Separator />
+          <template #routing>
+            <SettingGroup title="路由" description="同一模型有多个渠道可用时，决定先用哪个。">
+              <SettingRow label="优先级" for="ch-priority" :error="errors.priority" description="越大越优先；失败时回退到下一优先级。">
+                <Input id="ch-priority" v-model.number="form.priority" type="number" min="-1000" max="1000" step="1" class="tabular-nums" :aria-invalid="!!errors.priority" />
+              </SettingRow>
+              <SettingRow label="权重" for="ch-weight" :error="errors.weight" description="同优先级内按权重加权随机（1–1000）。">
+                <Input id="ch-weight" v-model.number="form.weight" type="number" min="1" max="1000" step="1" class="tabular-nums" :aria-invalid="!!errors.weight" />
+              </SettingRow>
+              <SettingRow layout="switch" label="永远在线（不熔断）" for="ch-always-on" description="无论失败多少次，请求都照常发往此渠道，熔断器只记录健康状态。适合只有这一个渠道、宁可让请求自己失败也不想被拦截的场景。">
+                <Switch id="ch-always-on" v-model="form.alwaysOn" />
+              </SettingRow>
+            </SettingGroup>
+            <SettingGroup title="告警" data-testid="channel-alerts">
+              <SettingRow label="上游余额告警阈值" for="ch-balance-below" :error="errors['alerts.balanceBelow'] ?? errors.alerts">
+                <template #description>
+                  渠道插件 balance 能力返回的余额低于此值时，通知渠道所有者（平台渠道另通知渠道管理员）。按插件返回的币种比较，币种不同时不比较；留空表示不告警。
+                  <span v-if="hasBalanceCapability === false" class="mt-1 block text-amber-700 dark:text-amber-400">当前插件没有 balance 能力，此阈值不会生效。</span>
+                </template>
+                <Input id="ch-balance-below" v-model="form.balanceBelow" inputmode="decimal" placeholder="不告警" class="font-mono tabular-nums" :aria-invalid="!!(errors['alerts.balanceBelow'] ?? errors.alerts)" data-testid="channel-balance-below" />
+              </SettingRow>
+            </SettingGroup>
+          </template>
 
-        <!-- 高级 -->
-        <section class="space-y-4">
-          <h3 class="text-sm font-semibold">
-            高级
-          </h3>
-          <div class="space-y-2">
-            <Label>自定义请求头</Label>
-            <div v-for="(h, i) in form.headers" :key="i" class="grid grid-cols-[1fr_1fr_auto] gap-2">
-              <Input v-model="h.key" placeholder="X-Header-Name" class="font-mono text-xs" :aria-label="`第 ${i + 1} 个请求头名称`" />
-              <Input v-model="h.value" placeholder="值" class="font-mono text-xs" :aria-label="`第 ${i + 1} 个请求头值`" />
-              <Button type="button" variant="ghost" size="icon" :aria-label="`删除第 ${i + 1} 个请求头`" @click="form.headers.splice(i, 1)">
-                <Trash2 />
-              </Button>
-            </div>
-            <p v-if="errors['config.headers']" class="text-destructive text-xs" role="alert">
-              {{ errors['config.headers'] }}
-            </p>
-            <p v-else class="text-muted-foreground text-xs">
-              最多 20 个；不能包含 Authorization、x-api-key 等认证与连接相关的头。
-            </p>
-            <Button type="button" variant="ghost" size="sm" @click="addHeaderRow">
-              <Plus />
-              添加请求头
-            </Button>
-          </div>
-          <div v-if="form.type === 'openai'" class="flex items-start justify-between gap-4 rounded-lg border p-3">
-            <div class="space-y-1">
-              <Label for="ch-responses">支持 Responses API</Label>
-              <p class="text-muted-foreground text-xs">
-                开启后，客户端的 /v1/responses 请求可以直通到此渠道（上游需支持 OpenAI Responses 接口）。
-              </p>
-            </div>
-            <Switch id="ch-responses" v-model="form.supportsResponses" />
-          </div>
-          <div v-if="form.type === 'openai'" class="flex items-start justify-between gap-4 rounded-lg border p-3">
-            <div class="space-y-1">
-              <Label for="ch-completions">支持 Completions（/v1/completions，含 FIM）</Label>
-              <p class="text-muted-foreground text-xs">
-                开启后，客户端的 /v1/completions 请求（含 suffix 的 FIM 代码补全）会原样直通到此渠道的 {Base URL}/completions；未开启的渠道不会接收这类请求。
-                例如 DeepSeek 的 FIM 补全需要把 Base URL 设为 <span class="font-mono">https://api.deepseek.com/beta</span>。
-              </p>
-            </div>
-            <Switch id="ch-completions" v-model="form.supportsCompletions" />
-          </div>
-          <div class="flex items-start justify-between gap-4 rounded-lg border p-3">
-            <div class="space-y-1">
-              <Label for="ch-always-on">永远在线（不熔断）</Label>
-              <p class="text-muted-foreground text-xs">
-                开启后，无论失败多少次，请求都会照常发往此渠道，熔断器只记录健康状态、不拦截。适合只有这一个渠道、宁可让请求自己失败也不想被拦截的场景。
-              </p>
-            </div>
-            <Switch id="ch-always-on" v-model="form.alwaysOn" />
-          </div>
-          <div class="flex items-start justify-between gap-4 rounded-lg border p-3">
-            <div class="space-y-1">
-              <Label for="ch-gzip">上游请求压缩（Gzip）</Label>
-              <p class="text-muted-foreground text-xs">
-                仅在上游支持 Gzip 请求体时开启。主站和 Edge 会尝试压缩至少 1 KiB 的 Chat、Responses 和 Messages 请求。请求转换后再压缩，带签名 Hook 的插件跳过压缩。
-              </p>
-            </div>
-            <Switch id="ch-gzip" v-model="form.gzipRequests" />
-          </div>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <FormField label="超时（秒）" for="ch-timeout" :error="errors['config.timeoutSeconds']" hint="等待上游响应头的超时（不限制流式响应的总时长）。0 = 默认 60 秒，-1 = 不限制；画图、大文件上传等要很久才返回的渠道可设为不限制。">
-              <Input id="ch-timeout" v-model.number="form.timeoutSeconds" type="number" min="-1" step="1" />
-            </FormField>
-            <FormField
-              v-if="form.type === 'openai'"
-              label="输出上限字段"
-              for="ch-maxtokens"
-              :error="errors['config.maxTokensField']"
-              hint="跨协议转换到此渠道时，输出 token 上限使用的字段名。"
-            >
-              <Select :model-value="form.maxTokensField" @update:model-value="setMaxTokensField">
-                <SelectTrigger id="ch-maxtokens" class="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="max_tokens">
-                    max_tokens（默认）
-                  </SelectItem>
-                  <SelectItem value="max_completion_tokens">
-                    max_completion_tokens
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </FormField>
-            <FormField
-              v-if="form.type === 'anthropic'"
-              label="认证方式"
-              for="ch-auth"
-              :error="errors['config.authHeader']"
-              hint="密钥放在哪个请求头。第三方 Anthropic 兼容服务有的只认 x-api-key，有的只认 Authorization: Bearer（对应 Claude Code 的 ANTHROPIC_AUTH_TOKEN）。"
-            >
-              <Select :model-value="form.authHeader" @update:model-value="setAuthHeader">
-                <SelectTrigger id="ch-auth" class="w-full" data-testid="channel-auth-header">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="auto">
-                    自动（官方只发 x-api-key，第三方两种都发）
-                  </SelectItem>
-                  <SelectItem value="x-api-key">
-                    x-api-key
-                  </SelectItem>
-                  <SelectItem value="bearer">
-                    Authorization: Bearer
-                  </SelectItem>
-                  <SelectItem value="both">
-                    两种都发
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </FormField>
-          </div>
-        </section>
+          <template #advanced>
+            <SettingGroup title="接口支持">
+              <SettingRow v-if="form.type === 'openai'" layout="switch" label="支持 Responses API" for="ch-responses" description="开启后，客户端的 /v1/responses 请求可以直通到此渠道（上游需支持 OpenAI Responses 接口）。">
+                <Switch id="ch-responses" v-model="form.supportsResponses" />
+              </SettingRow>
+              <SettingRow v-if="form.type === 'openai'" layout="switch" label="支持 Completions（含 FIM）" for="ch-completions">
+                <template #description>
+                  客户端的 /v1/completions 请求（含 suffix 的 FIM 代码补全）会原样直通到此渠道的 {Base URL}/completions；未开启的渠道不会接收这类请求。
+                  例如 DeepSeek 的 FIM 补全需要把 Base URL 设为 <span class="font-mono">https://api.deepseek.com/beta</span>。
+                </template>
+                <Switch id="ch-completions" v-model="form.supportsCompletions" />
+              </SettingRow>
+              <SettingRow layout="switch" label="上游请求压缩（Gzip）" for="ch-gzip" description="仅在上游支持 Gzip 请求体时开启。主站和 Edge 会尝试压缩至少 1 KiB 的 Chat、Responses 和 Messages 请求。请求转换后再压缩，带签名 Hook 的插件跳过压缩。">
+                <Switch id="ch-gzip" v-model="form.gzipRequests" />
+              </SettingRow>
+              <SettingRow v-if="form.type === 'openai'" label="输出上限字段" for="ch-maxtokens" :error="errors['config.maxTokensField']" description="跨协议转换到此渠道时，输出 token 上限使用的字段名。">
+                <Select :model-value="form.maxTokensField" @update:model-value="setMaxTokensField">
+                  <SelectTrigger id="ch-maxtokens" class="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="max_tokens">
+                      max_tokens（默认）
+                    </SelectItem>
+                    <SelectItem value="max_completion_tokens">
+                      max_completion_tokens
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </SettingRow>
+              <SettingRow v-if="form.type === 'anthropic'" label="认证方式" for="ch-auth" :error="errors['config.authHeader']" description="密钥放在哪个请求头。第三方 Anthropic 兼容服务有的只认 x-api-key，有的只认 Authorization: Bearer（对应 Claude Code 的 ANTHROPIC_AUTH_TOKEN）。">
+                <Select :model-value="form.authHeader" @update:model-value="setAuthHeader">
+                  <SelectTrigger id="ch-auth" class="w-full" data-testid="channel-auth-header">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">
+                      自动（官方只发 x-api-key，第三方两种都发）
+                    </SelectItem>
+                    <SelectItem value="x-api-key">
+                      x-api-key
+                    </SelectItem>
+                    <SelectItem value="bearer">
+                      Authorization: Bearer
+                    </SelectItem>
+                    <SelectItem value="both">
+                      两种都发
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </SettingRow>
+            </SettingGroup>
+            <SettingGroup title="请求">
+              <SettingRow label="响应头超时" for="ch-timeout" :error="errors['config.timeoutSeconds']" description="等待上游响应头的时间，不限制流式响应的总时长。0 = 默认 60 秒，-1 = 不限制；画图、大文件上传等要很久才返回的渠道可设为不限制。">
+                <UnitInput id="ch-timeout" v-model.number="form.timeoutSeconds" type="number" min="-1" step="1" suffix="秒" :aria-invalid="!!errors['config.timeoutSeconds']" />
+              </SettingRow>
+              <SettingRow layout="stacked" label="自定义请求头" :error="errors['config.headers']" description="最多 20 个；不能包含 Authorization、x-api-key 等认证与连接相关的头。">
+                <div class="space-y-2">
+                  <div v-for="(h, i) in form.headers" :key="i" class="grid grid-cols-[1fr_1fr_auto] gap-2">
+                    <Input v-model="h.key" placeholder="X-Header-Name" class="font-mono text-xs" :aria-label="`第 ${i + 1} 个请求头名称`" />
+                    <Input v-model="h.value" placeholder="值" class="font-mono text-xs" :aria-label="`第 ${i + 1} 个请求头值`" />
+                    <Button type="button" variant="ghost" size="icon" :aria-label="`删除第 ${i + 1} 个请求头`" @click="form.headers.splice(i, 1)">
+                      <Trash2 />
+                    </Button>
+                  </div>
+                  <Button type="button" variant="outline" size="sm" @click="addHeaderRow">
+                    <Plus />
+                    添加请求头
+                  </Button>
+                </div>
+              </SettingRow>
+            </SettingGroup>
+          </template>
 
-        <Separator />
-
-        <!-- 共享 -->
-        <section class="space-y-4">
-          <h3 class="text-sm font-semibold">
-            共享
-          </h3>
-          <FormField label="范围" for="ch-scope" :error="errors.scope" :hint="SCOPE_DESCRIPTIONS[form.scope]">
-            <Select :model-value="form.scope" @update:model-value="setScope">
-              <SelectTrigger id="ch-scope" class="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem v-for="s in SCOPES" :key="s" :value="s" :disabled="s === 'global' && !canManage && current?.scope !== 'global'">
-                  {{ SCOPE_LABELS[s] }}{{ s === 'global' && !canManage ? '（需要渠道管理权限）' : '' }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </FormField>
-          <div v-if="ownPrivate" class="space-y-2 rounded-md border p-3">
-            <div class="flex items-center justify-between gap-3">
-              <Label for="ch-edge">允许 Edge 直连</Label>
-              <Switch id="ch-edge" v-model="form.edgeEnabled" :disabled="!edgeNodes.length && !form.edgeEnabled" />
-            </div>
-            <p class="text-xs text-muted-foreground">
-              {{ edgeFailed ? '节点授权加载失败' : edgeNodes.length ? `可用节点 · ${edgeNodes.join('、')}` : '暂无授权节点' }}。使用对应节点的 API 地址时生效，渠道仍仅限自己使用。
-            </p>
-            <p class="text-xs text-amber-600">
-              开启后，当前和今后获授权的节点可接触请求正文和上游凭据。
-              <strong v-if="/^http:\/\//i.test(form.baseUrl.trim())">HTTP 上游会明文传输正文和凭据。</strong>
-            </p>
-          </div>
-          <FormField v-if="form.scope === 'shared'" label="共享给" for="ch-share" :error="errors.sharedWith ?? errors['sharedWith.users'] ?? errors['sharedWith.groups']" :hint="canManage ? '被邀请的用户需要在「渠道 → 共享给我的」中接受后才能使用此渠道；用户组的成员无需接受。他们用自己的 API Key 调用，看不到 Base URL 与凭据。' : '被邀请的用户需要在「渠道 → 共享给我的」中接受后才能使用此渠道（对他们不计费，上游费用由你承担）。他们看不到 Base URL 与凭据。'">
-            <SharePicker id="ch-share" v-model="form.sharedWith" :can-share-groups="canManage" :shares="current ? current.shares : []" />
-          </FormField>
-        </section>
-
-        <div v-if="otherErrors.length" class="text-destructive space-y-1 text-xs" role="alert">
-          <p v-for="[k, v] in otherErrors" :key="k">
-            {{ k }}：{{ v }}
-          </p>
-        </div>
+          <template #sharing>
+            <SettingGroup title="共享" description="谁可以使用这个渠道。">
+              <SettingRow label="范围" for="ch-scope" :error="errors.scope" :description="SCOPE_DESCRIPTIONS[form.scope]">
+                <Select :model-value="form.scope" @update:model-value="setScope">
+                  <SelectTrigger id="ch-scope" class="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="s in SCOPES" :key="s" :value="s" :disabled="s === 'global' && !canManage && current?.scope !== 'global'">
+                      {{ SCOPE_LABELS[s] }}{{ s === 'global' && !canManage ? '（需要渠道管理权限）' : '' }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </SettingRow>
+              <SettingRow v-if="ownPrivate" layout="switch" label="允许 Edge 直连" for="ch-edge">
+                <template #description>
+                  {{ edgeFailed ? '节点授权加载失败' : edgeNodes.length ? `可用节点 · ${edgeNodes.join('、')}` : '暂无授权节点' }}。使用对应节点的 API 地址时生效，渠道仍仅限自己使用。
+                  <span class="mt-1 block text-amber-700 dark:text-amber-400">
+                    开启后，当前和今后获授权的节点可接触请求正文和上游凭据。
+                    <strong v-if="/^http:\/\//i.test(form.baseUrl.trim())">HTTP 上游会明文传输正文和凭据。</strong>
+                  </span>
+                </template>
+                <Switch id="ch-edge" v-model="form.edgeEnabled" :disabled="!edgeNodes.length && !form.edgeEnabled" />
+              </SettingRow>
+              <SettingRow v-if="form.scope === 'shared'" layout="stacked" label="共享给" for="ch-share" :error="errors.sharedWith ?? errors['sharedWith.users'] ?? errors['sharedWith.groups']" :description="canManage ? '被邀请的用户需要在「渠道 → 共享给我的」中接受后才能使用此渠道；用户组的成员无需接受。他们用自己的 API Key 调用，看不到 Base URL 与凭据。' : '被邀请的用户需要在「渠道 → 共享给我的」中接受后才能使用此渠道（对他们不计费，上游费用由你承担）。他们看不到 Base URL 与凭据。'">
+                <SharePicker id="ch-share" v-model="form.sharedWith" :can-share-groups="canManage" :shares="current ? current.shares : []" />
+              </SettingRow>
+            </SettingGroup>
+          </template>
+        </SectionTabs>
       </form>
 
       <SheetFooter class="border-t sm:flex-row sm:items-center sm:justify-end">
