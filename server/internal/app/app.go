@@ -83,18 +83,18 @@ type App struct {
 	prices   *pricing.Service
 	// coreRoutes lists the data-plane routes built into the gateway.
 	coreRoutes []gatewayRoute
-	plugins  *plugin.Service
-	pluginH  *plugin.Handler
-	subsH    *subscription.Handler
-	subs     *subscription.Service
-	channels *channel.Service
-	web      http.Handler // nil when OMNIGATE_WEB_ENABLED=false
-	workers  sync.WaitGroup
-	r5       *round5 // route rules and system settings
-	r6       *round6 // notifications
-	r7       *round7 // user groups and limits
-	plazaH   *plaza.Handler
-	journal  *journal.Journal // settlement journal (round10.go, ADR-0010)
+	plugins    *plugin.Service
+	pluginH    *plugin.Handler
+	subsH      *subscription.Handler
+	subs       *subscription.Service
+	channels   *channel.Service
+	web        http.Handler // nil when OMNIGATE_WEB_ENABLED=false
+	workers    sync.WaitGroup
+	r5         *round5 // route rules and system settings
+	r6         *round6 // notifications
+	r7         *round7 // user groups and limits
+	plazaH     *plaza.Handler
+	journal    *journal.Journal // settlement journal (round10.go, ADR-0010)
 }
 
 // Options lets tests inject dependencies.
