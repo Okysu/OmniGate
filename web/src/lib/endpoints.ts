@@ -344,6 +344,7 @@ export const billingApi = {
   /** My subscriptions (newest 50, including expired / cancelled) with current usage. */
   subscriptions: (signal?: AbortSignal) => api.get<Paginated<Subscription>>('/api/billing/subscriptions', { signal }),
   /** The order active subscriptions are used in (first used first); returns my subscriptions. */
+  finishDepleted: (id: string) => api.post<Subscription>(`/api/billing/subscriptions/${enc(id)}/finish`),
   reorderSubscriptions: (ids: string[]) => api.put<Paginated<Subscription>>('/api/billing/subscriptions/order', { ids }),
   /** Account billing preferences (what happens once subscription quota is used up). */
   preferences: (signal?: AbortSignal) => api.get<BillingPreferences>('/api/billing/preferences', { signal }),

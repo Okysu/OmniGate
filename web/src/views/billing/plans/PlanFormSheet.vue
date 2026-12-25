@@ -147,7 +147,7 @@ function applyPreset(key: PlanPresetKey) {
 }
 
 // ---------- errors ----------
-const KNOWN = new Set(['name', 'description', 'listPrice', 'duration', 'models', 'rules', 'stackable', 'group', 'stock', 'hidden'])
+const KNOWN = new Set(['name', 'description', 'listPrice', 'duration', 'models', 'rules', 'stackable', 'allowFinishDepleted', 'group', 'stock', 'hidden'])
 const otherErrors = computed(() => Object.entries(errors.value).filter(([k]) => {
   if (KNOWN.has(k))
     return false
@@ -304,6 +304,9 @@ async function reloadLatest() {
               </SettingRow>
               <SettingRow label="剩余库存" for="plan-stock" :error="errors.stock" description="-1 表示不限量；0 为售罄。购买或活动领取成功后扣减库存。">
                 <UnitInput id="plan-stock" v-model="form.stock" type="number" min="-1" step="1" suffix="份" :aria-invalid="!!errors.stock" />
+              </SettingRow>
+              <SettingRow layout="switch" label="用尽后允许结束订阅" for="plan-finish" description="对现有和新订阅生效。仅当所有适用模型都已无法使用且到期前不会恢复时，用户可主动结束订阅，再按新购办理。用户组福利除外。">
+                <Switch id="plan-finish" v-model="form.allowFinishDepleted" />
               </SettingRow>
               <SettingRow layout="switch" label="可叠加" for="plan-stackable" :description="form.stackable ? '每次开通（余额购买、兑换或管理员开通）都会生成一份新的独立订阅，额度相互叠加。' : '用户已有该套餐的有效订阅时，再次开通（含余额续费）只会延长现有订阅的到期时间，额度不叠加；用户也可以从其他套餐补差价升级到该套餐。'">
                 <Switch id="plan-stackable" v-model="form.stackable" :disabled="props.activity" />

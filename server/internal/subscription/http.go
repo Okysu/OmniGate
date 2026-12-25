@@ -31,6 +31,7 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Get("/plans", h.catalog)
 	r.With(auth.Require(authz.BillingOwn)).Get("/billing/subscriptions", h.mine)
 	r.With(auth.Require(authz.BillingOwn)).Put("/billing/subscriptions/order", h.reorderMine)
+	r.With(auth.Require(authz.BillingOwn)).Post("/billing/subscriptions/{id}/finish", h.finishDepleted)
 	r.With(auth.Require(authz.BillingOwn)).Get("/billing/preferences", h.getPrefs)
 	r.With(auth.Require(authz.BillingOwn)).Put("/billing/preferences", h.putPrefs)
 	h.cardRoutes(r)
@@ -81,22 +82,23 @@ func (h *Handler) AdminRoutes(r chi.Router) {
 
 // PlanJSON is the API form of a plan (contract §1).
 type PlanJSON struct {
-	Stock       int64     `json:"stock"`
-	Hidden      bool      `json:"hidden"`
-	ID          uuid.UUID `json:"id"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	ListPrice   *string   `json:"listPrice"`
-	Duration    string    `json:"duration"`
-	Models      []string  `json:"models"`
-	Rules       []Rule    `json:"rules"`
-	Stackable   bool      `json:"stackable"`
-	Group       string    `json:"group"`
-	Status      string    `json:"status"`
-	Subscribers int       `json:"subscribers"`
-	Version     int       `json:"version"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	Stock               int64     `json:"stock"`
+	Hidden              bool      `json:"hidden"`
+	ID                  uuid.UUID `json:"id"`
+	Name                string    `json:"name"`
+	Description         string    `json:"description"`
+	ListPrice           *string   `json:"listPrice"`
+	Duration            string    `json:"duration"`
+	Models              []string  `json:"models"`
+	Rules               []Rule    `json:"rules"`
+	AllowFinishDepleted bool      `json:"allowFinishDepleted"`
+	Stackable           bool      `json:"stackable"`
+	Group               string    `json:"group"`
+	Status              string    `json:"status"`
+	Subscribers         int       `json:"subscribers"`
+	Version             int       `json:"version"`
+	CreatedAt           time.Time `json:"createdAt"`
+	UpdatedAt           time.Time `json:"updatedAt"`
 }
 
 // PlanView renders p.
@@ -106,7 +108,7 @@ func PlanView(p *Plan) PlanJSON {
 		price = ptr(p.ListPrice.String())
 	}
 	return PlanJSON{Stock: p.Stock, Hidden: p.Hidden, ID: p.ID, Name: p.Name, Description: p.Description, ListPrice: price, Duration: p.Duration,
-		Models: p.Models, Rules: p.Rules, Stackable: p.Stackable, Group: p.Group, Status: p.Status, Subscribers: p.Subscribers,
+		Models: p.Models, Rules: p.Rules, AllowFinishDepleted: p.AllowFinishDepleted, Stackable: p.Stackable, Group: p.Group, Status: p.Status, Subscribers: p.Subscribers,
 		Version: p.Version, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 }
 
@@ -234,18 +236,19 @@ func (h *Handler) listPlans(w http.ResponseWriter, r *http.Request) {
 }
 
 type planBody struct {
-	Stock       *int64          `json:"stock"`
-	Hidden      *bool           `json:"hidden"`
-	Name        *string         `json:"name"`
-	Description *string         `json:"description"`
-	ListPrice   json.RawMessage `json:"listPrice"` // absent: unchanged; null: none
-	Duration    *string         `json:"duration"`
-	Models      *[]string       `json:"models"`
-	Rules       *[]Rule         `json:"rules"`
-	Stackable   *bool           `json:"stackable"`
-	Group       *string         `json:"group"`
-	Status      *string         `json:"status"`
-	Version     *int            `json:"version"`
+	Stock               *int64          `json:"stock"`
+	Hidden              *bool           `json:"hidden"`
+	Name                *string         `json:"name"`
+	Description         *string         `json:"description"`
+	ListPrice           json.RawMessage `json:"listPrice"` // absent: unchanged; null: none
+	Duration            *string         `json:"duration"`
+	Models              *[]string       `json:"models"`
+	Rules               *[]Rule         `json:"rules"`
+	AllowFinishDepleted *bool           `json:"allowFinishDepleted"`
+	Stackable           *bool           `json:"stackable"`
+	Group               *string         `json:"group"`
+	Status              *string         `json:"status"`
+	Version             *int            `json:"version"`
 	// SyncSubscriptionModels (update only) also writes the plan's model list
 	// to its active subscriptions, which otherwise keep their grant-time
 	// snapshot.
@@ -283,7 +286,7 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	details := map[string]any{}
-	in := PlanInput{Stock: body.Stock}
+	in := PlanInput{Stock: body.Stock, AllowFinishDepleted: true}
 	if body.Hidden != nil {
 		in.Hidden = *body.Hidden
 	}
@@ -302,6 +305,9 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Rules != nil {
 		in.Rules = *body.Rules
+	}
+	if body.AllowFinishDepleted != nil {
+		in.AllowFinishDepleted = *body.AllowFinishDepleted
 	}
 	if body.Stackable != nil {
 		in.Stackable = *body.Stackable
@@ -337,7 +343,7 @@ func (h *Handler) patchPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	details := map[string]any{}
 	patch := PlanPatch{Stock: body.Stock, Hidden: body.Hidden, Name: body.Name, Description: body.Description, Duration: body.Duration, Models: body.Models,
-		Rules: body.Rules, Stackable: body.Stackable, Group: body.Group, Status: body.Status, SyncSubscriptionModels: body.SyncSubscriptionModels,
+		Rules: body.Rules, AllowFinishDepleted: body.AllowFinishDepleted, Stackable: body.Stackable, Group: body.Group, Status: body.Status, SyncSubscriptionModels: body.SyncSubscriptionModels,
 		SyncSubscriptionLimits: body.SyncSubscriptionLimits, SyncSubscriptionWeights: body.SyncSubscriptionWeights, SyncSubscriptionRules: body.SyncSubscriptionRules}
 	patch.SetListPrice, patch.ListPrice = body.listPrice(details)
 	if body.Version == nil {
@@ -428,6 +434,20 @@ func (h *Handler) grant(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusOK
 	}
 	httpx.WriteJSON(w, status, v)
+}
+
+func (h *Handler) finishDepleted(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.WriteError(w, r, apperr.NotFound("订阅"))
+		return
+	}
+	v, err := h.svc.FinishDepleted(r.Context(), actor(r), id, meta(r))
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, v)
 }
 
 type cancelBody struct {

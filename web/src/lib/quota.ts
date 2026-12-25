@@ -432,6 +432,7 @@ export function sortSubscriptions(subs: Subscription[]): Subscription[] {
 
 /** Only hide packs with no replenishing or otherwise usable quota. */
 export function isDepletedPack(sub: Subscription): boolean {
+  if (sub.canFinishDepleted) return true
   return sub.rules.length > 0 && sub.rules.every(r =>
     r.window.kind === 'lifetime' && r.meter === 'charge' && r.exceeded,
   )

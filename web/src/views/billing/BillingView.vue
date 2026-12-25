@@ -325,7 +325,7 @@ function amountClass(v: string): string {
       <template v-else>
         <SubscriptionOrder v-if="activeSubs.length > 1" :subscriptions="activeSubs" @saved="(items) => (subscriptions = sortSubscriptions(items))" />
         <div v-if="activeSubs.length" class="grid gap-4 lg:grid-cols-2">
-          <SubscriptionCard v-for="s in activeSubs" :key="s.id" :subscription="s" :now="now.getTime()" :overflow="overflow" store-link />
+          <SubscriptionCard v-for="s in activeSubs" :key="s.id" :subscription="s" :now="now.getTime()" :overflow="overflow" store-link @finished="refresh" />
         </div>
         <EmptyState
           v-else

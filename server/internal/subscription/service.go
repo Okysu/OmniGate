@@ -134,16 +134,17 @@ func dbTime(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
 
 // Plan is a sellable set of quota rules.
 type Plan struct {
-	Stock       int64
-	Hidden      bool
-	ID          uuid.UUID
-	Name        string
-	Description string
-	ListPrice   *money.Amount
-	Duration    string
-	Models      []string
-	Rules       []Rule
-	Stackable   bool
+	Stock               int64
+	Hidden              bool
+	ID                  uuid.UUID
+	Name                string
+	Description         string
+	ListPrice           *money.Amount
+	Duration            string
+	Models              []string
+	Rules               []Rule
+	AllowFinishDepleted bool
+	Stackable           bool
 	// Group: plans of one group can be upgraded into each other (e.g. "GPT",
 	// "国模"); "" is its own group (phase17-api.md).
 	Group       string
@@ -156,35 +157,37 @@ type Plan struct {
 
 // PlanInput is the full editable state of a plan.
 type PlanInput struct {
-	Stock       *int64
-	Hidden      bool
-	Name        string
-	Description string
-	ListPrice   *money.Amount
-	Duration    string
-	Models      []string
-	Rules       []Rule
-	Stackable   bool
-	Group       string
-	Status      string // "" → active
+	Stock               *int64
+	Hidden              bool
+	Name                string
+	Description         string
+	ListPrice           *money.Amount
+	Duration            string
+	Models              []string
+	Rules               []Rule
+	AllowFinishDepleted bool
+	Stackable           bool
+	Group               string
+	Status              string // "" → active
 }
 
 // PlanPatch changes selected fields; nil fields are kept. ListPrice is applied
 // when SetListPrice is true (nil clears it).
 type PlanPatch struct {
-	Stock        *int64
-	Hidden       *bool
-	Name         *string
-	Description  *string
-	SetListPrice bool
-	ListPrice    *money.Amount
-	Duration     *string
-	Models       *[]string
-	Rules        *[]Rule
-	Stackable    *bool
-	Group        *string
-	Status       *string
-	Version      int
+	Stock               *int64
+	Hidden              *bool
+	Name                *string
+	Description         *string
+	SetListPrice        bool
+	ListPrice           *money.Amount
+	Duration            *string
+	Models              *[]string
+	Rules               *[]Rule
+	AllowFinishDepleted *bool
+	Stackable           *bool
+	Group               *string
+	Status              *string
+	Version             int
 	// SyncSubscriptionModels also writes the (new) model list to the plan's
 	// active subscriptions; their rules stay as granted.
 	SyncSubscriptionModels bool
@@ -246,13 +249,13 @@ func validatePlan(in *PlanInput) error {
 // planCols needs $1 = now (for the live subscriber count).
 const planCols = `p.id, p.name, p.description, p.list_price_nano, p.duration, p.models, p.rules, p.stackable, p.status,
 	(SELECT count(*) FROM subscriptions s WHERE s.plan_id = p.id AND s.status = 'active' AND s.ends_at > $1),
-	p.version, p.created_at, p.updated_at, p.plan_group, p.stock, p.hidden`
+	p.version, p.created_at, p.updated_at, p.plan_group, p.stock, p.hidden, p.allow_finish_depleted`
 
 func scanPlan(row db.Row) (*Plan, error) {
 	var p Plan
 	var price *int64
 	if err := row.Scan(&p.ID, &p.Name, &p.Description, &price, &p.Duration, &p.Models, &p.Rules, &p.Stackable,
-		&p.Status, &p.Subscribers, &p.Version, &p.CreatedAt, &p.UpdatedAt, &p.Group, &p.Stock, &p.Hidden); err != nil {
+		&p.Status, &p.Subscribers, &p.Version, &p.CreatedAt, &p.UpdatedAt, &p.Group, &p.Stock, &p.Hidden, &p.AllowFinishDepleted); err != nil {
 		return nil, err
 	}
 	if price != nil {
@@ -282,7 +285,7 @@ func planAudit(p *Plan) map[string]any {
 		price = ptr(p.ListPrice.String())
 	}
 	return map[string]any{"name": p.Name, "description": p.Description, "listPrice": price, "duration": p.Duration,
-		"models": p.Models, "rules": p.Rules, "stackable": p.Stackable, "group": p.Group, "status": p.Status, "stock": p.Stock, "hidden": p.Hidden}
+		"models": p.Models, "rules": p.Rules, "allowFinishDepleted": p.AllowFinishDepleted, "stackable": p.Stackable, "group": p.Group, "status": p.Status, "stock": p.Stock, "hidden": p.Hidden}
 }
 
 // GetPlan returns a plan by id.
@@ -365,10 +368,10 @@ func (s *Service) CreatePlan(ctx context.Context, actor Actor, in PlanInput, met
 	var p *Plan
 	err = db.InTx(ctx, s.pool, func(tx db.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO plans (id, name, description, list_price_nano, duration, models, rules,
-				stackable, status, created_by, created_at, updated_at, plan_group, stock, hidden)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14)`,
+				stackable, status, created_by, created_at, updated_at, plan_group, stock, hidden, allow_finish_depleted)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15)`,
 			id, in.Name, in.Description, priceNano(in.ListPrice), in.Duration, models, rules, in.Stackable, in.Status,
-			createdBy, now, in.Group, stockValue(in.Stock), in.Hidden); err != nil {
+			createdBy, now, in.Group, stockValue(in.Stock), in.Hidden, in.AllowFinishDepleted); err != nil {
 			return err
 		}
 		var err error
@@ -400,7 +403,7 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 			return apperr.VersionConflict()
 		}
 		in := PlanInput{Name: cur.Name, Description: cur.Description, ListPrice: cur.ListPrice, Duration: cur.Duration,
-			Models: cur.Models, Rules: cur.Rules, Stackable: cur.Stackable, Group: cur.Group, Status: cur.Status, Stock: &cur.Stock, Hidden: cur.Hidden}
+			Models: cur.Models, Rules: cur.Rules, Stackable: cur.Stackable, Group: cur.Group, Status: cur.Status, Stock: &cur.Stock, Hidden: cur.Hidden, AllowFinishDepleted: cur.AllowFinishDepleted}
 		if patch.Stock != nil {
 			in.Stock = patch.Stock
 		}
@@ -424,6 +427,9 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 		}
 		if patch.Rules != nil {
 			in.Rules = *patch.Rules
+		}
+		if patch.AllowFinishDepleted != nil {
+			in.AllowFinishDepleted = *patch.AllowFinishDepleted
 		}
 		if patch.Stackable != nil {
 			in.Stackable = *patch.Stackable
@@ -451,9 +457,9 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 		models, _ := json.Marshal(in.Models)
 		rules, _ := json.Marshal(in.Rules)
 		if _, err := tx.Exec(ctx, `UPDATE plans SET name = $2, description = $3, list_price_nano = $4, duration = $5,
-				models = $6, rules = $7, stackable = $8, status = $9, version = version + 1, updated_at = $10, plan_group = $11, stock = $12, hidden = $13
+				models = $6, rules = $7, stackable = $8, status = $9, version = version + 1, updated_at = $10, plan_group = $11, stock = $12, hidden = $13, allow_finish_depleted = $14
 			WHERE id = $1`, id, in.Name, in.Description, priceNano(in.ListPrice), in.Duration, models, rules,
-			in.Stackable, in.Status, now, in.Group, stockValue(in.Stock), in.Hidden); err != nil {
+			in.Stackable, in.Status, now, in.Group, stockValue(in.Stock), in.Hidden, in.AllowFinishDepleted); err != nil {
 			return err
 		}
 		if p, err = scanPlan(tx.QueryRow(ctx, `SELECT `+planCols+` FROM plans p WHERE p.id = $2`, now, id)); err != nil {
@@ -497,23 +503,24 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 
 // Subscription is a user's plan instance with snapshotted models and rules.
 type Subscription struct {
-	BenefitGroupID *uuid.UUID
-	ID             uuid.UUID
-	UserID         uuid.UUID
-	UserName       string
-	PlanID         uuid.UUID
-	PlanName       string
-	Models         []string
-	Rules          []Rule
-	StartsAt       time.Time
-	EndsAt         time.Time
-	State          string // stored: active | cancelled
-	Source         string
-	SourceRef      *string
-	CancelledAt    *time.Time
-	CancelNote     *string
-	CreatedAt      time.Time
-	Version        int
+	AllowFinishDepleted bool
+	BenefitGroupID      *uuid.UUID
+	ID                  uuid.UUID
+	UserID              uuid.UUID
+	UserName            string
+	PlanID              uuid.UUID
+	PlanName            string
+	Models              []string
+	Rules               []Rule
+	StartsAt            time.Time
+	EndsAt              time.Time
+	State               string // stored: active | cancelled
+	Source              string
+	SourceRef           *string
+	CancelledAt         *time.Time
+	CancelNote          *string
+	CreatedAt           time.Time
+	Version             int
 	// UseOrder is the user's chosen position among their active
 	// subscriptions (0 = used first); nil = after the ordered ones.
 	UseOrder *int
@@ -532,7 +539,7 @@ func (s *Subscription) StatusAt(now time.Time) string {
 }
 
 const subCols = `s.id, s.user_id, u.display_name, s.plan_id, s.plan_name, s.models, s.rules, s.starts_at, s.ends_at,
-	s.status, s.source, s.source_ref, s.cancelled_at, s.cancel_note, s.created_at, s.version, s.use_order, s.benefit_group_id`
+	s.status, s.source, s.source_ref, s.cancelled_at, s.cancel_note, s.created_at, s.version, s.use_order, s.benefit_group_id, (SELECT allow_finish_depleted FROM plans WHERE id=s.plan_id)`
 
 // liveOrder is the order subscriptions are used in: the user's chosen order
 // first, then soonest to expire first.
@@ -543,7 +550,7 @@ const subFrom = ` FROM subscriptions s JOIN users u ON u.id = s.user_id`
 func scanSub(row db.Row) (*Subscription, error) {
 	var s Subscription
 	if err := row.Scan(&s.ID, &s.UserID, &s.UserName, &s.PlanID, &s.PlanName, &s.Models, &s.Rules, &s.StartsAt,
-		&s.EndsAt, &s.State, &s.Source, &s.SourceRef, &s.CancelledAt, &s.CancelNote, &s.CreatedAt, &s.Version, &s.UseOrder, &s.BenefitGroupID); err != nil {
+		&s.EndsAt, &s.State, &s.Source, &s.SourceRef, &s.CancelledAt, &s.CancelNote, &s.CreatedAt, &s.Version, &s.UseOrder, &s.BenefitGroupID, &s.AllowFinishDepleted); err != nil {
 		return nil, err
 	}
 	if s.Models == nil {
@@ -711,6 +718,14 @@ func (s *Service) AdminGrant(ctx context.Context, actor Actor, userID, planID uu
 
 // Cancel ends an active subscription immediately.
 func (s *Service) Cancel(ctx context.Context, actor Actor, id uuid.UUID, note string, meta RequestMeta) (*SubscriptionView, error) {
+	return s.cancel(ctx, actor, id, note, meta, false)
+}
+
+func (s *Service) FinishDepleted(ctx context.Context, actor Actor, id uuid.UUID, meta RequestMeta) (*SubscriptionView, error) {
+	return s.cancel(ctx, actor, id, "用户主动结束已用尽的订阅", meta, true)
+}
+
+func (s *Service) cancel(ctx context.Context, actor Actor, id uuid.UUID, note string, meta RequestMeta, self bool) (*SubscriptionView, error) {
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > maxNoteLen {
 		return nil, apperr.Validation("参数校验失败", map[string]any{"note": fmt.Sprintf("不能超过 %d 个字符", maxNoteLen)})
@@ -718,9 +733,27 @@ func (s *Service) Cancel(ctx context.Context, actor Actor, id uuid.UUID, note st
 	now := dbTime(s.now())
 	var view *SubscriptionView
 	err := db.InTx(ctx, s.pool, func(tx db.Tx) error {
+		if self {
+			if err := LockUser(ctx, tx, actor.ID); err != nil {
+				return err
+			}
+		}
 		sub, err := getSub(ctx, tx, id, true)
 		if err != nil {
 			return err
+		}
+		if self {
+			if sub.UserID != actor.ID {
+				return apperr.NotFound("订阅")
+			}
+			now = dbTime(s.now())
+			current, err := DescribeTx(ctx, tx, sub, now)
+			if err != nil {
+				return err
+			}
+			if !current.CanFinishDepleted {
+				return apperr.New(apperr.KindConflict, "subscription_not_depleted", "此订阅不允许结束、仍有可用额度或到期前还会刷新")
+			}
 		}
 		if sub.StatusAt(now) != StatusActive {
 			return NotActiveError()

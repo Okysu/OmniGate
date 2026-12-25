@@ -216,6 +216,7 @@ describe('usage', () => {
     expect(isDepletedPack(sub({ rules: [] }))).toBe(false)
     const weekly = { ...empty, window: { kind: 'session' as const, duration: '7d' } }
     expect(isDepletedPack(sub({ rules: [weekly] }))).toBe(false)
+    expect(isDepletedPack(sub({ rules: [weekly], canFinishDepleted: true }))).toBe(true)
     expect(isDepletedPack(sub({ rules: [empty, weekly] }))).toBe(false)
   })
 

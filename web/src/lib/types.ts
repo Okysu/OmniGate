@@ -1027,6 +1027,7 @@ export interface MeterOption {
 export type PlanStatus = 'active' | 'archived'
 
 export interface Plan {
+  allowFinishDepleted?: boolean
   stock?: number
   hidden?: boolean
   id: string
@@ -1065,6 +1066,7 @@ export interface CatalogPlan {
 }
 
 export interface PlanInput {
+  allowFinishDepleted?: boolean
   stock?: number
   hidden?: boolean
   name: string
@@ -1103,6 +1105,7 @@ export type SubscriptionStatus = 'active' | 'expired' | 'cancelled'
 export type SubscriptionSource = 'admin' | 'redeem' | 'purchase'
 
 export interface Subscription {
+  canFinishDepleted?: boolean
   benefitGroupId?: string
   id: string
   user: { id: string, displayName: string }

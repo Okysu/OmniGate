@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import type { QuotaOverflow, Subscription } from '@/lib/types'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { Button } from '@/components/ui/button'
+import { billingApi } from '@/lib/endpoints'
+import { errorMessage } from '@/lib/api'
 import { ArrowUpRight } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { formatDateTime } from '@/lib/format'
@@ -17,6 +23,27 @@ const props = defineProps<{
   storeLink?: boolean
 }>()
 
+const emit = defineEmits<{ finished: [] }>()
+const router = useRouter()
+const confirming = ref(false)
+const finishing = ref(false)
+async function finish() {
+  if (finishing.value || !props.subscription.canFinishDepleted) return
+  finishing.value = true
+  const { id, plan } = props.subscription
+  try {
+    await billingApi.finishDepleted(id)
+    confirming.value = false
+    emit('finished')
+    toast.success('订阅已结束，购买记录已保留')
+    if (router.currentRoute.value.path === '/console/billing')
+      void router.push({ path: '/console/store', query: { plan: plan.id } })
+  }
+  catch (err) {
+    toast.error(errorMessage(err))
+  }
+  finally { finishing.value = false }
+}
 const live = computed(() => props.subscription.status === 'active')
 const depleted = computed(() => live.value && isDepletedPack(props.subscription))
 const exceeded = computed(() => live.value && props.subscription.rules.some(r => r.exceeded))
@@ -56,8 +83,11 @@ const exceeded = computed(() => live.value && props.subscription.rules.some(r =>
     <footer class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 border-t pt-3 text-xs">
       <span>适用模型：{{ modelsSummary(subscription.models, 3) }}</span>
       <span>来源：{{ subscription.benefitGroupId ? '用户组福利' : SUBSCRIPTION_SOURCE_LABELS[subscription.source] ?? subscription.source }}</span>
+      <Button v-if="live && storeLink && subscription.canFinishDepleted" class="ml-auto" size="sm" variant="outline" @click="confirming = true">
+        结束已用完的订阅
+      </Button>
       <RouterLink
-        v-if="live && storeLink"
+        v-else-if="live && storeLink"
         to="/console/store"
         class="text-primary ml-auto inline-flex items-center gap-0.5 font-medium underline-offset-4 hover:underline"
         data-testid="subscription-store-link"
@@ -66,5 +96,6 @@ const exceeded = computed(() => live.value && props.subscription.rules.some(r =>
         <ArrowUpRight class="size-3.5" aria-hidden="true" />
       </RouterLink>
     </footer>
+    <ConfirmDialog v-if="storeLink" v-model:open="confirming" :title="'结束「' + subscription.plan.name + '」？'" description="当前已无可用额度，到期前也不会恢复。结束后无法恢复，不退款，历史记录保留。下一次购买将按新购办理，价格和库存以商店为准。" confirm-text="确认结束并前往商店" destructive :loading="finishing" @confirm="finish" />
   </article>
 </template>

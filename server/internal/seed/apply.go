@@ -145,7 +145,7 @@ func Apply(ctx context.Context, svc Services, c *Catalog, dryRun bool) (*Report,
 			in := ch.plan
 			_, err = svc.Plans.UpdatePlan(ctx, subscription.Actor{Name: ActorName}, ch.planID, subscription.PlanPatch{
 				Name: &in.Name, Description: &in.Description, SetListPrice: true, ListPrice: in.ListPrice,
-				Duration: &in.Duration, Models: &in.Models, Rules: &in.Rules, Stackable: &in.Stackable, Status: &in.Status,
+				Duration: &in.Duration, Models: &in.Models, Rules: &in.Rules, AllowFinishDepleted: &in.AllowFinishDepleted, Stackable: &in.Stackable, Status: &in.Status,
 				Version: ch.planVersion}, subscription.RequestMeta{RequestID: rep.RequestID})
 		}
 		if err != nil {
@@ -552,7 +552,10 @@ func (s Services) planPlans(ctx context.Context, entries []PlanEntry, ps *proble
 		path := fmt.Sprintf("plans[%d]", i)
 		before := len(*ps)
 		in := subscription.PlanInput{Name: e.Name, Description: e.Description, Duration: e.Duration, Models: e.Models,
-			Rules: e.Rules, Stackable: e.Stackable, Status: e.Status}
+			Rules: e.Rules, Stackable: e.Stackable, Status: e.Status, AllowFinishDepleted: true}
+		if e.AllowFinishDepleted != nil {
+			in.AllowFinishDepleted = *e.AllowFinishDepleted
+		}
 		if e.ListPrice != nil {
 			a, err := money.Parse(*e.ListPrice)
 			if err != nil {
@@ -586,6 +589,9 @@ func (s Services) planPlans(ctx context.Context, entries []PlanEntry, ps *proble
 			ch.Details = []string{planSummary(&next)}
 		} else {
 			cur := matches[0]
+			if e.AllowFinishDepleted == nil {
+				next.AllowFinishDepleted = cur.AllowFinishDepleted
+			}
 			if diff := planDiff(cur, &next); len(diff) == 0 {
 				ch.Action, ch.plan = ActionUnchanged, nil
 			} else {
@@ -661,6 +667,7 @@ func planDiff(cur *subscription.Plan, next *subscription.PlanInput) []string {
 	add("duration", cur.Duration, next.Duration)
 	add("models", modelsText(cur.Models), modelsText(next.Models))
 	add("stackable", fmt.Sprint(cur.Stackable), fmt.Sprint(next.Stackable))
+	add("allowFinishDepleted", fmt.Sprint(cur.AllowFinishDepleted), fmt.Sprint(next.AllowFinishDepleted))
 	add("status", cur.Status, next.Status)
 
 	old := map[string]subscription.Rule{}

@@ -477,17 +477,18 @@ type UserRef struct {
 
 // SubscriptionView is the API form of a subscription (contract §2).
 type SubscriptionView struct {
-	BenefitGroupID *uuid.UUID  `json:"benefitGroupId,omitempty"`
-	ID             uuid.UUID   `json:"id"`
-	User           UserRef     `json:"user"`
-	Plan           IDName      `json:"plan"`
-	Status         string      `json:"status"`
-	StartsAt       time.Time   `json:"startsAt"`
-	EndsAt         time.Time   `json:"endsAt"`
-	Source         string      `json:"source"`
-	Models         []string    `json:"models"`
-	Rules          []RuleUsage `json:"rules"`
-	CreatedAt      time.Time   `json:"createdAt"`
+	CanFinishDepleted bool        `json:"canFinishDepleted"`
+	BenefitGroupID    *uuid.UUID  `json:"benefitGroupId,omitempty"`
+	ID                uuid.UUID   `json:"id"`
+	User              UserRef     `json:"user"`
+	Plan              IDName      `json:"plan"`
+	Status            string      `json:"status"`
+	StartsAt          time.Time   `json:"startsAt"`
+	EndsAt            time.Time   `json:"endsAt"`
+	Source            string      `json:"source"`
+	Models            []string    `json:"models"`
+	Rules             []RuleUsage `json:"rules"`
+	CreatedAt         time.Time   `json:"createdAt"`
 	// UseOrder is the user's chosen position among their active
 	// subscriptions (0 = used first); null = after them, soonest to expire.
 	UseOrder *int `json:"useOrder"`
@@ -538,14 +539,31 @@ func describe(ctx context.Context, q db.Querier, subs []*Subscription, now time.
 			Status: ls.StatusAt(now), StartsAt: ls.StartsAt, EndsAt: ls.EndsAt, Source: ls.Source, Models: ls.Models,
 			Rules: make([]RuleUsage, len(ls.rules)), CreatedAt: ls.CreatedAt, UseOrder: ls.UseOrder,
 		}
+		var unavailable map[string]bool
+		allBlocked := false
 		for j, r := range ls.rules {
 			st := r.state(ls.StartsAt, viewTime(ls.Subscription, r, now), usage[usageKey{ls.ID, r.ID}])
+			// Use the same next admissible time as decide, including
+			// rolling windows, reset overrides and continuous recovery.
+			if st.exceeded && (st.retryAt == nil || !st.retryAt.Before(ls.EndsAt)) {
+				if len(r.Models) == 0 {
+					allBlocked = true
+				} else {
+					if unavailable == nil {
+						unavailable = make(map[string]bool)
+					}
+					for _, model := range r.Models {
+						unavailable[model] = true
+					}
+				}
+			}
 			if r.Window.Kind == WindowFlow && !st.resetsAt.Before(ls.EndsAt) {
 				st.resetsAt = nil
 			}
 			v.Rules[j] = RuleUsage{Rule: r.Rule, Used: st.used.String(), WindowStart: st.windowStart,
 				ResetsAt: st.resetsAt, Remaining: maxDec(r.limit.Sub(st.used), Dec{}).String(), Exceeded: st.exceeded}
 		}
+		v.CanFinishDepleted = ls.AllowFinishDepleted && v.BenefitGroupID == nil && v.Status == StatusActive && !now.Before(v.StartsAt) && (allBlocked || allModelsBlocked(ls.Models, unavailable))
 		out[i] = v
 	}
 	return out, nil
@@ -558,4 +576,17 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (*SubscriptionView, err
 		return nil, err
 	}
 	return DescribeTx(ctx, s.pool, sub, s.now())
+}
+
+// An unrestricted plan also covers models outside any named rule.
+func allModelsBlocked(models []string, blocked map[string]bool) bool {
+	if len(models) == 0 || len(blocked) == 0 {
+		return false
+	}
+	for _, m := range models {
+		if !blocked[m] {
+			return false
+		}
+	}
+	return true
 }

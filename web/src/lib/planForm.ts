@@ -52,6 +52,7 @@ export interface PlanFormState {
   listPrice: string
   durationN: number | string
   durationUnit: DurationUnit
+  allowFinishDepleted: boolean
   stackable: boolean
   /** Upgrade group ("" = ungrouped). */
   group: string
@@ -236,6 +237,7 @@ export function emptyPlanForm(): PlanFormState {
     hidden: false,
     durationN: 30,
     durationUnit: 'd',
+    allowFinishDepleted: true,
     stackable: false,
     group: '',
     models: [],
@@ -253,6 +255,7 @@ export function formFromPlan(p: Plan): PlanFormState {
     hidden: p.hidden ?? false,
     durationN: d.n,
     durationUnit: d.unit,
+    allowFinishDepleted: p.allowFinishDepleted ?? true,
     stackable: p.stackable,
     group: p.group ?? '',
     models: [...p.models],
@@ -272,6 +275,7 @@ export function buildPlanPayload(f: PlanFormState): PlanInput {
     duration: joinDuration(f.durationN, f.durationUnit),
     models: [...new Set(f.models.map(m => m.trim()).filter(Boolean))],
     rules: f.rules.map(ruleFromForm),
+    allowFinishDepleted: f.allowFinishDepleted,
     stackable: f.stackable,
     group: f.group.trim(),
   }

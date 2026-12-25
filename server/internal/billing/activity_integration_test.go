@@ -146,6 +146,43 @@ func TestPaidActiveSubscription(t *testing.T) {
 	}
 }
 
+func TestPaidActiveAfterAdminGrantRenewal(t *testing.T) {
+	f := newFixture(t)
+	user, admin := f.user(identity.RoleUser), f.user(identity.RoleSystemAdmin)
+	svc := subscription.NewService(f.pool, audit.NewRecorder(f.pool, slog.Default()), slog.Default())
+	actor := subscription.Actor{ID: admin.ID, Name: admin.Name}
+	plan, err := svc.CreatePlan(f.ctx, actor, subscription.PlanInput{
+		Name: "Monthly", Duration: "30d", ListPrice: ptrAmount("5"), Models: []string{"m"},
+		Rules: []subscription.Rule{{ID: "total", Meter: subscription.MeterCharge, Limit: "10", Window: subscription.Window{Kind: subscription.WindowLifetime}}},
+	}, subscription.RequestMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, _, err := svc.AdminGrant(f.ctx, actor, user.ID, plan.ID, 1, subscription.RequestMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Add(-time.Hour)
+	c := newCampaign(t, f, Campaign{StartsAt: &start, Stock: 1, Trigger: &ActivityTrigger{Kind: "paidActive", Count: 1, PlanIDs: []uuid.UUID{plan.ID}}, RewardType: "balance", Amount: "1"})
+	if _, err = f.svc.ClaimCampaign(f.ctx, user, c.ID, uuid.New(), 0, RequestMeta{}); errCode(err) != "campaign_not_eligible" {
+		t.Fatalf("grant alone: %v", err)
+	}
+	f.credit(user.ID, "10")
+	order, err := f.svc.Purchase(f.ctx, user, PurchaseInput{PlanID: plan.ID, ExpectedPrice: amt("5")}, RequestMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if order.Action != subscription.PurchaseRenew || order.Subscription.ID != sub.ID || order.Price != amt("5") {
+		t.Fatal("expected a paid renewal on the original subscription")
+	}
+	if _, n, err := f.svc.activityRecipients(f.ctx, c); err != nil || n != 1 {
+		t.Fatalf("paid renewal preview: %d, %v", n, err)
+	}
+	if _, err = f.svc.ClaimCampaign(f.ctx, user, c.ID, uuid.New(), 0, RequestMeta{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHistoricalRechargeWindow(t *testing.T) {
 	f := newFixture(t)
 	u := f.user(identity.RoleUser)
@@ -240,5 +277,35 @@ func TestNewDiscountCheckout(t *testing.T) {
 	}
 	if discountPrice(amt("200")) != amt("195.05") {
 		t.Fatal("cap")
+	}
+}
+
+func TestPurchaseAfterFinishDepleted(t *testing.T) {
+	f := newFixture(t)
+	user, admin := f.user(identity.RoleUser), f.user(identity.RoleSystemAdmin)
+	actor := subscription.Actor{ID: user.ID, Name: user.Name}
+	svc := subscription.NewService(f.pool, audit.NewRecorder(f.pool, slog.Default()), slog.Default())
+	p, err := svc.CreatePlan(f.ctx, subscription.Actor{ID: admin.ID, Name: admin.Name}, subscription.PlanInput{Name: "Monthly", AllowFinishDepleted: true, Duration: "30d", ListPrice: ptrAmount("5"), Models: []string{"m"}, Rules: []subscription.Rule{{ID: "total", Meter: subscription.MeterCharge, Limit: "10", Window: subscription.Window{Kind: subscription.WindowPeriod, Every: "30d"}}}}, subscription.RequestMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.credit(user.ID, "20")
+	in := PurchaseInput{PlanID: p.ID, ExpectedPrice: amt("5")}
+	first, err := f.svc.Purchase(f.ctx, user, in, RequestMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.Record(f.ctx, first.Subscription.ID, uuid.NewString(), "m", protocol.Usage{}, amt("10"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.FinishDepleted(f.ctx, actor, first.Subscription.ID, subscription.RequestMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := f.svc.Purchase(f.ctx, user, in, RequestMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Action != subscription.PurchaseNew || next.Subscription.ID == first.Subscription.ID || next.Subscription.Rules[0].Remaining != "10" || next.Wallet.Balance != amt("10") {
+		t.Fatalf("expected a fresh full-price purchase, got %+v", next)
 	}
 }

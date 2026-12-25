@@ -850,3 +850,72 @@ func TestPlanModelSync(t *testing.T) {
 	}
 	admitted(t, f.decide(u.ID, "img", f.now), v.ID)
 }
+
+func TestFinishDepleted(t *testing.T) {
+	f := newFixture(t)
+	owner := f.user(identity.RoleUser)
+	other := f.user(identity.RoleUser)
+	plan := f.plan(PlanInput{Models: []string{"a", "b"}, AllowFinishDepleted: true, Rules: []Rule{
+		{ID: "domestic", Meter: MeterCharge, Limit: "11", Window: Window{Kind: WindowPeriod, Every: "30d"}, Models: []string{"a"}},
+		{ID: "gpt", Meter: MeterCharge, Limit: "20", Window: Window{Kind: WindowPeriod, Every: "30d"}, Models: []string{"b"}},
+	}})
+	for _, periods := range []int{1, 2} {
+		sub, _ := f.grant(owner.ID, plan.ID, periods)
+		finish := func(user Actor) error { _, err := f.svc.FinishDepleted(f.ctx, user, sub.ID, RequestMeta{}); return err }
+		f.record(sub.ID, "a", protocol.Usage{}, "11", f.now)
+		if finish(owner) == nil {
+			t.Fatal("allowed partial depletion")
+		}
+		f.record(sub.ID, "b", protocol.Usage{}, "20", f.now)
+		if periods == 2 {
+			if finish(owner) == nil {
+				t.Fatal("allowed before future refresh")
+			}
+			break
+		}
+		if finish(other) == nil {
+			t.Fatal("wrong owner")
+		}
+		if !f.mine(owner.ID)[0].CanFinishDepleted {
+			t.Fatal("missing action")
+		}
+		if err := finish(owner); err != nil {
+			t.Fatal(err)
+		}
+		if finish(owner) == nil {
+			t.Fatal("repeat finish")
+		}
+		f.now = f.now.Add(time.Minute)
+		next, renewed := f.grant(owner.ID, plan.ID, 1)
+		if renewed || next.ID == sub.ID || next.Rules[0].Exceeded {
+			t.Fatal("expected a fresh grant")
+		}
+	}
+}
+
+func TestFinishDepletedUsesActualRecovery(t *testing.T) {
+	f := newFixture(t)
+	u := f.user(identity.RoleUser)
+	for _, tc := range []struct {
+		name          string
+		duration      string
+		enabled, want bool
+	}{
+		{"expires tomorrow", "1d", true, true},
+		{"refresh before expiry", "8d", true, false},
+		{"disabled", "1d", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := f.plan(PlanInput{AllowFinishDepleted: tc.enabled, Duration: tc.duration, Models: []string{"a", "b"}, Rules: []Rule{
+				{ID: "weekly", Meter: MeterCharge, Limit: "5", Window: Window{Kind: WindowSession, Duration: "7d"}},
+				sessionRule("100"),
+			}})
+			sub, _ := f.grant(u.ID, p.ID, 1)
+			f.record(sub.ID, "b", protocol.Usage{}, "5", f.now)
+			_, err := f.svc.FinishDepleted(f.ctx, u, sub.ID, RequestMeta{})
+			if (err == nil) != tc.want {
+				t.Fatalf("finish: %v", err)
+			}
+		})
+	}
+}

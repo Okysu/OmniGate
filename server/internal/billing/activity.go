@@ -171,7 +171,14 @@ func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now
 	}
 	matches := func(pid uuid.UUID) bool { return len(t.PlanIDs) == 0 || slices.Contains(t.PlanIDs, pid) }
 	if t.Kind == "paidActive" {
-		rows, err := q.Query(ctx, `SELECT s.plan_id FROM subscriptions s WHERE s.user_id=$1 AND s.status='active' AND s.starts_at<=$2 AND s.ends_at>$2 AND s.source='purchase' AND EXISTS(SELECT 1 FROM plan_purchases p WHERE p.user_id=s.user_id AND p.subscription_id=s.id AND p.plan_id=s.plan_id AND p.price_nano>0)`, user, now)
+		// Renewals keep the original grant source. Require payment for this
+		// exact subscription and plan, regardless of how it was first opened.
+		rows, err := q.Query(ctx, `SELECT s.plan_id FROM subscriptions s
+			WHERE s.user_id=$1 AND s.status='active' AND s.starts_at<=$2 AND s.ends_at>$2
+			AND s.benefit_group_id IS NULL AND EXISTS (
+				SELECT 1 FROM plan_purchases p WHERE p.user_id=s.user_id
+				AND p.subscription_id=s.id AND p.plan_id=s.plan_id AND p.price_nano>0
+			)`, user, now)
 		if err != nil {
 			return 0, err
 		}

@@ -24,6 +24,7 @@ const plan: Plan = {
     { id: '5h', label: '5 小时', meter: 'requests', window: { kind: 'session', duration: '5h' }, limit: '200', models: [], modelWeights: { 'gpt-x': '2.5' } },
     { id: 'weekly', label: '', meter: 'tokens.total', window: { kind: 'calendar', unit: 'week', timezone: 'Asia/Shanghai' }, limit: '5000000', models: ['gpt-x'], modelWeights: {} },
   ],
+  allowFinishDepleted: true,
   stackable: true,
   status: 'active',
   subscribers: 0,
@@ -44,6 +45,7 @@ describe('plan form ↔ payload', () => {
       duration: '30d',
       models: ['gpt-x'],
       rules: plan.rules,
+      allowFinishDepleted: true,
       stackable: true,
       group: '',
     })

@@ -73,14 +73,15 @@ type ModelInfoEntry struct {
 // PlanEntry is a subscription plan (POST /api/admin/billing/plans); plans are
 // matched by exact name. Rules use the admin API's JSON.
 type PlanEntry struct {
-	Name        string              `json:"name"`
-	Description string              `json:"description"`
-	ListPrice   *string             `json:"listPrice"`
-	Duration    string              `json:"duration"`
-	Models      []string            `json:"models"`
-	Stackable   bool                `json:"stackable"`
-	Status      string              `json:"status"`
-	Rules       []subscription.Rule `json:"rules"`
+	Name                string              `json:"name"`
+	Description         string              `json:"description"`
+	ListPrice           *string             `json:"listPrice"`
+	Duration            string              `json:"duration"`
+	Models              []string            `json:"models"`
+	AllowFinishDepleted *bool               `json:"allowFinishDepleted,omitempty"`
+	Stackable           bool                `json:"stackable"`
+	Status              string              `json:"status"`
+	Rules               []subscription.Rule `json:"rules"`
 }
 
 // Problem is one validation error at a field path such as

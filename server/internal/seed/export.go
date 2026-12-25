@@ -54,7 +54,7 @@ func Export(ctx context.Context, svc Services, opt ExportOptions, warn io.Writer
 		// last to first, so the target shows them in the same order.
 		for _, p := range plans {
 			e := PlanEntry{Name: p.Name, Description: p.Description, Duration: p.Duration, Models: p.Models,
-				Stackable: p.Stackable, Status: p.Status, Rules: make([]subscription.Rule, len(p.Rules))}
+				AllowFinishDepleted: &p.AllowFinishDepleted, Stackable: p.Stackable, Status: p.Status, Rules: make([]subscription.Rule, len(p.Rules))}
 			if p.ListPrice != nil {
 				v := p.ListPrice.String()
 				e.ListPrice = &v
