@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TopicClaim from './TopicClaim.vue'
 import { computed, ref } from 'vue'
 import { ArrowRight, Check, LockKeyhole, Ticket, Gift, Layers, Gem, Info, ChevronRight } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -29,14 +30,15 @@ const progress = computed(() =>
 )
 const next = computed(() => tiers.value[progress.value.next])
 const icons = [Ticket, Gift, Layers, Gem]
-const detail = ref<PublicCampaign>()
-const rules = ref(false)
-function onOpen(open: boolean) {
-  if (open) return
-  detail.value = undefined
-  rules.value = false
+// Keep the selected content mounted throughout the dialog exit transition.
+const dialogOpen = ref(false)
+const selected = ref<string>()
+const detail = computed(() => props.items.find(c => c.id === selected.value))
+function show(c?: PublicCampaign) {
+  selected.value = c?.id
+  dialogOpen.value = true
 }
-const claimed = (c: PublicCampaign) => !!props.counts?.[c.id]
+const claimed = (c: PublicCampaign) => (props.counts?.[c.id] ?? 0) >= c.perUserLimit
 function state(c: PublicCampaign) {
   if (claimed(c)) return campaignRewards(c).some(r => r.type === 'discount') ? '已享折扣' : '已到账'
   const status = campaignState(c, props.now)
@@ -56,15 +58,7 @@ const ready = computed(() =>
     (c) => !claimed(c) && props.available?.[c.id] && !c.automatic && campaignState(c, props.now) === '进行中',
   ),
 )
-const route = computed(() =>
-  !props.member
-    ? '/login'
-    : ready.value
-      ? '/benefits/' + ready.value.id
-      : invite.value
-        ? '/console/referral'
-        : '/console/billing',
-)
+const route = computed(() => !props.member ? '/login' : invite.value ? '/console/referral' : '/console/billing')
 </script>
 <template>
   <div class="reward-panel">
@@ -86,9 +80,12 @@ const route = computed(() =>
         </template>
       </p>
     </div>
-    <Button v-if="tiers.length" as-child class="cta">
+    <Button v-if="ready && member && !preview" class="cta" @click="show(ready)">
+      查看并领取<ArrowRight />
+    </Button>
+    <Button v-else-if="tiers.length" as-child class="cta">
       <RouterLink :to="route">
-        {{ !member ? '登录参与' : ready ? '查看并领取' : invite ? '邀请好友' : '去兑换' }}<ArrowRight />
+        {{ !member ? '登录参与' : invite ? '邀请好友' : '去兑换' }}<ArrowRight />
       </RouterLink>
     </Button>
     <div v-if="tiers.length" class="track">
@@ -101,7 +98,7 @@ const route = computed(() =>
           :key="c.id"
           class="step"
           :class="{ done: claimed(c), active: !claimed(c) && (i === progress.next || amount >= threshold) }"
-          @click="detail = c"
+          @click="show(c)"
         >
           <span class="glyph"><component :is="icons[i % icons.length]" class="size-5" /></span>
           <strong v-if="pack(c)" class="pack">
@@ -134,22 +131,19 @@ const route = computed(() =>
         v-for="c in items"
         :key="c.id"
         class="hover:bg-muted grid min-w-0 gap-2 rounded-xl border p-4 text-left"
-        @click="detail = c"
+        @click="show(c)"
       >
         <span class="text-sm">{{ c.title }}</span><b class="text-lg">{{ campaignRewardTitle(c) }}</b>
         <span class="text-muted-foreground text-xs">{{ state(c) }} · {{ c.stock < 0 ? '不限量' : '剩余 ' + c.stock + ' 份' }}</span>
       </button>
     </div>
     <div class="bottom">
-      <span class="flex items-center gap-1"><Info class="size-4 shrink-0" />点击档位查看奖励及剩余份数</span><button class="flex shrink-0 items-center" @click="rules = true">
+      <span class="flex items-center gap-1"><Info class="size-4 shrink-0" />点击档位查看奖励及剩余份数</span><button class="flex shrink-0 items-center" @click="show()">
         查看规则<ChevronRight class="size-4" />
       </button>
     </div>
   </div>
-  <Dialog
-    :open="!!detail || rules"
-    @update:open="onOpen"
-  >
+  <Dialog v-model:open="dialogOpen">
     <DialogContent class="max-h-[85dvh] overflow-y-auto">
       <DialogTitle>{{ detail?.title ?? title }}</DialogTitle>
       <DialogDescription>{{ detail ? '奖励详情' : '活动规则' }}</DialogDescription>
@@ -164,11 +158,7 @@ const route = computed(() =>
         <p v-for="(line, j) in c.requirements" :key="j">
           {{ line }}
         </p>
-        <Button v-if="!preview" as-child size="sm">
-          <RouterLink :to="'/benefits/' + c.id">
-            {{ !c.automatic && state(c) === '已达标' ? '查看并领取' : '查看活动' }}<ArrowRight />
-          </RouterLink>
-        </Button>
+        <TopicClaim :campaign="c" :now="now" />
       </section>
     </DialogContent>
   </Dialog>

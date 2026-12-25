@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, watch, onUnmounted } from 'vue'
+import { topicClaimKey } from './topicClaim'
+import { computed, provide, ref, watch, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AppLogo from '@/components/AppLogo.vue'
@@ -7,7 +8,7 @@ import ThemeToggle from '@/components/layout/ThemeToggle.vue'
 import { Share2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { pageApi, type RecordPage, type Progress } from '@/lib/benefitPages'
-import { benefitsApi, type PublicCampaign } from '@/lib/benefits'
+import { campaignRewardTitle, benefitsApi, type PublicCampaign } from '@/lib/benefits'
 import { billingApi } from '@/lib/endpoints'
 import { errorMessage } from '@/lib/api'
 import type { PurchaseOptions, ReferralInfo, ReferralRebate } from '@/lib/types'
@@ -26,6 +27,44 @@ const error = ref(''),
   warning = ref('')
 let expiry: ReturnType<typeof setTimeout> | undefined
 let generation = 0
+const pending = ref('')
+const keys = new Map<string, string>()
+provide(topicClaimKey, { member: computed(() => auth.isAuthenticated), pending, claims, claim })
+async function claim(c: PublicCampaign) {
+  const record = topic.value
+  if (!record || !auth.isAuthenticated || !claims.value || pending.value || c.automatic) return
+  if (Number(c.price) > 0 && !window.confirm('确认支付 $' + c.price + ' 领取「' + c.title + '」？')) return
+  const id = generation
+  const key = keys.get(c.id) ?? crypto.randomUUID()
+  keys.set(c.id, key)
+  pending.value = c.id
+  try {
+    await benefitsApi.claim(c.id, key, c.price)
+    if (id !== generation) return
+    keys.delete(c.id)
+    const counts = claims.value.counts
+    counts[c.id] = (counts[c.id] ?? 0) + 1
+    toast.success('已领取 ' + campaignRewardTitle(c))
+  } catch (e) {
+    if (id !== generation) return
+    toast.error(errorMessage(e))
+  } finally {
+    if (id === generation) {
+      const [status, events, personal, store] = await Promise.allSettled([
+        benefitsApi.claims(), benefitsApi.list(), pageApi.progress(record.slug), billingApi.purchaseOptions(),
+      ])
+      if (id === generation) {
+        pending.value = ''
+        if (status.status === 'fulfilled') claims.value = status.value
+        if (events.status === 'fulfilled') campaigns.value = events.value.items
+        if (personal.status === 'fulfilled') progress.value = personal.value
+        if (store.status === 'fulfilled') options.value = store.value
+        if ([status, events, personal, store].some(r => r.status === 'rejected'))
+          warning.value = '部分领取信息未能刷新，请刷新页面核对。'
+      }
+    }
+  }
+}
 onUnmounted(() => {
   generation++
   clearTimeout(expiry)
@@ -34,6 +73,8 @@ watch(
   () => [route.params.slug, auth.user?.id],
   async () => {
     const id = ++generation
+    pending.value = ''
+    keys.clear()
     clearTimeout(expiry)
     topic.value = undefined
     claims.value = undefined

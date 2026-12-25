@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TopicClaim from './TopicClaim.vue'
 import type { Block, Progress, Topic } from '@/lib/benefitPages'
 import type { PublicCampaign } from '@/lib/benefits'
 import type { PurchaseOption, ReferralInfo, ReferralRebate } from '@/lib/types'
@@ -304,11 +305,7 @@ const countdown = computed(() => formatCountdown(props.page.endsAt, now.value))
               <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>{{ c.stock >= 0 ? '剩余 ' + c.stock + ' 份' : '不限量' }} ·
                   {{ c.automatic ? '自动发放' : '自行领取' }}</span>
-                <Button as-child size="sm" variant="outline">
-                  <RouterLink :to="'/benefits/' + c.id">
-                    {{ claimed(c.id) || c.automatic || !c.stock ? '查看详情' : '查看并领取' }}<ArrowUpRight />
-                  </RouterLink>
-                </Button>
+                <TopicClaim :campaign="c" :now="now" />
               </div>
             </div>
           </div>

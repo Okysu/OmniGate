@@ -46,6 +46,9 @@ func (t *ActivityTrigger) label() string {
 	if t.IncludeHistory {
 		label = "开站以来" + label
 	}
+	if t.Kind == "totalRecharge" && t.IncludeHistory && t.Amount == "0.000000001" {
+		return "开站以来有实际余额充值"
+	}
 	if t.recharge() {
 		return label + " ≥ $" + t.Amount
 	}
