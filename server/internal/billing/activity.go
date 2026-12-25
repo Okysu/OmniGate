@@ -33,7 +33,7 @@ type ActivityTrigger struct {
 var activityNames = map[string]string{
 	"firstRecharge": "首次余额充值", "recharge": "单笔余额充值", "totalRecharge": "累计余额充值",
 	"firstPurchase": "首次付费购买", "new": "新购套餐", "renew": "续费套餐", "upgrade": "升级套餐", "purchase": "付费购买（含续费、升级）",
-	"active": "活动开始时持有套餐", "continuous": "连续持有有效套餐",
+	"paidActive": "领取时持有付费套餐", "active": "活动开始时持有套餐", "continuous": "连续持有有效套餐",
 }
 
 func (t *ActivityTrigger) recharge() bool {
@@ -70,10 +70,10 @@ func (c *Campaign) validateActivity(price money.Amount) error {
 			return apperr.Validation("请输入正数充值门槛，充值活动不支持限定套餐或次数", nil)
 		}
 		t.Amount = a.String()
-	} else if t.Amount != "" || t.Count < 1 || t.Count > 3650 || ((t.Kind == "firstPurchase" || t.Kind == "active") && t.Count != 1) {
+	} else if t.Amount != "" || t.Count < 1 || t.Count > 3650 || ((t.Kind == "firstPurchase" || t.Kind == "paidActive" || t.Kind == "active") && t.Count != 1) {
 		return apperr.Validation("请检查触发次数或连续天数", nil)
 	}
-	if c.PerUserLimit > 1 && (strings.HasPrefix(t.Kind, "first") || t.Kind == "active" || t.Kind == "continuous" || t.Exclusive != "") {
+	if c.PerUserLimit > 1 && (strings.HasPrefix(t.Kind, "first") || t.Kind == "paidActive" || t.Kind == "active" || t.Kind == "continuous" || t.Exclusive != "") {
 		return apperr.Validation("首次、持有或互斥活动每人只能领取一次", nil)
 	}
 	return nil
@@ -122,6 +122,23 @@ func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now
 		rows.Close()
 	}
 	matches := func(pid uuid.UUID) bool { return len(t.PlanIDs) == 0 || slices.Contains(t.PlanIDs, pid) }
+	if t.Kind == "paidActive" {
+		rows, err := q.Query(ctx, `SELECT s.plan_id FROM subscriptions s WHERE s.user_id=$1 AND s.status='active' AND s.starts_at<=$2 AND s.ends_at>$2 AND s.source='purchase' AND EXISTS(SELECT 1 FROM plan_purchases p WHERE p.user_id=s.user_id AND p.subscription_id=s.id AND p.plan_id=s.plan_id AND p.price_nano>0)`, user, now)
+		if err != nil {
+			return 0, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var pid uuid.UUID
+			if err = rows.Scan(&pid); err != nil {
+				return 0, err
+			}
+			if matches(pid) {
+				return 1, nil
+			}
+		}
+		return 0, rows.Err()
+	}
 	if t.Kind == "active" || t.Kind == "continuous" {
 		rows, err := q.Query(ctx, `SELECT plan_id, starts_at, ends_at FROM subscriptions WHERE user_id=$1 AND status='active' AND starts_at<=$2 AND ends_at>$2`, user, now)
 		if err != nil {
@@ -217,7 +234,10 @@ func (s *Service) activityRecipients(ctx context.Context, c *Campaign) ([]sparkR
 	if c.Trigger.recharge() {
 		candidates = `SELECT DISTINCT user_id FROM redemptions WHERE ledger_entry_id IS NOT NULL AND created_at>=$1 AND created_at<=$2`
 	}
-	if c.Trigger.Kind == "continuous" || c.Trigger.Kind == "active" {
+	if c.Trigger.Kind == "continuous" || c.Trigger.Kind == "active" || c.Trigger.Kind == "paidActive" {
+		if c.Trigger.Kind == "paidActive" {
+			since = now
+		}
 		candidates = `SELECT DISTINCT user_id FROM subscriptions WHERE status='active' AND starts_at<=$1 AND ends_at>$2`
 		if c.Trigger.Kind == "continuous" {
 			since = now.AddDate(0, 0, -c.Trigger.Count)

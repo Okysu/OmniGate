@@ -110,3 +110,38 @@ func TestActivityRestore(t *testing.T) {
 		t.Fatal(used, end, e)
 	}
 }
+
+func TestPaidActiveSubscription(t *testing.T) {
+	f := newFixture(t)
+	u := f.user(identity.RoleUser)
+	start := time.Now().UTC().Add(-time.Hour)
+	p := campaignPlan(t, f, 10, false)
+	other := campaignPlan(t, f, 10, false)
+	admin := f.user(identity.RoleSystemAdmin)
+	svc := subscription.NewService(f.pool, audit.NewRecorder(f.pool, slog.Default()), slog.Default())
+	if _, _, e := svc.AdminGrant(f.ctx, subscription.Actor{ID: admin.ID, Name: admin.Name}, u.ID, p.ID, 1, subscription.RequestMeta{}); e != nil {
+		t.Fatal(e)
+	}
+	tier := func(kind string) *Campaign {
+		return newCampaign(t, f, Campaign{Stock: 2, StartsAt: &start, Trigger: &ActivityTrigger{Kind: kind, Count: 1, PlanIDs: []uuid.UUID{p.ID}, Exclusive: "xmas"}, RewardType: "balance", Amount: "1"})
+	}
+	c := tier("paidActive")
+	f.credit(u.ID, "20")
+	for i, plan := range []*subscription.Plan{other, p} {
+		if _, e := f.svc.Purchase(f.ctx, u, PurchaseInput{PlanID: plan.ID, ExpectedPrice: amt("5")}, RequestMeta{}); e != nil {
+			t.Fatal(e)
+		}
+		if _, n, e := f.svc.activityRecipients(f.ctx, c); e != nil || n != i {
+			t.Fatalf("preview %d %v", n, e)
+		}
+	}
+	if n, e := tier("active").earned(f.ctx, f.pool, u.ID, time.Now()); e != nil || n != 0 {
+		t.Fatal(n, e)
+	}
+	if _, e := f.svc.ClaimCampaign(f.ctx, u, c.ID, uuid.New(), 0, RequestMeta{}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.svc.ClaimCampaign(f.ctx, u, tier("paidActive").ID, uuid.New(), 0, RequestMeta{}); errCode(e) != "campaign_not_eligible" {
+		t.Fatal(e)
+	}
+}

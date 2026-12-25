@@ -7,7 +7,7 @@ export interface CampaignReward { quantity: number, kind?: '5h' | 'weekly' | 'bo
 export const triggerNames = {
   firstRecharge: '首次余额充值', recharge: '单笔余额充值', totalRecharge: '累计余额充值',
   firstPurchase: '首次付费购买', new: '新购套餐', renew: '续费套餐', upgrade: '升级套餐',
-  purchase: '付费购买（含续费、升级）', active: '活动开始时持有套餐', continuous: '连续持有有效套餐',
+  purchase: '付费购买（含续费、升级）', paidActive: '领取时持有付费套餐', active: '活动开始时持有套餐', continuous: '连续持有有效套餐',
 }
 export interface ActivityTrigger {
   kind: keyof typeof triggerNames

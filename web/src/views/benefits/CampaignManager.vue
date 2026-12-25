@@ -166,7 +166,7 @@ async function share(c: Campaign) {
             </p>
           </div>
           <div class="space-y-2">
-            <Label for="event-limit">每人最多领取次数</Label><Input id="event-limit" :disabled="form.conditions.minPaidInvitees !== undefined || !!form.trigger && (!!form.trigger.exclusive || ['firstRecharge', 'firstPurchase', 'active', 'continuous'].includes(form.trigger.kind))" :model-value="form.perUserLimit" type="number" min="1" max="1000" required @update:model-value="value => { if (form) form.perUserLimit = Number(value) }" />
+            <Label for="event-limit">每人最多领取次数</Label><Input id="event-limit" :disabled="form.conditions.minPaidInvitees !== undefined || !!form.trigger && (!!form.trigger.exclusive || ['firstRecharge', 'firstPurchase', 'paidActive', 'active', 'continuous'].includes(form.trigger.kind))" :model-value="form.perUserLimit" type="number" min="1" max="1000" required @update:model-value="value => { if (form) form.perUserLimit = Number(value) }" />
           </div>
           <div v-for="field in [{ key: 'startsAt' as const, label: '开始时间（北京时间，触发活动必填）' }, { key: 'endsAt' as const, label: '结束时间（北京时间，可留空）' }]" :key="field.key" class="space-y-2">
             <Label :for="'event-' + field.key">{{ field.label }}</Label><Input :id="'event-' + field.key" :model-value="form[field.key] ?? ''" type="datetime-local" @update:model-value="value => { if (form) form[field.key] = String(value) || null }" />

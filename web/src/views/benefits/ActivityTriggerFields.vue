@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 defineProps<{ plans: Plan[] }>()
 const form = defineModel<Campaign>({ required: true })
 const trigger = computed(() => form.value.trigger)
-const once = ['firstRecharge', 'firstPurchase', 'active', 'continuous']
+const once = ['firstRecharge', 'firstPurchase', 'paidActive', 'active', 'continuous']
 function change(value: unknown) {
   if (value === 'none') {
     delete form.value.trigger

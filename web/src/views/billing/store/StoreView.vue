@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PurchaseIntent } from '@/lib/purchase'
 import type { PurchaseOptions, PurchaseRecord, PurchaseResult } from '@/lib/types'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowRight, ArrowUpCircle, CircleAlert, CircleCheck, Loader2, Package, ReceiptText, RefreshCw, ShoppingCart, Ticket, Wallet, X } from '@lucide/vue'
 import { toast } from 'vue-sonner'
@@ -58,6 +58,10 @@ async function loadOptions() {
   optionsError.value = null
   try {
     options.value = await billingApi.purchaseOptions()
+    if (typeof route.query.plan === 'string') {
+      await nextTick()
+      document.getElementById('offer-' + route.query.plan)?.scrollIntoView({ block: 'center' })
+    }
   }
   catch (err) {
     optionsError.value = err
@@ -281,6 +285,7 @@ function recordTitle(r: PurchaseRecord): string {
         <ul class="grid gap-4 md:grid-cols-2 xl:grid-cols-3" data-testid="plan-cards">
           <li
             v-for="c in g.cards"
+            :id="'offer-'+c.option.plan.id"
             :key="c.option.plan.id"
             class="bg-card text-card-foreground ring-foreground/10 flex min-w-0 flex-col gap-4 rounded-xl p-5 ring-1"
             :aria-label="`套餐：${c.option.plan.name}`"

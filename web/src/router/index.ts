@@ -39,6 +39,7 @@ const placeholderRoutes: RouteRecordRaw[] = NAV_ITEMS
 
 /** Every authenticated page, relative to {@link CONSOLE_BASE}. */
 const consoleRoutes: RouteRecordRaw[] = [
+  { path: 'benefits/pages', name: 'benefit-pages', component: () => import('@/views/benefits/TopicEditor.vue'), meta: { title: '专题页面', permission: 'billing.manage' } },
   { path: 'groups/:id/review', name: 'group-review', component: () => import('@/views/benefits/GroupReviewView.vue'), meta: { title: '入组审核' } },
   { path: 'admin/edges', name: 'edges', component: () => import('@/views/admin/EdgesView.vue'), meta: { title: '边缘节点', permission: 'settings.write' } },
   { path: 'admin/control', name: 'control', component: () => import('@/views/admin/ControlView.vue'), meta: { title: '管控系统', permission: 'settings.write' } },
@@ -229,6 +230,7 @@ const consoleRoutes: RouteRecordRaw[] = [
 ]
 
 const routes: RouteRecordRaw[] = [
+  { path: '/events/:slug', name: 'benefit-topic', component: () => import('@/views/benefits/TopicLanding.vue'), meta: { title: '活动专题', public: true } },
   { path: '/join/:id', name: 'group-join', component: () => import('@/views/benefits/GroupJoinView.vue'), meta: { title: '入组申请', public: true } },
   { path: '/console/join/:id', redirect: to => ({ name: 'group-join', params: { id: to.params.id }, query: to.query, hash: to.hash }) },
   { path: '/benefits/:id', name: 'benefit-campaign', component: () => import('@/views/benefits/CampaignLanding.vue'), meta: { title: '福利活动', public: true } },

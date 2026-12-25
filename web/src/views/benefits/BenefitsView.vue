@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { linked, pageApi, type RecordPage } from '@/lib/benefitPages'
 import { computed, onMounted, ref } from 'vue'
 import { benefitsApi, type PublicCampaign } from '@/lib/benefits'
 import { errorMessage } from '@/lib/api'
@@ -15,6 +16,8 @@ import { enrollmentApi } from '@/lib/groupEnrollment'
 const assignments = ref<{ id: string, name: string }[]>([])
 onMounted(async () => { try { assignments.value = await enrollmentApi.assignments() } catch (err) { error.value = errorMessage(err) } })
 const auth = useAuthStore()
+const pages = ref<RecordPage[]>([])
+const hidden = computed(()=>new Set(pages.value.filter(r=>r.page.hideChildren).flatMap(r=>linked(r.page))))
 const campaigns = ref<PublicCampaign[]>([])
 const error = ref('')
 const managerOpen = ref(false)
@@ -26,12 +29,13 @@ const tabs = [{ id: 'all', title: '全部活动' }, { id: 'eligible', title: '�
 const visible = computed(() => campaigns.value.filter(c => {
   if (filter.value === 'eligible') return status.value?.available?.[c.id]
   if (filter.value === 'claimed') return status.value?.counts[c.id]
-  return true
+  return !hidden.value.has(c.id)
 }))
 async function loadCampaigns() {
   busy.value = true
   error.value = ''
   try {
+    pages.value = (await pageApi.list().catch(()=>({items:[]}))).items
     campaigns.value = (await benefitsApi.list()).items
     status.value = await benefitsApi.claims()
   }
@@ -51,6 +55,11 @@ onMounted(loadCampaigns)
           </RouterLink>
         </Button>
         <template v-if="auth.can('billing.manage')">
+          <Button variant="outline" as-child>
+            <RouterLink to="/console/benefits/pages">
+              专题页面
+            </RouterLink>
+          </Button>
           <Button variant="outline" @click="startWithCreate = false; managerOpen = true">
             管理活动
           </Button><Button @click="startWithCreate = true; managerOpen = true">
@@ -80,10 +89,23 @@ onMounted(loadCampaigns)
         <RefreshCw :class="{ 'animate-spin': busy }" />刷新
       </Button>
     </div>
+    <div v-if="pages.length && filter === 'all'" class="grid gap-4 md:grid-cols-2">
+      <RouterLink v-for="r in pages" :key="r.slug" :to="'/events/'+r.slug" class="relative isolate overflow-hidden rounded-xl p-6 text-white" :style="{backgroundColor:r.page.color}">
+        <img v-if="r.page.cover" :src="r.page.cover" alt="" referrerpolicy="no-referrer" class="absolute inset-0 -z-20 size-full object-cover">
+        <div class="absolute inset-0 -z-10 bg-black/40" />
+        <div class="text-xs">
+          活动专题 ↗
+        </div><h2 class="mt-6 text-xl font-semibold">
+          {{ r.page.title }}
+        </h2><p class="mt-2 text-sm">
+          {{ r.page.summary }}
+        </p>
+      </RouterLink>
+    </div>
     <div v-if="visible.length" class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       <CampaignCard v-for="campaign in visible" :key="campaign.id" :campaign="campaign" :claimed="status?.counts[campaign.id]" :available="status?.available?.[campaign.id]" />
     </div>
-    <p v-else-if="!error" class="text-muted-foreground rounded-xl border border-dashed p-8 text-center text-sm">
+    <p v-else-if="!error && (!pages.length || filter!=='all')" class="text-muted-foreground rounded-xl border border-dashed p-8 text-center text-sm">
       {{ busy ? '加载中…' : filter === 'eligible' ? '暂无已达标的触发活动，普通福利可在全部活动中查看。' : '暂无相关活动' }}
     </p>
     <LotteryCard v-show="filter === 'all'" />

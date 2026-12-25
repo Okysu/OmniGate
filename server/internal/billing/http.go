@@ -28,6 +28,7 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 func (h *Handler) Routes(r chi.Router) {
 	own := r.With(auth.Require(authz.BillingOwn))
 	own.Post("/benefits/campaigns/{id}/claim", h.claimCampaign)
+	own.Get("/benefits/pages/{slug}/progress", h.pageProgress)
 	own.Get("/benefits/claims", h.myCampaignClaims)
 	own.Get("/billing/wallet", h.wallet)
 	own.Get("/billing/ledger", h.ledger)
@@ -40,6 +41,9 @@ func (h *Handler) Routes(r chi.Router) {
 // AdminRoutes registers the management endpoints; mount on the /api/admin router.
 func (h *Handler) AdminRoutes(r chi.Router) {
 	m := r.With(auth.Require(authz.BillingManage))
+	m.Get("/benefits/pages", h.adminPages)
+	m.Get("/benefits/pages/{slug}", h.pageHistory)
+	m.Put("/benefits/pages/{slug}", h.savePage)
 	m.Get("/benefits/campaigns", h.adminCampaigns)
 	m.Post("/benefits/campaigns", h.saveCampaign)
 	m.Put("/benefits/campaigns/{id}", h.saveCampaign)
