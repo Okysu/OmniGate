@@ -4,7 +4,7 @@ import { computed } from 'vue'
 import { ArrowUpRight } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { formatDateTime } from '@/lib/format'
-import { formatRemaining, modelsSummary, QUOTA_OVERFLOW_BADGE, SUBSCRIPTION_SOURCE_LABELS } from '@/lib/quota'
+import { formatRemaining, isDepletedPack, modelsSummary, QUOTA_OVERFLOW_BADGE, SUBSCRIPTION_SOURCE_LABELS } from '@/lib/quota'
 import RuleUsageItem from './RuleUsageItem.vue'
 import SubscriptionStatusBadge from './SubscriptionStatusBadge.vue'
 
@@ -18,13 +18,14 @@ const props = defineProps<{
 }>()
 
 const live = computed(() => props.subscription.status === 'active')
+const depleted = computed(() => live.value && isDepletedPack(props.subscription))
 const exceeded = computed(() => live.value && props.subscription.rules.some(r => r.exceeded))
 </script>
 
 <template>
   <article
     class="bg-card text-card-foreground @container flex min-w-0 flex-col gap-5 rounded-xl border p-5 sm:p-6"
-    :class="exceeded ? 'border-destructive/40' : ''"
+    :class="exceeded && !depleted ? 'border-destructive/40' : ''"
     :aria-label="`订阅：${subscription.plan.name}`"
   >
     <header class="flex flex-wrap items-start justify-between gap-2">
@@ -32,10 +33,13 @@ const exceeded = computed(() => live.value && props.subscription.rules.some(r =>
         <h3 class="truncate font-semibold">
           {{ subscription.plan.name }}
         </h3>
-        <Badge v-if="live && overflow" class="bg-action/10 text-action border-transparent font-normal" data-testid="overflow-note">
+        <Badge v-if="live && !depleted && overflow" class="bg-action/10 text-action border-transparent font-normal" data-testid="overflow-note">
           {{ QUOTA_OVERFLOW_BADGE[overflow] }}
         </Badge>
-        <Badge v-if="exceeded" variant="destructive">
+        <Badge v-if="depleted" variant="secondary">
+          已用完
+        </Badge>
+        <Badge v-else-if="exceeded" variant="destructive">
           已达上限
         </Badge>
         <SubscriptionStatusBadge v-if="!live" :status="subscription.status" />
@@ -47,7 +51,7 @@ const exceeded = computed(() => live.value && props.subscription.rules.some(r =>
       </p>
     </header>
     <div class="grid gap-x-8 gap-y-5" :class="subscription.rules.length > 1 ? '@md:grid-cols-2' : ''">
-      <RuleUsageItem v-for="r in subscription.rules" :key="r.id" :rule="r" :now="now" :live="live" :overflow="overflow" />
+      <RuleUsageItem v-for="r in subscription.rules" :key="r.id" :rule="r" :now="now" :live="live && !depleted" :overflow="overflow" />
     </div>
     <footer class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 border-t pt-3 text-xs">
       <span>适用模型：{{ modelsSummary(subscription.models, 3) }}</span>

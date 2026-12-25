@@ -14,11 +14,12 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import PlanFormSheet from '@/views/billing/plans/PlanFormSheet.vue'
+import ActivityTriggerFields from './ActivityTriggerFields.vue'
 import CampaignRewardFields from './CampaignRewardFields.vue'
 import SparkBackfill from './SparkBackfill.vue'
 import { normalizeAudience } from '@/lib/audience'
 import { errorMessage } from '@/lib/api'
-import { benefitsApi, benefitDateInput, benefitDateISO, campaignRewards, campaignRewardTitle, emptyCampaign, emptyReward, newSparkTier } from '@/lib/benefits'
+import { triggerNames, benefitsApi, benefitDateInput, benefitDateISO, campaignRewards, campaignRewardTitle, emptyCampaign, emptyReward, newSparkTier } from '@/lib/benefits'
 import { fetchAllPlans } from '@/lib/endpoints'
 const props = defineProps<{ startWithCreate: boolean, spark?: boolean }>()
 const open = defineModel<boolean>('open', { required: true })
@@ -59,7 +60,7 @@ async function save() {
     const body: Campaign = { ...form.value }
     body.startsAt = benefitDateISO(body.startsAt)
     body.endsAt = benefitDateISO(body.endsAt)
-    if (!body.rewards?.some(r => r.type === 'subscription')) body.price = '0'
+    if (body.trigger || !body.rewards?.some(r => r.type === 'subscription')) body.price = '0'
     await benefitsApi.save(body)
     form.value = null
     toast.success('活动已保存')
@@ -85,7 +86,7 @@ async function share(c: Campaign) {
     <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
       <DialogHeader>
         <DialogTitle>{{ previewTier ? '补发预览 · ' + previewTier.title : props.spark ? '星火计划 · 奖励档位' : form ? (form.id ? '编辑福利活动' : '新建福利活动') : '管理福利活动' }}</DialogTitle>
-        <DialogDescription v-if="props.spark || form?.conditions.minPaidInvitees || previewTier">
+        <DialogDescription v-if="props.spark || form?.conditions.minPaidInvitees || previewTier?.conditions.minPaidInvitees">
           每档独立，每人每档一次。按历史实际到账的直邀返利去重计数。发布后，新增返利会自动检查并发放所有已达标的奖励，历史达标用户也可自领或由管理员补发。
         </DialogDescription>
         <DialogDescription v-else>
@@ -133,6 +134,7 @@ async function share(c: Campaign) {
             </SelectContent>
           </Select>
         </div>
+        <ActivityTriggerFields v-if="form.conditions.minPaidInvitees === undefined" v-model="form" :plans="plans" />
         <section class="space-y-3" aria-label="活动奖励组合">
           <div class="flex items-center justify-between gap-3">
             <h3 class="font-medium">
@@ -152,7 +154,7 @@ async function share(c: Campaign) {
             <Plus class="size-4" />添加一项奖励
           </Button>
         </section>
-        <div v-if="form.conditions.minPaidInvitees === undefined && form.rewards?.some(r => r.type === 'subscription')" class="space-y-2">
+        <div v-if="!form.trigger && form.conditions.minPaidInvitees === undefined && form.rewards?.some(r => r.type === 'subscription')" class="space-y-2">
           <Label for="event-price">整组售价（0 为免费）</Label><Input id="event-price" v-model="form.price" inputmode="decimal" required /><p class="text-muted-foreground text-xs">
             只收取一次整组售价。套餐奖励还受套餐自身库存限制。
           </p>
@@ -164,9 +166,9 @@ async function share(c: Campaign) {
             </p>
           </div>
           <div class="space-y-2">
-            <Label for="event-limit">每人最多领取次数</Label><Input id="event-limit" :disabled="form.conditions.minPaidInvitees !== undefined" :model-value="form.perUserLimit" type="number" min="1" max="1000" required @update:model-value="value => { if (form) form.perUserLimit = Number(value) }" />
+            <Label for="event-limit">每人最多领取次数</Label><Input id="event-limit" :disabled="form.conditions.minPaidInvitees !== undefined || !!form.trigger && (!!form.trigger.exclusive || ['firstRecharge', 'firstPurchase', 'active', 'continuous'].includes(form.trigger.kind))" :model-value="form.perUserLimit" type="number" min="1" max="1000" required @update:model-value="value => { if (form) form.perUserLimit = Number(value) }" />
           </div>
-          <div v-for="field in [{ key: 'startsAt' as const, label: '开始时间（北京时间，可留空）' }, { key: 'endsAt' as const, label: '结束时间（北京时间，可留空）' }]" :key="field.key" class="space-y-2">
+          <div v-for="field in [{ key: 'startsAt' as const, label: '开始时间（北京时间，触发活动必填）' }, { key: 'endsAt' as const, label: '结束时间（北京时间，可留空）' }]" :key="field.key" class="space-y-2">
             <Label :for="'event-' + field.key">{{ field.label }}</Label><Input :id="'event-' + field.key" :model-value="form[field.key] ?? ''" type="datetime-local" @update:model-value="value => { if (form) form[field.key] = String(value) || null }" />
           </div>
         </div>
@@ -186,6 +188,9 @@ async function share(c: Campaign) {
       <div v-if="!form && !previewTier" class="grid gap-4 md:grid-cols-2">
         <Card v-for="c in items" :key="c.id">
           <CardHeader><CardTitle>{{ c.title }}</CardTitle></CardHeader><CardContent class="space-y-3">
+            <p v-if="c.trigger" class="text-sm font-medium">
+              {{ triggerNames[c.trigger.kind] }} · {{ c.trigger.auto ? '自动到账' : '自行领取' }}
+            </p>
             <p v-if="c.conditions.minPaidInvitees" class="text-sm font-medium">
               星火计划 · 满 {{ c.conditions.minPaidInvitees }} 人
             </p>
@@ -194,7 +199,7 @@ async function share(c: Campaign) {
             </p><p class="text-sm">
               库存 {{ c.stock === -1 ? '不限' : c.stock }} 组 · 每人 {{ c.perUserLimit }} 次
             </p><div class="flex flex-wrap gap-2">
-              <Button v-if="c.conditions.minPaidInvitees" variant="outline" @click="previewTier = c">
+              <Button v-if="c.trigger || c.conditions.minPaidInvitees" variant="outline" @click="previewTier = c">
                 预览与补发
               </Button>
               <Button variant="outline" @click="edit(c)">

@@ -430,6 +430,13 @@ export function sortSubscriptions(subs: Subscription[]): Subscription[] {
   })
 }
 
+/** Only hide packs with no replenishing or otherwise usable quota. */
+export function isDepletedPack(sub: Subscription): boolean {
+  return sub.rules.length > 0 && sub.rules.every(r =>
+    r.window.kind === 'lifetime' && r.meter === 'charge' && r.exceeded,
+  )
+}
+
 /** The rule with the highest used / limit ratio across active subscriptions. */
 export function mostUsedRule(subs: Subscription[]): { subscription: Subscription, rule: RuleUsage, ratio: number } | null {
   let best: { subscription: Subscription, rule: RuleUsage, ratio: number } | null = null

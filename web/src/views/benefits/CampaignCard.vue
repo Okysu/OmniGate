@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { campaignRewardTitle, campaignState, formatBenefitDate } from '@/lib/benefits'
-const props = defineProps<{ campaign: PublicCampaign }>()
+const props = defineProps<{ campaign: PublicCampaign, claimed?: number, available?: number }>()
 const now = ref(Date.now())
 const timer = setInterval(() => { now.value = Date.now() }, 30000)
 onBeforeUnmount(() => clearInterval(timer))
@@ -19,7 +19,7 @@ const state = computed(() => campaignState(props.campaign, now.value))
     <CardHeader>
       <div class="flex items-center justify-between gap-3">
         <Gift class="text-primary size-5" /><Badge variant="secondary">
-          {{ state }}
+          {{ claimed && claimed >= campaign.perUserLimit ? '已领取' : available && state === '进行中' ? '已达标' : state }}
         </Badge>
       </div>
       <CardTitle class="mt-3">
@@ -34,6 +34,12 @@ const state = computed(() => campaignState(props.campaign, now.value))
         {{ campaignRewardTitle(campaign) }}
       </p>
       <div class="text-muted-foreground space-y-1 text-xs">
+        <p v-if="campaign.triggerLabel" class="text-foreground font-medium">
+          {{ campaign.triggerLabel }} · {{ campaign.automatic ? '自动发放' : '自行领取' }}
+        </p>
+        <p v-if="claimed">
+          已领取 {{ claimed }} 组
+        </p>
         <p v-if="campaign.minPaidInvitees">
           星火计划 · 有效直邀满 {{ campaign.minPaidInvitees }} 人
         </p>

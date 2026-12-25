@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -76,6 +77,31 @@ func (h *Handler) campaignPublicView(r *http.Request, c *Campaign) (map[string]a
 		requirements = append(requirements, "订阅来源符合活动要求")
 	}
 	out := map[string]any{"id": c.ID, "title": c.Title, "description": c.Description, "rewardType": c.RewardType, "reward": c.Reward, "rewards": c.rewardItems(), "amount": c.Amount, "price": c.Price, "stock": c.Stock, "perUserLimit": c.PerUserLimit, "startsAt": c.StartsAt, "endsAt": c.EndsAt, "requirements": requirements}
+	if c.Trigger != nil {
+		label := c.Trigger.label()
+		var names []string
+		for _, pid := range c.Trigger.PlanIDs {
+			p, e := subscription.PlanTx(r.Context(), h.svc.pool, pid, h.svc.now(), false)
+			if e != nil {
+				return nil, e
+			}
+			if !p.Hidden {
+				names = append(names, p.Name)
+			} else {
+				names = append(names, "指定套餐")
+			}
+		}
+		if len(names) > 0 {
+			label += " · " + strings.Join(names, "、")
+		}
+		out["triggerLabel"] = label
+		out["automatic"] = c.Trigger.Auto
+		requirements = append([]string{label}, requirements...)
+		if c.Trigger.Exclusive != "" {
+			requirements = append(requirements, "同组活动只能领取一份奖励")
+		}
+		out["requirements"] = requirements
+	}
 	if c.Conditions.MinPaidInvitees > 0 {
 		out["minPaidInvitees"] = c.Conditions.MinPaidInvitees
 	}
@@ -103,6 +129,13 @@ func (h *Handler) campaignPublicView(r *http.Request, c *Campaign) (map[string]a
 			if p.Stock >= 0 && (out["stock"].(int64) < 0 || p.Stock < out["stock"].(int64)) {
 				out["stock"] = p.Stock
 			}
+		}
+		if reward.Type == "extend" || reward.Type == "restore" {
+			p, e := subscription.PlanTx(r.Context(), h.svc.pool, reward.PlanIDs[0], h.svc.now(), false)
+			if e != nil {
+				return nil, e
+			}
+			v["targetName"] = p.Name
 		}
 		rewardViews = append(rewardViews, v)
 	}
@@ -251,5 +284,56 @@ func (h *Handler) myCampaignClaims(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"counts": counts})
+	rows.Close()
+	ctx := r.Context()
+	uid := actor(r).ID
+	available := map[string]int{}
+	campaigns, e := h.svc.Campaigns(ctx, false)
+	if e != nil {
+		httpx.WriteError(w, r, e)
+		return
+	}
+	now := h.svc.now()
+	for _, c := range campaigns {
+		if c.Trigger == nil || c.Stock == 0 || counts[c.ID.String()] >= c.PerUserLimit || c.EndsAt != nil && !now.Before(*c.EndsAt) {
+			continue
+		}
+		n, e := c.earned(ctx, h.svc.pool, uid, now)
+		if e != nil {
+			httpx.WriteError(w, r, e)
+			return
+		}
+		if n > counts[c.ID.String()] && h.svc.checkCampaign(ctx, h.svc.pool, c, uid) == nil {
+			available[c.ID.String()] = n - counts[c.ID.String()]
+		}
+	}
+	badges := []string{}
+	rows, e = h.svc.pool.Query(ctx, `SELECT reward_results FROM benefit_claims WHERE user_id=$1 AND reward_results LIKE '%"badge"%' ORDER BY created_at DESC`, uid)
+	if e != nil {
+		httpx.WriteError(w, r, e)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		var grants []CampaignRewardGrant
+		if e = rows.Scan(&raw); e != nil {
+			httpx.WriteError(w, r, e)
+			return
+		}
+		if e = json.Unmarshal([]byte(raw), &grants); e != nil {
+			httpx.WriteError(w, r, e)
+			return
+		}
+		for _, g := range grants {
+			if g.Badge != "" && !slices.Contains(badges, g.Badge) {
+				badges = append(badges, g.Badge)
+			}
+		}
+	}
+	if e = rows.Err(); e != nil {
+		httpx.WriteError(w, r, e)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"counts": counts, "available": available, "badges": badges})
 }

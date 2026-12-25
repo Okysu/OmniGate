@@ -62,7 +62,7 @@ async function send() {
   <section class="space-y-4 text-sm">
     <div class="bg-muted space-y-1 rounded-lg p-3">
       <p class="font-medium">
-        有效直邀满 {{ tier.conditions.minPaidInvitees }} 人，每人获得
+        {{ tier.trigger ? tier.title : `有效直邀满 ${tier.conditions.minPaidInvitees} 人` }}，每人本批获得一组
       </p>
       <p v-for="(reward, index) in rewards" :key="index">
         {{ reward }}
@@ -79,14 +79,14 @@ async function send() {
         成功 {{ result.granted.length }} 人，未发放 {{ Object.keys(result.failed).length }} 人。返回列表再次预览可查看剩余名单。
       </p>
       <p v-else>
-        已排除领取过该档的用户。待发 {{ preview.total }} 人，本批 {{ recipients.length }} 人（每批最多 50 人，受活动及套餐库存限制）。
+        已排除没有待领奖励的用户。待发 {{ preview.total }} 人，本批 {{ recipients.length }} 人（每批最多 50 人，受活动及套餐库存限制）。
       </p>
       <div v-if="recipients.length" class="max-h-64 overflow-auto rounded-md border">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>用户</TableHead>
-              <TableHead>有效直邀</TableHead>
+              <TableHead>{{ tier.trigger ? '可领组数' : '有效直邀' }}</TableHead>
               <TableHead v-if="result">
                 结果
               </TableHead>
@@ -99,7 +99,7 @@ async function send() {
                   {{ user.id }}
                 </p>
               </TableCell>
-              <TableCell>{{ user.paidInvitees }} 人</TableCell>
+              <TableCell>{{ tier.trigger ? user.pending : user.paidInvitees + ' 人' }}</TableCell>
               <TableCell v-if="result">
                 {{ result.failed[user.id] ?? '已发放' }}
               </TableCell>

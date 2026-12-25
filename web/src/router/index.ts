@@ -151,7 +151,7 @@ const consoleRoutes: RouteRecordRaw[] = [
     path: 'benefits',
     name: 'benefits',
     component: () => import('@/views/benefits/BenefitsView.vue'),
-    meta: { title: '福利', permission: 'billing.own' },
+    meta: { title: '活动中心', permission: 'billing.own' },
   },
   {
     path: 'billing',

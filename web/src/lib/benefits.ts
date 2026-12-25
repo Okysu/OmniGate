@@ -4,8 +4,22 @@ import { emptyAudience } from './audience'
 import { api } from './api'
 export type CampaignConditions = AudienceFilter
 export interface CampaignReward { quantity: number, kind?: '5h' | 'weekly' | 'both', validDays?: number, planIds?: string[] }
-export interface CampaignRewardItem { type: 'balance' | 'subscription' | 'reset_card' | 'lottery', amount?: string, planId?: string | null, quantity?: number, kind?: '5h' | 'weekly' | 'both', validDays?: number, planIds?: string[], plan?: CatalogPlan }
+export const triggerNames = {
+  firstRecharge: '首次余额充值', recharge: '单笔余额充值', totalRecharge: '累计余额充值',
+  firstPurchase: '首次付费购买', new: '新购套餐', renew: '续费套餐', upgrade: '升级套餐',
+  purchase: '付费购买（含续费、升级）', active: '活动开始时持有套餐', continuous: '连续持有有效套餐',
+}
+export interface ActivityTrigger {
+  kind: keyof typeof triggerNames
+  amount?: string
+  count?: number
+  planIds?: string[]
+  auto: boolean
+  exclusive?: string
+}
+export interface CampaignRewardItem { targetName?: string, type: 'extend' | 'restore' | 'badge' | 'balance' | 'subscription' | 'reset_card' | 'lottery', amount?: string, planId?: string | null, quantity?: number, kind?: string, validDays?: number, planIds?: string[], plan?: CatalogPlan }
 export interface Campaign {
+  trigger?: ActivityTrigger
   id: string
   title: string
   description: string
@@ -24,11 +38,15 @@ export interface Campaign {
   version: number
 }
 export interface PublicCampaign extends Pick<Campaign, 'id' | 'title' | 'description' | 'rewardType' | 'reward' | 'rewards' | 'amount' | 'price' | 'stock' | 'perUserLimit' | 'startsAt' | 'endsAt'> {
+  automatic?: boolean
+  triggerLabel?: string
   requirements: string[]
   minPaidInvitees?: number
   plan?: CatalogPlan
 }
 export function emptyReward(type: CampaignRewardItem['type'] = 'balance'): CampaignRewardItem {
+  if (type === 'extend' || type === 'restore') return { type, quantity: type === 'extend' ? 1 : 15, planIds: [] }
+  if (type === 'badge') return { type, kind: '' }
   if (type === 'balance') return { type, amount: '1' }
   if (type === 'subscription') return { type, planId: null }
   if (type === 'lottery') return { type, quantity: 1 }
@@ -46,7 +64,7 @@ export function newSparkTier(): Campaign {
 }
 export interface SparkPreview {
   version: number
-  items: { id: string, name: string, paidInvitees: number }[]
+  items: { id: string, name: string, paidInvitees: number, pending?: number }[]
   total: number
   stock: number
   available: boolean
@@ -61,10 +79,13 @@ export function campaignRewards(c: Pick<Campaign, 'rewardType' | 'reward' | 'rew
   return [{ type, ...c.reward! }]
 }
 export function rewardTitle(r: CampaignRewardItem): string {
+  if (r.type === 'extend') return (r.targetName ?? '指定套餐') + ' 延期 ' + r.quantity + ' 天'
+  if (r.type === 'restore') return (r.targetName ?? '指定套餐') + ' · ' + r.kind + ' 回补 ' + r.quantity + '%'
+  if (r.type === 'badge') return '徽章 · ' + r.kind
   if (r.type === 'balance') return '$' + r.amount + ' 余额'
   if (r.type === 'subscription') return r.plan?.name ?? '套餐奖励'
   if (r.type === 'lottery') return (r.quantity ?? 0) + ' 次抽奖'
-  return (r.quantity ?? 0) + ' 张' + ({ weekly: '周重置卡', '5h': '5 小时重置卡', both: '双重置卡' })[r.kind ?? 'weekly']
+  return (r.quantity ?? 0) + ' 张' + ({ weekly: '周重置卡', '5h': '5 小时重置卡', both: '双重置卡' })[r.kind as 'weekly' | '5h' | 'both']
 }
 export function campaignRewardTitle(c: Parameters<typeof campaignRewards>[0]): string { return campaignRewards(c).map(rewardTitle).join(' + ') }
 export function campaignState(c: PublicCampaign, now = Date.now()): string {
@@ -76,13 +97,13 @@ export function campaignState(c: PublicCampaign, now = Date.now()): string {
 export const benefitsApi = {
   list: () => api.get<{ items: PublicCampaign[] }>('/api/public/benefits'),
   get: (id: string) => api.get<PublicCampaign>(`/api/public/benefits/${id}`),
-  claims: () => api.get<{ counts: Record<string, number> }>('/api/benefits/claims'),
+  claims: () => api.get<{ counts: Record<string, number>, available?: Record<string, number>, badges?: string[] }>('/api/benefits/claims'),
   claim: (id: string, requestId: string, expectedPrice: string) => api.post(`/api/benefits/campaigns/${id}/claim`, { requestId, expectedPrice }),
   adminList: () => api.get<{ items: Campaign[] }>('/api/admin/benefits/campaigns'),
   sparkPreview: (id: string) => api.get<SparkPreview>(`/api/admin/benefits/campaigns/${id}/spark`),
   sparkBackfill: (id: string, version: number, userIds: string[]) => api.post<SparkResult>(`/api/admin/benefits/campaigns/${id}/spark`, { version, userIds }),
   save: (c: Campaign) => {
-    const body = { title: c.title, description: c.description, status: c.status, rewards: campaignRewards(c).map(({ plan: _plan, ...reward }) => reward), price: c.price, stock: c.stock, perUserLimit: c.perUserLimit, startsAt: c.startsAt, endsAt: c.endsAt, conditions: c.conditions, version: c.version }
+    const body = { trigger: c.trigger, title: c.title, description: c.description, status: c.status, rewards: campaignRewards(c).map(({ plan: _plan, ...reward }) => reward), price: c.price, stock: c.stock, perUserLimit: c.perUserLimit, startsAt: c.startsAt, endsAt: c.endsAt, conditions: c.conditions, version: c.version }
     return c.id ? api.put<Campaign>(`/api/admin/benefits/campaigns/${c.id}`, body) : api.post<Campaign>('/api/admin/benefits/campaigns', body)
   },
 }

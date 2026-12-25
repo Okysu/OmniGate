@@ -19,6 +19,9 @@ func (a *App) runGroupBenefits(ctx context.Context) {
 		if err := a.billing.RefreshGroupCredits(ctx, now); err != nil && ctx.Err() == nil {
 			a.log.Error("grant group monthly wallet credits", "err", err)
 		}
+		if err := a.billing.RefreshActivities(ctx); err != nil && ctx.Err() == nil {
+			a.log.Error("refresh benefit activities", "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +37,7 @@ type CampaignRewardItem struct {
 }
 
 type Campaign struct {
+	Trigger      *ActivityTrigger     `json:"trigger,omitempty"`
 	Rewards      []CampaignRewardItem `json:"rewards"`
 	ID           uuid.UUID            `json:"id"`
 	Title        string               `json:"title"`
@@ -66,9 +68,11 @@ func scanCampaign(row db.Row) (*Campaign, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal([]byte(raw), &c.Conditions); err != nil {
+	var stored activityConditions
+	if err = json.Unmarshal([]byte(raw), &stored); err != nil {
 		return nil, err
 	}
+	c.Conditions, c.Trigger = stored.CampaignConditions, stored.Trigger
 	if err = json.Unmarshal([]byte(reward), &c.Reward); err != nil {
 		return nil, err
 	}
@@ -113,6 +117,9 @@ func (s *Service) SaveCampaign(ctx context.Context, actor Actor, id uuid.UUID, i
 		return nil, apperr.Validation("活动状态无效", nil)
 	}
 	if err := in.Conditions.Validate(); err != nil {
+		return nil, err
+	}
+	if err := in.validateActivity(price); err != nil {
 		return nil, err
 	}
 	if in.Conditions.MinPaidInvitees > 0 && (price != 0 || in.PerUserLimit != 1) {
@@ -167,6 +174,9 @@ func (s *Service) SaveCampaign(ctx context.Context, actor Actor, id uuid.UUID, i
 			if err = tx.QueryRow(ctx, `SELECT count(*) FROM benefit_claims WHERE campaign_id=$1`, id).Scan(&claims); err != nil {
 				return err
 			}
+			if claims > 0 && (!reflect.DeepEqual(old.Trigger, in.Trigger) || old.Trigger != nil && (in.StartsAt == nil || !old.StartsAt.Equal(*in.StartsAt))) {
+				return apperr.Validation("已有领取记录，不能修改触发条件或统计起点", nil)
+			}
 			if claims > 0 && old.Conditions.MinPaidInvitees != in.Conditions.MinPaidInvitees {
 				return apperr.Validation("已有领取记录，不能修改星火计划的直邀门槛", nil)
 			}
@@ -185,12 +195,25 @@ func (s *Service) SaveCampaign(ctx context.Context, actor Actor, id uuid.UUID, i
 				}
 			}
 			for _, pid := range r.PlanIDs {
+				p, err := subscription.PlanTx(ctx, tx, pid, now, false)
+				if err == nil && r.Type == "restore" && !slices.ContainsFunc(p.Rules, func(rule subscription.Rule) bool {
+					return rule.ID == r.Kind && rule.Meter == subscription.MeterCharge && rule.Window.Kind != subscription.WindowLifetime
+				}) {
+					return apperr.Validation("请选择可恢复的金额窗口", nil)
+				}
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if in.Trigger != nil {
+			for _, pid := range in.Trigger.PlanIDs {
 				if _, err := subscription.PlanTx(ctx, tx, pid, now, false); err != nil {
 					return err
 				}
 			}
 		}
-		raw, _ := json.Marshal(in.Conditions)
+		raw, _ := json.Marshal(activityConditions{in.Conditions, in.Trigger})
 		reward, _ := json.Marshal(in.Reward)
 		rewards, _ := json.Marshal(in.Rewards)
 		if create {
@@ -245,6 +268,7 @@ func (s *Service) Campaigns(ctx context.Context, admin bool) ([]*Campaign, error
 }
 
 type CampaignRewardGrant struct {
+	Badge            string     `json:"badge,omitempty"`
 	Type             string     `json:"type"`
 	Quantity         int        `json:"quantity,omitempty"`
 	SubscriptionID   *uuid.UUID `json:"subscriptionId,omitempty"`
@@ -318,7 +342,11 @@ func (s *Service) claimCampaign(ctx context.Context, actor Actor, recipient, id,
 		if err != nil {
 			return err
 		}
-		if sparkSource != "" && (c.Version != version || c.Conditions.MinPaidInvitees <= 0 || c.Price != "0" || c.PerUserLimit != 1) {
+		if strings.HasPrefix(sparkSource, "activity.") {
+			if c.Trigger == nil || c.Price != "0" || c.Version != version || (sparkSource == "activity.auto" && !c.Trigger.Auto) {
+				return apperr.VersionConflict()
+			}
+		} else if sparkSource != "" && (c.Version != version || c.Conditions.MinPaidInvitees <= 0 || c.Price != "0" || c.PerUserLimit != 1) {
 			return apperr.VersionConflict()
 		}
 		if c.Status != "active" || c.StartsAt != nil && now.Before(*c.StartsAt) || c.EndsAt != nil && !now.Before(*c.EndsAt) {
@@ -333,6 +361,21 @@ func (s *Service) claimCampaign(ctx context.Context, actor Actor, recipient, id,
 		}
 		if count >= c.PerUserLimit {
 			return campaignConflict("campaign_limit", "已达到本活动的领取次数上限")
+		}
+		if c.Trigger != nil {
+			if c.Trigger.Exclusive != "" && tx.Dialect() != db.SQLite {
+				// Different campaign rows can belong to one mutually exclusive group.
+				if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(174103,hashtext($1))`, c.Trigger.Exclusive); err != nil {
+					return err
+				}
+			}
+			earned, e := c.earned(ctx, tx, recipient, now)
+			if e != nil {
+				return e
+			}
+			if count >= earned {
+				return campaignConflict("campaign_not_eligible", "尚未达成新的奖励条件，或已领取互斥活动")
+			}
 		}
 		if err = s.checkCampaign(ctx, tx, c, recipient); err != nil {
 			return err
@@ -408,6 +451,14 @@ func (s *Service) claimCampaign(ctx context.Context, actor Actor, recipient, id,
 			switch r.Type {
 			case "balance":
 				grant.LedgerID = balanceLedger
+			case "badge":
+				grant.Badge = r.Kind
+			case "extend", "restore":
+				sid, e := subscription.ApplyActivityTx(ctx, tx, recipient, r.PlanIDs[0], now, r.Type, r.Kind, r.Quantity)
+				if e != nil {
+					return e
+				}
+				grant.SubscriptionID = &sid
 			case "subscription":
 				p := plans[*r.PlanID]
 				source := subscription.SourceAdmin
@@ -468,7 +519,11 @@ func (s *Service) claimCampaign(ctx context.Context, actor Actor, recipient, id,
 		md := map[string]any{"claimId": claimID, "price": c.Price, "rewardType": c.RewardType, "amount": c.Amount, "planId": c.PlanID, "subscriptionId": out.SubscriptionID, "resetCardBatchId": out.ResetCardBatchID, "lotteryChances": out.LotteryChances, "rewards": out.Rewards}
 		if sparkSource != "" {
 			md["userId"] = recipient
-			md["minPaidInvitees"] = c.Conditions.MinPaidInvitees
+			if c.Trigger != nil {
+				md["trigger"] = c.Trigger
+			} else {
+				md["minPaidInvitees"] = c.Conditions.MinPaidInvitees
+			}
 			return s.audit(ctx, tx, actor, meta, sparkSource, "campaign", id.String(), md)
 		}
 		return s.audit(ctx, tx, actor, meta, "benefit.claim", "campaign", id.String(), md)

@@ -62,6 +62,7 @@ func (s *Service) pendingSpark(ctx context.Context, inviter uuid.UUID) ([]*Campa
 type sparkRecipient struct {
 	subscription.AudienceUser
 	PaidInvitees int `json:"paidInvitees"`
+	Pending      int `json:"pending,omitempty"`
 }
 
 const sparkBatchSize = 50
@@ -100,7 +101,7 @@ func (s *Service) sparkRecipients(ctx context.Context, c *Campaign) ([]sparkReci
 		}
 		seen[person] = true
 		if len(out) < sparkBatchSize {
-			out = append(out, sparkRecipient{user, count})
+			out = append(out, sparkRecipient{AudienceUser: user, PaidInvitees: count})
 		}
 	}
 	return out, len(seen), rows.Err()
@@ -118,7 +119,7 @@ func (h *Handler) sparkTier(r *http.Request) (*Campaign, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.Conditions.MinPaidInvitees <= 0 {
+	if c.Conditions.MinPaidInvitees <= 0 && c.Trigger == nil {
 		return nil, apperr.Validation("请选择星火计划档位", nil)
 	}
 	return c, nil
@@ -130,7 +131,13 @@ func (h *Handler) sparkPreview(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	items, total, err := h.svc.sparkRecipients(r.Context(), c)
+	var items []sparkRecipient
+	var total int
+	if c.Trigger != nil {
+		items, total, err = h.svc.activityRecipients(r.Context(), c)
+	} else {
+		items, total, err = h.svc.sparkRecipients(r.Context(), c)
+	}
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -186,7 +193,11 @@ func (h *Handler) sparkBackfill(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		seen[uid] = true
-		_, err := h.svc.claimCampaign(r.Context(), actor(r), uid, c.ID, uuid.New(), 0, meta(r), "spark.backfill", c.Version)
+		source := "spark.backfill"
+		if c.Trigger != nil {
+			source = "activity.backfill"
+		}
+		_, err := h.svc.claimCampaign(r.Context(), actor(r), uid, c.ID, uuid.New(), 0, meta(r), source, c.Version)
 		if err != nil {
 			failed[uid] = apperr.As(err).Message
 			if apperr.As(err).Kind == apperr.KindInternal {

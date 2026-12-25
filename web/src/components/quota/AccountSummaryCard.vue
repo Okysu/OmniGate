@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useCurrency } from '@/composables/useCurrency'
 import { formatDateTime } from '@/lib/format'
-import { QUOTA_OVERFLOW_BADGE } from '@/lib/quota'
+import { isDepletedPack, QUOTA_OVERFLOW_BADGE } from '@/lib/quota'
 import RuleUsageItem from './RuleUsageItem.vue'
 import WalletPanel from './WalletPanel.vue'
 
@@ -23,8 +23,9 @@ const props = defineProps<{
 
 const { money } = useCurrency()
 const now = useNow({ scheduler: cb => useIntervalFn(cb, 30_000) })
-const current = computed(() => props.subscriptions?.[0] ?? null)
-const others = computed(() => (props.subscriptions?.length ?? 0) - 1)
+const visible = computed(() => props.subscriptions?.filter(s => !isDepletedPack(s)) ?? [])
+const current = computed(() => visible.value[0])
+const others = computed(() => visible.value.length - 1)
 const details = computed(() => {
   if (props.limits) {
     return [
@@ -62,10 +63,10 @@ const details = computed(() => {
       <div v-else-if="subscriptions" class="flex flex-wrap items-center justify-between gap-3">
         <div class="space-y-1">
           <h2 class="font-semibold">
-            暂无有效套餐
+            暂无可用套餐
           </h2>
           <p class="text-muted-foreground text-sm">
-            请求按钱包余额计费。
+            {{ overflow === 'wallet' ? '请求按钱包余额计费。' : '可前往「钱包与订阅」查看套餐和计费设置。' }}
           </p>
         </div>
         <Button variant="outline" size="sm" as-child>

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { benefitsApi, benefitDateInput, benefitDateISO, formatBenefitDate, campaignState, emptyCampaign, newSparkTier, type PublicCampaign } from './benefits'
+import { rewardTitle, benefitsApi, benefitDateInput, benefitDateISO, formatBenefitDate, campaignState, emptyCampaign, newSparkTier, type PublicCampaign } from './benefits'
 import { api } from './api'
 import { buildPlanPayload, emptyPlanForm, formFromPlan, validatePlanForm } from './planForm'
 import type { Plan } from './types'
@@ -44,6 +44,23 @@ describe('活动写入请求', () => {
       expect(put.mock.calls[0]![1]).toHaveProperty('version', 3)
     }
     finally { post.mockRestore(); put.mockRestore() }
+  })
+})
+
+describe('活动中心', () => {
+  it('传递触发条件，保留独立额度包和窗口回补', async () => {
+    const c = emptyCampaign()
+    c.trigger = { kind: 'renew', planIds: ['pro'], count: 1, auto: true, exclusive: 'spring' }
+    c.rewards = [{ type: 'subscription', planId: 'gift' }, { type: 'restore', planIds: ['pro'], kind: 'weekly', quantity: 15 }]
+    const post = vi.spyOn(api, 'post').mockResolvedValue({})
+    try {
+      await benefitsApi.save(c)
+      expect(post.mock.calls[0]?.[1]).toMatchObject({ trigger: c.trigger, price: '0', rewards: c.rewards })
+    }
+    finally { post.mockRestore() }
+    expect(rewardTitle({ type: 'badge', kind: '长明' })).toContain('长明')
+    expect(rewardTitle({ type: 'extend', quantity: 3, targetName: 'Go' })).toContain('Go 延期 3 天')
+    expect(rewardTitle(c.rewards[1]!)).toContain('15%')
   })
 })
 

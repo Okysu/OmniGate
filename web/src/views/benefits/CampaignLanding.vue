@@ -21,6 +21,7 @@ const rewards = computed(() => campaign.value ? campaignRewards(campaign.value) 
 const error = ref('')
 const claiming = ref(false)
 const count = ref(0)
+const available = ref<number>()
 const key = ref(crypto.randomUUID())
 const now = ref(Date.now())
 const timer = setInterval(() => { now.value = Date.now() }, 10000)
@@ -30,7 +31,11 @@ async function load() {
   error.value = ''
   try {
     campaign.value = await benefitsApi.get(String(route.params.id))
-    if (auth.isAuthenticated) count.value = (await benefitsApi.claims()).counts[campaign.value.id] ?? 0
+    if (auth.isAuthenticated) {
+      const status = await benefitsApi.claims()
+      count.value = status.counts[campaign.value.id] ?? 0
+      available.value = campaign.value.triggerLabel && status.available ? status.available[campaign.value.id] ?? 0 : undefined
+    }
   }
   catch (err) { error.value = errorMessage(err) }
 }
@@ -103,7 +108,7 @@ async function share() {
                 </h2>
               </div>
               <p class="text-muted-foreground text-sm leading-relaxed">
-                {{ reward.type === 'balance' ? '存入账户余额，可用于模型消费。' : reward.type === 'lottery' ? '计入可用抽奖次数，可累积用于连抽。' : reward.type === 'reset_card' ? '领取后由你自行使用，保持额度原刷新时间。' : '有效期 ' + formatDuration(reward.plan?.duration ?? '') + '，从领取时计算。' }}
+                {{ reward.type === 'balance' ? '存入账户余额，可用于模型消费。' : reward.type === 'lottery' ? '计入可用抽奖次数，可累积用于连抽。' : reward.type === 'reset_card' ? '领取后由你自行使用，保持额度原刷新时间。' : reward.type === 'badge' ? '领取后展示在活动中心。' : reward.type === 'extend' || reward.type === 'restore' ? '作用于最先到期的指定订阅，分组福利除外。' : '有效期 ' + formatDuration(reward.plan?.duration ?? '') + '，从领取时计算。' }}
               </p>
               <p v-if="reward.type === 'reset_card'" class="text-muted-foreground text-sm">
                 {{ reward.validDays ? '领取后 ' + reward.validDays + ' 天内有效' : '长期有效' }}
@@ -187,9 +192,9 @@ async function share() {
               <span class="text-foreground font-medium tabular-nums">{{ count }} / {{ campaign.perUserLimit }}</span>
             </p>
             <div class="grid gap-3">
-              <Button v-if="auth.isAuthenticated" size="lg" :disabled="claiming || state !== '进行中' || count >= campaign.perUserLimit" @click="claim">
+              <Button v-if="auth.isAuthenticated" size="lg" :disabled="claiming || available === 0 || state !== '进行中' || count >= campaign.perUserLimit" @click="claim">
                 <LoaderCircle v-if="claiming" class="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                {{ claiming ? '正在发放…' : count >= campaign.perUserLimit ? '已达到领取上限' : state !== '进行中' ? state : Number(campaign.price) > 0 ? '支付并领取' : '立即领取' }}
+                {{ claiming ? '正在发放…' : count >= campaign.perUserLimit ? '已达到领取上限' : state !== '进行中' ? state : available === 0 ? '暂未达标或已领取' : Number(campaign.price) > 0 ? '支付并领取' : '立即领取' }}
               </Button>
               <Button v-else as-child size="lg">
                 <RouterLink :to="{ path: '/login', query: { redirect: route.fullPath } }">

@@ -6,6 +6,7 @@ import (
 	"omnigate/internal/apperr"
 	"omnigate/internal/money"
 	"omnigate/internal/subscription"
+	"strings"
 )
 
 func (c *Campaign) rewardItems() []CampaignRewardItem {
@@ -30,7 +31,9 @@ func prepareRewards(c *Campaign) error {
 	if len(c.Rewards) > 10 {
 		return apperr.Validation("每个活动最多配置 10 项奖励", nil)
 	}
-	if len(c.Rewards) == 1 {
+	// New kinds stay inside the existing JSON bundle format (including singletons).
+	singleton := len(c.Rewards) == 1 && (c.Rewards[0].Type == "extend" || c.Rewards[0].Type == "restore" || c.Rewards[0].Type == "badge")
+	if len(c.Rewards) == 1 && !singleton {
 		r := c.Rewards[0]
 		c.RewardType = r.Type
 		c.PlanID = r.PlanID
@@ -40,13 +43,13 @@ func prepareRewards(c *Campaign) error {
 			c.Reward = &CampaignReward{Quantity: r.Quantity, Kind: r.Kind, ValidDays: r.ValidDays, PlanIDs: r.PlanIDs}
 		}
 		c.Rewards = nil
-	} else if len(c.Rewards) > 1 {
+	} else if len(c.Rewards) > 1 || singleton {
 		c.RewardType = "bundle"
 		c.PlanID = nil
 		c.Amount = "0"
 		c.Reward = nil
 	}
-	if c.RewardType == "bundle" && len(c.Rewards) < 2 {
+	if c.RewardType == "bundle" && len(c.Rewards) < 2 && !singleton {
 		return apperr.Validation("组合活动须包含至少两项奖励", nil)
 	}
 	return nil
@@ -62,6 +65,14 @@ func validateRewardItem(r CampaignRewardItem) error {
 		}
 	}
 	switch r.Type {
+	case "extend", "restore":
+		if r.Quantity < 1 || r.Quantity > 100 || amount != 0 || r.PlanID != nil || r.ValidDays != 0 || len(r.PlanIDs) != 1 || r.PlanIDs[0] == uuid.Nil || (r.Type == "restore") != (r.Kind != "") {
+			return fail()
+		}
+	case "badge":
+		if strings.TrimSpace(r.Kind) == "" || len([]rune(r.Kind)) > 24 || amount != 0 || r.PlanID != nil || r.Quantity != 0 || r.ValidDays != 0 || len(r.PlanIDs) != 0 {
+			return fail()
+		}
 	case "balance":
 		if amount <= 0 || r.PlanID != nil || r.Quantity != 0 || r.Kind != "" || r.ValidDays != 0 || len(r.PlanIDs) > 0 {
 			return fail()

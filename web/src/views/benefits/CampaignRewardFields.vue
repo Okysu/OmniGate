@@ -19,7 +19,7 @@ const cardPlans = computed({
   set: (value: Plan[]) => { reward.value = { ...reward.value, planIds: value.map(p => p.id) } },
 })
 function setType(value: unknown) {
-  if (['balance', 'subscription', 'reset_card', 'lottery'].includes(String(value))) reward.value = emptyReward(value as CampaignRewardItem['type'])
+  if (['balance', 'subscription', 'reset_card', 'lottery', 'extend', 'restore', 'badge'].includes(String(value))) reward.value = emptyReward(value as CampaignRewardItem['type'])
 }
 </script>
 <template>
@@ -29,10 +29,19 @@ function setType(value: unknown) {
         <SelectTrigger :id="prefix + 'type'" class="w-full">
           <SelectValue />
         </SelectTrigger><SelectContent>
+          <SelectItem value="extend">
+            套餐延期
+          </SelectItem>
+          <SelectItem value="restore">
+            按窗口上限回补额度
+          </SelectItem>
+          <SelectItem value="badge">
+            活动徽章
+          </SelectItem>
           <SelectItem value="balance">
             余额奖励
           </SelectItem><SelectItem value="subscription">
-            限时套餐
+            限时套餐或独立额度包
           </SelectItem><SelectItem value="reset_card">
             重置卡
           </SelectItem><SelectItem value="lottery">
@@ -62,9 +71,39 @@ function setType(value: unknown) {
         须为有效、隐藏且可叠加的活动套餐，每次领取独立额度。
       </p>
     </template>
+    <div v-else-if="reward.type === 'badge'" class="space-y-2">
+      <Label :for="prefix + 'badge'">徽章名称</Label>
+      <Input :id="prefix + 'badge'" v-model="reward.kind" required maxlength="24" />
+    </div>
     <template v-else>
+      <template v-if="reward.type === 'extend' || reward.type === 'restore'">
+        <Label>目标套餐</Label>
+        <Select :model-value="reward.planIds?.[0]" @update:model-value="reward.planIds = [String($event)]; reward.kind = undefined">
+          <SelectTrigger class="w-full" aria-label="目标套餐">
+            <SelectValue placeholder="选择要调整的已有套餐" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem v-for="p in plans" :key="p.id" :value="p.id">
+              {{ p.name }}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+        <Select v-if="reward.type === 'restore'" v-model="reward.kind">
+          <SelectTrigger class="w-full" aria-label="回补窗口">
+            <SelectValue placeholder="选择金额窗口" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem v-for="r in plans.find(p => p.id === reward.planIds?.[0])?.rules.filter(r => r.meter === 'charge' && r.window.kind !== 'lifetime')" :key="r.id" :value="r.id">
+              {{ r.label || r.id }}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+        <p class="text-muted-foreground text-xs">
+          仅调整最先到期的一份有效订阅，排除分组福利。回补不超过已用额度，满额时整组暂不发放。
+        </p>
+      </template>
       <div class="space-y-2">
-        <Label :for="prefix + 'qty'">每次领取数量</Label><Input :id="prefix + 'qty'" :model-value="reward.quantity" type="number" min="1" max="100" required @update:model-value="value => reward.quantity = Number(value)" />
+        <Label :for="prefix + 'qty'">{{ reward.type === 'extend' ? '延期天数' : reward.type === 'restore' ? '回补比例（%）' : '每次领取数量' }}</Label><Input :id="prefix + 'qty'" :model-value="reward.quantity" type="number" min="1" max="100" required @update:model-value="value => reward.quantity = Number(value)" />
       </div>
       <template v-if="reward.type === 'reset_card'">
         <div class="space-y-2">

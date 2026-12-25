@@ -12,6 +12,7 @@ import {
   formatQuotaNumber,
   formatRemaining,
   formatUntil,
+  isDepletedPack,
   isIntegerMeter,
   isQuotaOverflow,
   KEY_QUOTA_OVERFLOW_LABELS,
@@ -205,6 +206,18 @@ describe('usage', () => {
   function sub(p: Partial<Subscription>): Subscription {
     return { id: 's', user: { id: 'u', displayName: 'U' }, plan: { id: 'p', name: 'P' }, status: 'active', startsAt: '2026-10-01T00:00:00Z', endsAt: '2026-11-01T00:00:00Z', source: 'admin', models: [], rules: [], createdAt: '2026-10-01T00:00:00Z', ...p }
   }
+
+  it('hides only fully exhausted lifetime credit packs from the overview', () => {
+    const empty = usage({ meter: 'charge', window: { kind: 'lifetime' }, exceeded: true, remaining: '0' })
+    const available = { ...empty, exceeded: false, remaining: '0.01' }
+    expect(isDepletedPack(sub({ rules: [empty] }))).toBe(true)
+    expect(isDepletedPack(sub({ rules: [available] }))).toBe(false)
+    expect(isDepletedPack(sub({ rules: [empty, available] }))).toBe(false)
+    expect(isDepletedPack(sub({ rules: [] }))).toBe(false)
+    const weekly = { ...empty, window: { kind: 'session' as const, duration: '7d' } }
+    expect(isDepletedPack(sub({ rules: [weekly] }))).toBe(false)
+    expect(isDepletedPack(sub({ rules: [empty, weekly] }))).toBe(false)
+  })
 
   it('sorts active subscriptions first and picks the most used rule', () => {
     const a = sub({ id: 'a', status: 'expired', createdAt: '2026-09-01T00:00:00Z' })
