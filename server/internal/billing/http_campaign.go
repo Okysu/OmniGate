@@ -97,6 +97,9 @@ func (h *Handler) campaignPublicView(r *http.Request, c *Campaign) (map[string]a
 		}
 		out["triggerLabel"] = label
 		out["automatic"] = c.Trigger.Auto
+		if c.Trigger.Kind == "totalRecharge" {
+			out["rechargeThreshold"] = c.Trigger.Amount
+		}
 		requirements = append([]string{label}, requirements...)
 		if c.Trigger.Exclusive != "" {
 			requirements = append(requirements, "同组活动只能领取一份奖励")

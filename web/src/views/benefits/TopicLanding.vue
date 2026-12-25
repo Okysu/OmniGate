@@ -2,7 +2,9 @@
 import { ref, watch, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { Share2, ArrowLeft } from '@lucide/vue'
+import AppLogo from '@/components/AppLogo.vue'
+import ThemeToggle from '@/components/layout/ThemeToggle.vue'
+import { Share2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { pageApi, type RecordPage, type Progress } from '@/lib/benefitPages'
 import { benefitsApi, type PublicCampaign } from '@/lib/benefits'
@@ -97,13 +99,17 @@ async function share() {
 }
 </script>
 <template>
-  <main class="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-8">
+  <main class="mx-auto max-w-[1144px] space-y-5 px-4 py-6 sm:px-8">
     <nav class="flex items-center justify-between">
-      <Button as-child variant="ghost">
+      <RouterLink to="/" class="mr-2 min-w-0 truncate">
+        <AppLogo />
+      </RouterLink>
+      <Button as-child variant="ghost" size="sm" class="mr-auto">
         <RouterLink to="/console/benefits">
-          <ArrowLeft />活动中心
+          活动中心
         </RouterLink>
       </Button>
+      <ThemeToggle />
       <Button v-if="!auth.isAuthenticated" as-child>
         <RouterLink :to="{ path: '/login', query: { redirect: route.fullPath } }">
           登录后参与

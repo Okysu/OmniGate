@@ -39,6 +39,7 @@ export interface Campaign {
 }
 export interface PublicCampaign extends Pick<Campaign, 'id' | 'title' | 'description' | 'rewardType' | 'reward' | 'rewards' | 'amount' | 'price' | 'stock' | 'perUserLimit' | 'startsAt' | 'endsAt'> {
   automatic?: boolean
+  rechargeThreshold?: string
   triggerLabel?: string
   requirements: string[]
   minPaidInvitees?: number

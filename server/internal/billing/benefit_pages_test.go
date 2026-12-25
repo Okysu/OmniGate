@@ -84,3 +84,18 @@ func TestBenefitPageLifecycle(t *testing.T) {
 		t.Fatal(code, result)
 	}
 }
+
+func TestBenefitPageFeatured(t *testing.T) {
+	p := benefitPage{Title: "Featured", Color: "#123456", Layout: "featured", Banner: "winter", Focus: "right", Countdown: true, Cover: "https://example.org/bg.png", Blocks: []pageBlock{{Kind: "campaigns", Show: "all", Columns: 2, Display: "tiers", Icon: "coins", DefaultTab: true}}}
+	if !p.valid() {
+		t.Fatal("valid featured page rejected")
+	}
+	for _, v := range []*string{&p.Layout, &p.Banner, &p.Focus, &p.Cover, &p.Blocks[0].Display, &p.Blocks[0].Icon} {
+		old := *v
+		*v = "javascript:invalid"
+		if p.valid() {
+			t.Fatal("invalid option accepted", old)
+		}
+		*v = old
+	}
+}

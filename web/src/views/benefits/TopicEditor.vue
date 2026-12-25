@@ -37,7 +37,7 @@ import {
   type Block,
 } from '@/lib/benefitPages'
 import { errorMessage } from '@/lib/api'
-import { billingApi } from '@/lib/endpoints'
+import { billingApi, fetchAllPlans } from '@/lib/endpoints'
 import type { PurchaseOption } from '@/lib/types'
 import TopicCanvas from './TopicCanvas.vue'
 import TopicSelect from './TopicSelect.vue'
@@ -75,9 +75,30 @@ const choices = computed(() =>
     hint: c.status === 'draft' ? '草稿' : c.status === 'active' ? '已发布' : '已下线',
   })),
 )
+const rewardPlans = ref<Awaited<ReturnType<typeof fetchAllPlans>>>([])
 const previewCampaigns = computed(() =>
-  campaigns.value.map((c) => ({ ...c, requirements: [], automatic: c.trigger?.auto })),
+  campaigns.value.map((c) => ({
+    ...c,
+    rewards:
+      c.rewards?.map((r) => ({ ...r, plan: rewardPlans.value.find((p) => p.id === r.planId) ?? r.plan })) ??
+      null,
+    plan: rewardPlans.value.find((p) => p.id === c.planId),
+    requirements: [],
+    automatic: c.trigger?.auto,
+    minPaidInvitees: c.conditions.minPaidInvitees,
+    rechargeThreshold: c.trigger?.kind === 'totalRecharge' ? c.trigger.amount : undefined,
+  })),
 )
+function blockNavigation(e: MouseEvent) {
+  if ((e.target as Element)?.closest('a')) {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+}
+function setDefault(on: boolean) {
+  if (!page.value || !current.value) return
+  for (const b of page.value.blocks) if (b.kind === 'campaigns') b.defaultTab = on && b === current.value
+}
 function copy<T>(x: T): T {
   return JSON.parse(JSON.stringify(x))
 }
@@ -85,11 +106,13 @@ async function load() {
   busy.value = true
   error.value = ''
   try {
-    const [r, c, p] = await Promise.all([
+    const [r, c, p, rewards] = await Promise.all([
       pageApi.admin(),
       benefitsApi.adminList(),
       billingApi.purchaseOptions(),
+      fetchAllPlans().catch(() => []),
     ])
+    rewardPlans.value = rewards
     records.value = r.items
     campaigns.value = c.items
     plans.value = p.plans
@@ -262,7 +285,32 @@ function badge(r: RecordPage) {
                 :disabled="!!edit.version"
               /></label>
             <label>简介<Textarea v-model="page.summary" /></label>
-            <label>封面地址<Input v-model="page.cover" placeholder="https://…" /></label>
+            <label>专题布局<TopicSelect
+              :model-value="page.layout || 'classic'"
+              label="专题布局"
+              :options="{ classic: '经典 · 逐块排列', featured: '专题 · 分组标签' }"
+              @update:model-value="page.layout = $event"
+            /></label>
+            <template v-if="page.layout === 'featured'">
+              <label>横幅角标<Input v-model="page.badge" maxlength="36" placeholder="活动专题" /></label>
+              <label>默认背景<TopicSelect
+                :model-value="page.banner || 'plain'"
+                label="默认背景"
+                :options="{ plain: '主题色', winter: '冬夜极光' }"
+                @update:model-value="page.banner = $event"
+              /></label>
+              <label class="flex justify-between">横幅倒计时<Switch v-model="page.countdown" /></label>
+              <p class="text-muted-foreground text-xs">
+                关联活动按区块顺序合并到第一个可见活动的位置，每组一个标签。启用横幅倒计时后，可移除重复的倒计时区块。
+              </p>
+            </template>
+            <label>图片对齐<TopicSelect
+              :model-value="page.focus || 'center'"
+              label="图片对齐"
+              :options="{ left: '靠左', center: '居中', right: '靠右' }"
+              @update:model-value="page.focus = $event"
+            /></label>
+            <label>封面地址（优先使用）<Input v-model="page.cover" placeholder="https://…" /></label>
             <div class="grid grid-cols-3 gap-2">
               <label>主题色<input v-model="page.color" type="color" class="block h-9 w-full"></label><label>圆角<Input v-model.number="page.radius" type="number" min="0" max="48" /></label><label>间距<Input v-model.number="page.gap" type="number" min="0" max="64" /></label>
             </div>
@@ -315,12 +363,7 @@ function badge(r: RecordPage) {
             <Button size="icon" variant="ghost" aria-label="复制" @click="insert(b)">
               <Copy />
             </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="删除"
-              @click="removeBlock(i)"
-            >
+            <Button size="icon" variant="ghost" aria-label="删除" @click="removeBlock(i)">
               <Trash2 />
             </Button>
           </div>
@@ -346,9 +389,39 @@ function badge(r: RecordPage) {
               "
               empty-label="搜索并关联"
             />
-            <label v-if="current.kind === 'campaigns'" class="flex justify-between">以标签页展示<Switch v-model="current.tabs" /></label>
+            <template v-if="current.kind === 'campaigns' && page.layout === 'featured'">
+              <label>标签图标<TopicSelect
+                :model-value="current.icon || 'gift'"
+                label="标签图标"
+                :options="{
+                  gift: '礼物',
+                  tree: '松树',
+                  coins: '金币',
+                  flame: '火焰',
+                  orbit: '轨道',
+                  star: '星星',
+                }"
+                @update:model-value="current.icon = $event"
+              /></label>
+              <label>奖励布局<TopicSelect
+                :model-value="current.display || 'auto'"
+                label="奖励布局"
+                :options="{ auto: '自动识别', tiers: '阶梯进度', choices: '奖励卡片' }"
+                @update:model-value="current.display = $event"
+              /></label>
+              <label class="flex justify-between">默认打开<Switch :model-value="!!current.defaultTab" @update:model-value="setDefault" /></label>
+              <p class="text-muted-foreground text-xs">
+                阶梯需使用不同的有效直邀门槛，或与专题同时开始的累计兑换门槛。条件不符时展示卡片。
+              </p>
+            </template>
+            <label v-else-if="current.kind === 'campaigns'" class="flex justify-between">以标签页展示<Switch v-model="current.tabs" /></label>
           </template>
-          <label v-if="['stats', 'campaigns', 'plans'].includes(current.kind)">每行列数<Input v-model.number="current.columns" type="number" min="1" max="3" /></label>
+          <label
+            v-if="
+              current.kind === 'plans' ||
+                (page.layout !== 'featured' && ['stats', 'campaigns'].includes(current.kind))
+            "
+          >每行列数<Input v-model.number="current.columns" type="number" min="1" max="3" /></label>
           <TopicSelect
             v-if="current.kind === 'button'"
             v-model="current.target"
@@ -407,7 +480,7 @@ function badge(r: RecordPage) {
             <Smartphone />
           </Button>
         </div>
-        <div inert class="mx-auto" :class="mobile ? 'max-w-[390px]' : ''">
+        <div class="mx-auto" :class="mobile ? 'max-w-[390px]' : ''" @click.capture="blockNavigation">
           <TopicCanvas
             :page="page"
             preview

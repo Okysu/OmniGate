@@ -3,9 +3,24 @@ import type { Block, Progress, Topic } from '@/lib/benefitPages'
 import type { PublicCampaign } from '@/lib/benefits'
 import type { PurchaseOption, ReferralInfo, ReferralRebate } from '@/lib/types'
 import { computed, ref, onBeforeUnmount } from 'vue'
-import { cells, interpolate, levels, linked, targets } from '@/lib/benefitPages'
+import { campaignTiers, cells, formatCountdown, interpolate, levels, linked, targets } from '@/lib/benefitPages'
 import { campaignState, formatBenefitDate, campaignRewardTitle } from '@/lib/benefits'
-import { ArrowUpRight, ChevronDown, Clock3 } from '@lucide/vue'
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
+import TopicRewards from './TopicRewards.vue'
+import {
+  ArrowUpRight,
+  ChevronDown,
+  Clock3,
+  Check,
+  Snowflake,
+  Gift,
+  TreePine,
+  Coins,
+  Flame,
+  Orbit,
+  Star,
+  Wallet,
+} from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 const props = defineProps<{
@@ -51,9 +66,13 @@ function allowed(b: Block) {
   }
 }
 const values = computed(() => {
-  const threshold = levels(
+  const configured = levels(
     props.page.blocks.find((b) => b.kind === 'progress' && b.target !== 'invite')?.text ?? '',
-  ).find((n) => n > Number(props.progress?.recharge))
+  )
+  const thresholds = configured.length || !featured.value ? configured : groups.value.flatMap(({ b }) =>
+    campaignTiers(list(b), props.page.startsAt).filter(t => !t.invite).map(t => t.threshold),
+  ).sort((a, b) => a - b)
+  const threshold = thresholds.find((n) => n > Number(props.progress?.recharge))
   return {
     'user.name': props.name ?? '访客',
     'user.balance': props.balance,
@@ -83,21 +102,42 @@ function list(b: Block) {
 function achieved(b: Block) {
   return b.target === 'invite' ? props.referral?.paidInvitees : Number(props.progress?.recharge)
 }
-const countdown = computed(() => {
-  if (!props.page.endsAt) return '长期有效'
-  const seconds = Math.max(0, Math.floor((Date.parse(props.page.endsAt) - now.value) / 1000))
-  return seconds
-    ? Math.floor(seconds / 86400) +
-        ' 天 ' +
-        [seconds / 3600, (seconds % 3600) / 60, seconds % 60]
-          .map((v) => String(Math.floor(v)).padStart(2, '0'))
-          .join(' : ')
-    : '已结束'
-})
+const showRewards = ref(false)
+const received = computed(() => props.campaigns.filter((c) => ids.value.includes(c.id) && claimed(c.id)))
+const featured = computed(() => props.page.layout === 'featured')
+const icons: Record<string, typeof Gift> = {
+  gift: Gift,
+  tree: TreePine,
+  coins: Coins,
+  flame: Flame,
+  orbit: Orbit,
+  star: Star,
+}
+const groups = computed(() =>
+  props.page.blocks.flatMap((b, i) =>
+    b.kind === 'campaigns' && allowed(b) && (props.preview || list(b).length) ? [{ b, i }] : [],
+  ),
+)
+const tab = ref('')
+const active = computed(
+  () =>
+    groups.value.find((g) => String(g.i) === tab.value) ??
+    groups.value.find((g) => g.b.defaultTab) ??
+    groups.value[0],
+)
+const cover = computed(() => props.page.cover || (props.page.banner === 'winter' ? '/winter-banner.png' : ''))
+const broken = ref('')
+const dateLabel = computed(() =>
+  [props.page.startsAt, props.page.endsAt]
+    .map((t) => (t ? formatBenefitDate(t).split(' ')[0]?.replaceAll('/', '.') : ''))
+    .filter(Boolean)
+    .join(' — '),
+)
+const countdown = computed(() => formatCountdown(props.page.endsAt, now.value))
 </script>
 <template>
   <article
-    class="topic mx-auto w-full max-w-5xl min-w-0 break-words"
+    class="topic mx-auto w-full max-w-[1080px] min-w-0 break-words"
     :style="{
       '--accent-page': page.color,
       '--gap-page': page.gap + 'px',
@@ -106,19 +146,29 @@ const countdown = computed(() => {
   >
     <header
       class="relative isolate overflow-hidden px-6 py-12 text-white sm:px-10"
+      :class="{ banner: featured }"
       :style="{ backgroundColor: page.color }"
     >
       <img
-        v-if="page.cover"
-        :src="page.cover"
+        v-if="cover && broken !== cover"
+        :src="cover"
+        :style="{ objectPosition: page.focus || 'center' }"
         referrerpolicy="no-referrer"
         alt=""
         class="absolute inset-0 -z-20 size-full object-cover"
+        @error="broken = cover"
       >
       <div class="absolute inset-0 -z-10 bg-gradient-to-r from-black/60 to-black/15" />
-      <div class="orbit" aria-hidden="true" />
+      <div v-if="!featured" class="orbit" aria-hidden="true" />
       <div class="text-xs font-medium tracking-[.22em] uppercase">
-        OmniGate / 活动专题
+        <div v-if="featured" class="flex flex-wrap items-center gap-2 tracking-normal">
+          <Snowflake v-if="page.banner === 'winter' && !page.cover" class="size-4" />
+          {{ fill(page.badge || '活动专题') }}
+          <span v-if="dateLabel" class="border-l border-white/40 pl-3">{{ dateLabel }}</span>
+        </div>
+        <template v-else>
+          OmniGate / 活动专题
+        </template>
       </div>
       <h1 class="mt-8 text-3xl font-semibold tracking-tight sm:text-4xl">
         {{ fill(page.title) }}
@@ -126,9 +176,65 @@ const countdown = computed(() => {
       <p class="mt-3 max-w-xl whitespace-pre-line text-sm leading-7">
         {{ fill(page.summary) }}
       </p>
+      <div v-if="featured && page.countdown" class="mt-7 flex items-center gap-2 text-sm tabular-nums">
+        <Clock3 class="size-4" /><span v-if="page.endsAt">距活动结束</span><b>{{ countdown }}</b>
+      </div>
     </header>
     <template v-for="(b, i) in page.blocks" :key="i">
-      <section v-if="allowed(b)" :style="{ '--cols': b.columns }">
+      <section v-if="featured && i === groups[0]?.i && active" class="grid min-w-0 gap-4">
+        <Tabs
+          v-if="groups.length > 1"
+          :model-value="String(active.i)"
+          class="overflow-x-auto"
+          @update:model-value="tab = String($event)"
+        >
+          <TabsList class="switcher">
+            <TabsTrigger v-for="group in groups" :key="group.i" :value="String(group.i)">
+              <component :is="icons[group.b.icon || 'gift']" />{{
+                fill(group.b.title, group.b) || '活动 ' + (group.i + 1)
+              }}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <TopicRewards
+          v-if="list(active.b).length"
+          :key="active.i"
+          :title="fill(active.b.title, active.b)"
+          :items="list(active.b)"
+          :display="active.b.display"
+          :start="page.startsAt"
+          :counts="counts"
+          :available="available"
+          :recharge="progress?.recharge"
+          :invited="referral?.paidInvitees"
+          :member="member"
+          :now="now"
+          :preview="preview"
+        />
+        <p v-else class="panel">
+          请选择关联活动
+        </p>
+      </section>
+      <section v-else-if="featured && b.kind === 'stats' && allowed(b)" class="panel summary">
+        <h2 class="flex items-center gap-2 font-semibold">
+          <Wallet class="size-5" />{{ fill(b.title, b) }}
+        </h2>
+        <span v-for="(row, j) in cells(b.text)" :key="j" class="text-muted-foreground text-sm">{{ fill(row[0] ?? '', b) }}
+          <b class="text-foreground ml-1 tabular-nums">{{ fill(row[1] ?? '', b) }}</b></span>
+        <Button
+          v-if="member && counts && ids.length"
+          variant="ghost"
+          size="sm"
+          class="ml-auto"
+          @click="showRewards = true"
+        >
+          奖励明细<ArrowUpRight />
+        </Button>
+      </section>
+      <section
+        v-else-if="allowed(b) && !(featured && b.kind === 'campaigns')"
+        :style="{ '--cols': b.columns }"
+      >
         <h2 v-if="b.title && b.kind !== 'button'" class="mb-3 flex items-center gap-2 text-lg font-semibold">
           <span class="h-4 w-1 rounded-full" :style="{ backgroundColor: page.color }" />{{ fill(b.title, b) }}
         </h2>
@@ -221,7 +327,10 @@ const countdown = computed(() => {
               class="flex-1 border-t-4 px-3 pt-2 text-center text-sm tabular-nums whitespace-nowrap"
               :style="Number(achieved(b)) >= n ? { borderColor: page.color } : {}"
             >
-              {{ Number(achieved(b)) >= n ? '✓ ' : '' }}{{ n }}
+              <span class="inline-flex items-center gap-1"><Check
+                v-if="Number(achieved(b)) >= n"
+                class="bg-action size-4 rounded-full p-0.5 text-white"
+              />{{ n }}</span>
             </li>
           </ol>
         </div>
@@ -289,6 +398,22 @@ const countdown = computed(() => {
         </div>
       </section>
     </template>
+    <Dialog v-model:open="showRewards">
+      <DialogContent class="max-h-[85dvh] overflow-y-auto">
+        <DialogTitle>我的奖励</DialogTitle>
+        <DialogDescription>本专题已领取的活动奖励</DialogDescription>
+        <p v-if="!received.length" class="text-sm">
+          暂无领取记录
+        </p>
+        <div
+          v-for="c in received"
+          :key="c.id"
+          class="flex flex-wrap justify-between gap-2 border-t pt-3 text-sm"
+        >
+          <span>{{ c.title }} × {{ counts?.[c.id] }}</span><b>{{ progress?.quota[c.id] ? '$' + progress.quota[c.id] : campaignRewardTitle(c) }}</b>
+        </div>
+      </DialogContent>
+    </Dialog>
   </article>
 </template>
 <style scoped>
@@ -330,6 +455,74 @@ header {
 @container (max-width:640px) {
   .tiles {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+.banner {
+  padding: 38px 44px;
+  min-height: 250px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.banner h1 {
+  font-size: 46px;
+  margin-top: 22px;
+  line-height: 1.15;
+}
+.banner p {
+  font-size: 16px;
+  margin-top: 8px;
+}
+.switcher {
+  display: flex;
+  width: 100%;
+  min-width: max-content;
+  height: auto;
+  padding: 4px;
+}
+.switcher :deep(button) {
+  flex: 1 0 auto;
+  min-height: 40px;
+}
+.summary {
+  display: flex;
+  gap: 14px 26px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 24px;
+}
+.summary span {
+  border-left: 1px solid var(--border);
+  padding-left: 22px;
+}
+@container (max-width:640px) {
+  .banner {
+    padding: 22px;
+    min-height: 218px;
+  }
+  .banner h1 {
+    font-size: 31px;
+  }
+  .banner p {
+    font-size: 14px;
+  }
+  .switcher :deep(button) {
+    flex-direction: column;
+    font-size: 12px;
+    padding: 5px 7px;
+    gap: 4px;
+  }
+  .summary {
+    padding: 16px;
+    gap: 12px;
+  }
+  .summary h2 {
+    width: 100%;
+  }
+  .summary span {
+    padding: 0;
+    border: 0;
+    font-size: 12px;
   }
 }
 </style>

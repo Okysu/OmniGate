@@ -18,26 +18,34 @@ import (
 )
 
 type pageBlock struct {
-	Kind    string   `json:"kind"`
-	Title   string   `json:"title"`
-	Text    string   `json:"text"`
-	Show    string   `json:"show"`
-	IDs     []string `json:"ids"`
-	Target  string   `json:"target"`
-	Columns int      `json:"columns"`
-	Tabs    bool     `json:"tabs"`
+	Display    string   `json:"display,omitempty"`
+	Icon       string   `json:"icon,omitempty"`
+	DefaultTab bool     `json:"defaultTab,omitempty"`
+	Kind       string   `json:"kind"`
+	Title      string   `json:"title"`
+	Text       string   `json:"text"`
+	Show       string   `json:"show"`
+	IDs        []string `json:"ids"`
+	Target     string   `json:"target"`
+	Columns    int      `json:"columns"`
+	Tabs       bool     `json:"tabs"`
 }
 type benefitPage struct {
-	Title   string      `json:"title"`
-	Summary string      `json:"summary"`
-	Cover   string      `json:"cover"`
-	Color   string      `json:"color"`
-	Radius  int         `json:"radius"`
-	Gap     int         `json:"gap"`
-	Starts  *time.Time  `json:"startsAt"`
-	Ends    *time.Time  `json:"endsAt"`
-	Hide    bool        `json:"hideChildren"`
-	Blocks  []pageBlock `json:"blocks"`
+	Layout    string      `json:"layout,omitempty"`
+	Badge     string      `json:"badge,omitempty"`
+	Banner    string      `json:"banner,omitempty"`
+	Focus     string      `json:"focus,omitempty"`
+	Countdown bool        `json:"countdown,omitempty"`
+	Title     string      `json:"title"`
+	Summary   string      `json:"summary"`
+	Cover     string      `json:"cover"`
+	Color     string      `json:"color"`
+	Radius    int         `json:"radius"`
+	Gap       int         `json:"gap"`
+	Starts    *time.Time  `json:"startsAt"`
+	Ends      *time.Time  `json:"endsAt"`
+	Hide      bool        `json:"hideChildren"`
+	Blocks    []pageBlock `json:"blocks"`
 }
 type pageRecord struct {
 	Slug    string      `json:"slug"`
@@ -57,6 +65,11 @@ func (p benefitPage) valid() bool {
 	if strings.TrimSpace(p.Title) == "" || len(p.Title) > 240 || !pageColor.MatchString(p.Color) || p.Gap < 0 || p.Gap > 64 || p.Radius < 0 || p.Radius > 48 || len(p.Blocks) == 0 || len(p.Blocks) > 60 || p.Starts != nil && p.Ends != nil && !p.Ends.After(*p.Starts) {
 		return false
 	}
+	if (p.Layout != "" && p.Layout != "classic" && p.Layout != "featured") || len(p.Badge) > 120 ||
+		(p.Banner != "" && p.Banner != "winter" && p.Banner != "plain") ||
+		(p.Focus != "" && p.Focus != "center" && p.Focus != "left" && p.Focus != "right") {
+		return false
+	}
 	if p.Cover != "" {
 		u, e := url.Parse(p.Cover)
 		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
@@ -65,6 +78,16 @@ func (p benefitPage) valid() bool {
 	}
 	for _, b := range p.Blocks {
 		if b.Columns < 1 || b.Columns > 3 || len(b.IDs) > 100 {
+			return false
+		}
+		switch b.Display {
+		case "", "auto", "tiers", "choices":
+		default:
+			return false
+		}
+		switch b.Icon {
+		case "", "gift", "tree", "coins", "flame", "orbit", "star":
+		default:
 			return false
 		}
 		switch b.Kind {

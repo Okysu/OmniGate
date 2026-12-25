@@ -1,5 +1,5 @@
 import { api } from './api'
-import type { Campaign } from './benefits'
+import type { Campaign, PublicCampaign } from './benefits'
 
 export const kinds = {
   text: '规则正文',
@@ -51,8 +51,16 @@ export interface Block {
   show: keyof typeof audiences
   columns: number
   tabs: boolean
+  display?: string
+  icon?: string
+  defaultTab?: boolean
 }
 export interface Topic {
+  layout?: string
+  badge?: string
+  banner?: string
+  focus?: string
+  countdown?: boolean
   title: string
   summary: string
   color: string
@@ -114,46 +122,41 @@ export function template(type: 'blank' | 'spark' | 'year', campaigns: Campaign[]
     record.slug = 'new-year-2027'
     page.title = '向新而行 · 2027'
     page.summary = '让 AI 的进步成为我们的进步。'
-    page.color = '#853529'
+    page.color = '#0b2544'
+    page.layout = 'featured'
+    page.banner = 'winter'
+    page.badge = '跨年限定'
+    page.countdown = true
+    page.gap = 18
     const events = campaigns
       .filter((c) => /^(圣诞补给|跨年蓄势|长明计划|初见有礼)/.test(c.title) && c.status !== 'archived')
       .reverse()
-    const methods = {
-      圣诞补给: '付费月套餐自行领取',
-      跨年蓄势: '累计兑换余额',
-      长明计划: '续费或升级',
-      初见有礼: '首次购买',
-    }
-    const rows = Object.entries(methods).map(([name, method]) => {
-      const pools = new Map<string, number>()
-      for (const c of events.filter((c) => c.title.startsWith(name))) {
-        const key = c.planId ?? c.id
-        pools.set(key, Math.max(pools.get(key) ?? 0, c.stock))
-      }
-      return [name, pools.size ? [...pools.values()].reduce((a, b) => a + b, 0) : '待配置', method].join(
-        ' | ',
-      )
-    })
-    page.blocks.push(block('table', '跨年奖励一览', ['活动 | 份数 | 参与方式', ...rows].join('\n')))
     page.startsAt = events[0]?.startsAt ?? null
     page.endsAt = events[0]?.endsAt ?? null
-    page.blocks.push(block('timer', '距离专题结束'), {
-      ...block(
-        'stats',
-        '我的跨年奖励',
-        '已领取额度 | ${{campaign.reward.total}}\n累计兑换 | ¥{{campaign.recharge.total}}\n已领活动 | {{activity.progress}}',
-      ),
-      show: 'member',
-      columns: 3,
-    })
-    for (const name of ['圣诞补给', '跨年蓄势', '长明计划', '初见有礼']) {
-      if (name === '跨年蓄势')
-        page.blocks.push({ ...block('progress', '累计兑换进度', '30,50,100,200'), show: 'member' })
+    for (const [name, icon] of Object.entries({
+      圣诞补给: 'tree',
+      跨年蓄势: 'coins',
+      长明计划: 'flame',
+      初见有礼: 'orbit',
+    })) {
       group(
         name,
         events.filter((c) => c.title.startsWith(name)),
       )
+      const b = page.blocks[page.blocks.length - 1]!
+      b.icon = icon
+      b.defaultTab = icon === 'coins'
+      b.display = b.defaultTab ? 'tiers' : 'choices'
     }
+    page.blocks.push({
+      ...block(
+        'stats',
+        '我的跨年奖励',
+        '已获额度 | ${{campaign.reward.total}}\n已领活动 | {{activity.progress}}\n累计兑换 | ¥{{campaign.recharge.total}}',
+      ),
+      show: 'member',
+      columns: 3,
+    })
     page.blocks.push(
       block(
         'faq',
@@ -191,6 +194,17 @@ export function interpolate(s: string, values: Record<string, string | number | 
     Object.hasOwn(values, key) ? String(values[key] ?? '—') : '—',
   )
 }
+export function formatCountdown(endsAt: string | null, now: number) {
+  if (!endsAt) return '长期有效'
+  const seconds = Math.ceil((Date.parse(endsAt) - now) / 1000)
+  if (!Number.isFinite(seconds) || seconds <= 0) return '已结束'
+  const days = Math.floor(seconds / 86400)
+  const clock = [Math.floor(seconds / 3600) % 24, Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((v) => String(v).padStart(2, '0'))
+    .join(':')
+  return days ? `${days} 天 ${clock}` : clock
+}
+
 export function levels(text: string) {
   return [
     ...new Set(
@@ -206,4 +220,35 @@ export function cells(text: string) {
     .split('\n')
     .filter((s) => s.trim())
     .map((line) => line.split('|').map((v) => v.trim()))
+}
+
+export function tierProgress(thresholds: number[], amount: number) {
+  const next = thresholds.findIndex((n) => n > amount)
+  if (!thresholds.length || !Number.isFinite(amount)) return { next: -1, percent: 0 }
+  if (next < 0) return { next, percent: 100 }
+  if (!next) return { next, percent: 0 }
+  const from = thresholds[next - 1]!
+  return {
+    next,
+    percent: (100 * (next - 1 + (amount - from) / (thresholds[next]! - from))) / (thresholds.length - 1),
+  }
+}
+export function campaignTiers(items: PublicCampaign[], start: string | null) {
+  const invite = items.every((c) => Number(c.minPaidInvitees) > 0)
+  // Only compare totals over the same time interval as the campaign.
+  if (
+    !invite &&
+    !items.every(
+      (c) =>
+        c.startsAt &&
+        start &&
+        Date.parse(c.startsAt) === Date.parse(start) &&
+        Number(c.rechargeThreshold) > 0,
+    )
+  )
+    return []
+  const tiers = items
+    .map((c) => ({ c, threshold: Number(invite ? c.minPaidInvitees : c.rechargeThreshold), invite }))
+    .sort((a, b) => a.threshold - b.threshold)
+  return new Set(tiers.map((t) => t.threshold)).size === tiers.length ? tiers : []
 }
