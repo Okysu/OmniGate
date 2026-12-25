@@ -5,11 +5,12 @@ import { api } from './api'
 export type CampaignConditions = AudienceFilter
 export interface CampaignReward { quantity: number, kind?: '5h' | 'weekly' | 'both', validDays?: number, planIds?: string[] }
 export const triggerNames = {
-  firstRecharge: '首次余额充值', recharge: '单笔余额充值', totalRecharge: '累计余额充值',
+  newDiscount: '新购 95 折', firstRecharge: '首次余额充值', recharge: '单笔余额充值', totalRecharge: '累计余额充值',
   firstPurchase: '首次付费购买', new: '新购套餐', renew: '续费套餐', upgrade: '升级套餐',
   purchase: '付费购买（含续费、升级）', paidActive: '领取时持有付费套餐', active: '活动开始时持有套餐', continuous: '连续持有有效套餐',
 }
 export interface ActivityTrigger {
+  includeHistory?: boolean
   kind: keyof typeof triggerNames
   amount?: string
   count?: number
@@ -17,7 +18,7 @@ export interface ActivityTrigger {
   auto: boolean
   exclusive?: string
 }
-export interface CampaignRewardItem { targetName?: string, type: 'extend' | 'restore' | 'badge' | 'balance' | 'subscription' | 'reset_card' | 'lottery', amount?: string, planId?: string | null, quantity?: number, kind?: string, validDays?: number, planIds?: string[], plan?: CatalogPlan }
+export interface CampaignRewardItem { targetName?: string, type: 'discount' | 'extend' | 'restore' | 'badge' | 'balance' | 'subscription' | 'reset_card' | 'lottery', amount?: string, planId?: string | null, quantity?: number, kind?: string, validDays?: number, planIds?: string[], plan?: CatalogPlan }
 export interface Campaign {
   trigger?: ActivityTrigger
   id: string
@@ -40,12 +41,14 @@ export interface Campaign {
 export interface PublicCampaign extends Pick<Campaign, 'id' | 'title' | 'description' | 'rewardType' | 'reward' | 'rewards' | 'amount' | 'price' | 'stock' | 'perUserLimit' | 'startsAt' | 'endsAt'> {
   automatic?: boolean
   rechargeThreshold?: string
+  includeHistory?: boolean
   triggerLabel?: string
   requirements: string[]
   minPaidInvitees?: number
   plan?: CatalogPlan
 }
 export function emptyReward(type: CampaignRewardItem['type'] = 'balance'): CampaignRewardItem {
+  if (type === 'discount') return { type }
   if (type === 'extend' || type === 'restore') return { type, quantity: type === 'extend' ? 1 : 15, planIds: [] }
   if (type === 'badge') return { type, kind: '' }
   if (type === 'balance') return { type, amount: '1' }
@@ -79,12 +82,24 @@ export function campaignRewards(c: Pick<Campaign, 'rewardType' | 'reward' | 'rew
   if (type === 'subscription') return [{ type, planId: c.planId, plan: c.plan }]
   return [{ type, ...c.reward! }]
 }
+export function quotaPack(r: CampaignRewardItem) {
+  if (r.type !== 'subscription' || r.plan?.rules?.length !== 1) return
+  const rule = r.plan.rules[0]
+  if (rule?.meter !== 'charge' || rule.window.kind !== 'lifetime') return
+  const gpt = r.plan.models?.length && r.plan.models.every(m => m.startsWith('gpt-'))
+  return { label: gpt ? 'GPT 额度包' : '模型额度包', amount: rule.limit, duration: r.plan.duration?.replace(/^(\d+)d$/, '$1 天') }
+}
 export function rewardTitle(r: CampaignRewardItem): string {
   if (r.type === 'extend') return (r.targetName ?? '指定套餐') + ' 延期 ' + r.quantity + ' 天'
   if (r.type === 'restore') return (r.targetName ?? '指定套餐') + ' · ' + r.kind + ' 回补 ' + r.quantity + '%'
   if (r.type === 'badge') return '徽章 · ' + r.kind
-  if (r.type === 'balance') return '$' + r.amount + ' 余额'
-  if (r.type === 'subscription') return r.plan?.name ?? '套餐奖励'
+  if (r.type === 'balance') return '钱包余额 $' + r.amount
+  if (r.type === 'discount') return '新购 95 折 · 每单最多减 4.95'
+  if (r.type === 'subscription') {
+    const pack = quotaPack(r)
+    if (pack) return pack.label + ' $' + pack.amount + (pack.duration ? ' · ' + pack.duration : '')
+    return r.plan?.name ? '套餐 · ' + r.plan.name : '套餐奖励'
+  }
   if (r.type === 'lottery') return (r.quantity ?? 0) + ' 次抽奖'
   return (r.quantity ?? 0) + ' 张' + ({ weekly: '周重置卡', '5h': '5 小时重置卡', both: '双重置卡' })[r.kind as 'weekly' | '5h' | 'both']
 }
@@ -98,7 +113,7 @@ export function campaignState(c: PublicCampaign, now = Date.now()): string {
 export const benefitsApi = {
   list: () => api.get<{ items: PublicCampaign[] }>('/api/public/benefits'),
   get: (id: string) => api.get<PublicCampaign>(`/api/public/benefits/${id}`),
-  claims: () => api.get<{ counts: Record<string, number>, available?: Record<string, number>, badges?: string[] }>('/api/benefits/claims'),
+  claims: () => api.get<{ counts: Record<string, number>, available?: Record<string, number>, rechargeTotals?: Record<string, string>, badges?: string[] }>('/api/benefits/claims'),
   claim: (id: string, requestId: string, expectedPrice: string) => api.post(`/api/benefits/campaigns/${id}/claim`, { requestId, expectedPrice }),
   adminList: () => api.get<{ items: Campaign[] }>('/api/admin/benefits/campaigns'),
   sparkPreview: (id: string) => api.get<SparkPreview>(`/api/admin/benefits/campaigns/${id}/spark`),

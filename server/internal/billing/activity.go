@@ -22,15 +22,17 @@ type activityConditions struct {
 	Trigger *ActivityTrigger `json:"trigger,omitempty"`
 }
 type ActivityTrigger struct {
-	Kind      string      `json:"kind"`
-	Amount    string      `json:"amount,omitempty"`
-	Count     int         `json:"count,omitempty"`
-	PlanIDs   []uuid.UUID `json:"planIds,omitempty"`
-	Auto      bool        `json:"auto"`
-	Exclusive string      `json:"exclusive,omitempty"`
+	IncludeHistory bool        `json:"includeHistory,omitempty"`
+	Kind           string      `json:"kind"`
+	Amount         string      `json:"amount,omitempty"`
+	Count          int         `json:"count,omitempty"`
+	PlanIDs        []uuid.UUID `json:"planIds,omitempty"`
+	Auto           bool        `json:"auto"`
+	Exclusive      string      `json:"exclusive,omitempty"`
 }
 
 var activityNames = map[string]string{
+	"newDiscount":   "新购 95 折（每单最多减 4.95）",
 	"firstRecharge": "首次余额充值", "recharge": "单笔余额充值", "totalRecharge": "累计余额充值",
 	"firstPurchase": "首次付费购买", "new": "新购套餐", "renew": "续费套餐", "upgrade": "升级套餐", "purchase": "付费购买（含续费、升级）",
 	"paidActive": "领取时持有付费套餐", "active": "活动开始时持有套餐", "continuous": "连续持有有效套餐",
@@ -41,6 +43,9 @@ func (t *ActivityTrigger) recharge() bool {
 }
 func (t *ActivityTrigger) label() string {
 	label := activityNames[t.Kind]
+	if t.IncludeHistory {
+		label = "开站以来" + label
+	}
 	if t.recharge() {
 		return label + " ≥ $" + t.Amount
 	}
@@ -54,8 +59,15 @@ func (t *ActivityTrigger) label() string {
 }
 func (c *Campaign) validateActivity(price money.Amount) error {
 	t := c.Trigger
+	discount := t != nil && t.Kind == "newDiscount"
+	if discount != slices.ContainsFunc(c.rewardItems(), func(r CampaignRewardItem) bool { return r.Type == "discount" }) || (discount && (len(c.Rewards) != 1 || c.RewardType != "bundle" || t.Auto || t.Count != 1 || len(t.PlanIDs) == 0 || t.Exclusive != "" || c.PerUserLimit != 1 || c.Stock < 0 || c.EndsAt == nil)) {
+		return apperr.Validation("新购折扣须单独配置，限定套餐、库存和结束时间，每人一次，仅结算时使用", nil)
+	}
 	if t == nil {
 		return nil
+	}
+	if t.IncludeHistory && t.Kind != "totalRecharge" {
+		return apperr.Validation("仅累计余额充值支持计入历史充值", nil)
 	}
 	if activityNames[t.Kind] == "" || c.Conditions.MinPaidInvitees != 0 || c.StartsAt == nil || price != 0 {
 		return apperr.Validation("触发活动须指定开始时间、有效触发条件和免费奖励，不能与星火门槛混用", nil)
@@ -79,6 +91,25 @@ func (c *Campaign) validateActivity(price money.Amount) error {
 	return nil
 }
 
+// History changes the measurement window only. Claim dates and limits still apply.
+func (c *Campaign) rechargeStart() time.Time {
+	if c.Trigger.IncludeHistory {
+		return time.Unix(0, 0).UTC()
+	}
+	return c.StartsAt.UTC()
+}
+
+// Only posted wallet redemptions in this workspace count, never reward credits.
+func (c *Campaign) rechargeTotal(ctx context.Context, q db.Querier, user uuid.UUID, now time.Time) (money.Amount, error) {
+	var n int64
+	err := q.QueryRow(ctx, `SELECT COALESCE(SUM(l.amount_nano),0)
+ FROM redemptions d JOIN redeem_batches b ON b.id=d.batch_id AND b.kind='wallet_credit'
+ JOIN ledger_entries l ON l.id=d.ledger_entry_id AND l.kind='grant' AND l.ref_type='redeem'
+ JOIN wallets w ON w.id=l.wallet_id AND w.user_id=d.user_id
+ WHERE d.user_id=$1 AND l.amount_nano>0 AND d.created_at>=$2 AND d.created_at<=$3`, user, c.rechargeStart(), now).Scan(&n)
+	return money.Amount(n), err
+}
+
 // Each group of qualifying payments earns one grant. Never count wallet adjustments,
 // campaign gifts or affiliate payments as recharges. First-ever tests include linked workspaces.
 func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now time.Time) (int, error) {
@@ -86,7 +117,7 @@ func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now
 	if t == nil {
 		return c.PerUserLimit, nil
 	}
-	if c.StartsAt == nil || now.Before(*c.StartsAt) {
+	if t.Kind == "newDiscount" || c.StartsAt == nil || now.Before(*c.StartsAt) {
 		return 0, nil
 	}
 	for _, r := range c.rewardItems() {
@@ -120,6 +151,20 @@ func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now
 			return 0, err
 		}
 		rows.Close()
+	}
+	if t.Kind == "totalRecharge" {
+		if c.EndsAt != nil && !now.Before(*c.EndsAt) {
+			return 0, nil
+		}
+		sum, err := c.rechargeTotal(ctx, q, user, now)
+		if err != nil {
+			return 0, err
+		}
+		threshold, err := money.Parse(t.Amount)
+		if err != nil || threshold <= 0 {
+			return 0, err
+		}
+		return int(min(sum/threshold, money.Amount(c.PerUserLimit))), nil
 	}
 	matches := func(pid uuid.UUID) bool { return len(t.PlanIDs) == 0 || slices.Contains(t.PlanIDs, pid) }
 	if t.Kind == "paidActive" {
@@ -174,7 +219,7 @@ func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now
 	}
 	defer rows.Close()
 	var count int
-	var sum money.Amount
+
 	minAmount, _ := money.Parse(t.Amount)
 	for rows.Next() {
 		var id, pid uuid.UUID
@@ -193,12 +238,7 @@ func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now
 		}
 		if id == user && !at.Before(*c.StartsAt) && !at.After(now) && (c.EndsAt == nil || at.Before(*c.EndsAt)) {
 			if t.recharge() {
-				if t.Kind == "totalRecharge" {
-					sum, err = sum.Add(amount)
-					if err != nil {
-						return 0, err
-					}
-				} else if amount >= minAmount {
+				if amount >= minAmount {
 					count++
 				}
 			} else if matches(pid) && (t.Kind == "purchase" || first || action == t.Kind) {
@@ -212,9 +252,7 @@ func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now
 	if err = rows.Err(); err != nil {
 		return 0, err
 	}
-	if t.Kind == "totalRecharge" && minAmount > 0 {
-		return int(min(sum/minAmount, money.Amount(c.PerUserLimit))), nil
-	}
+
 	if !t.recharge() {
 		count /= max(1, t.Count)
 	}
@@ -232,6 +270,7 @@ func (s *Service) activityRecipients(ctx context.Context, c *Campaign) ([]sparkR
 	candidates := `SELECT DISTINCT user_id FROM plan_purchases WHERE price_nano>0 AND created_at>=$1 AND created_at<=$2`
 	since := *c.StartsAt
 	if c.Trigger.recharge() {
+		since = c.rechargeStart()
 		candidates = `SELECT DISTINCT user_id FROM redemptions WHERE ledger_entry_id IS NOT NULL AND created_at>=$1 AND created_at<=$2`
 	}
 	if c.Trigger.Kind == "continuous" || c.Trigger.Kind == "active" || c.Trigger.Kind == "paidActive" {

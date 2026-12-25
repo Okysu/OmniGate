@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -99,6 +100,7 @@ func (h *Handler) campaignPublicView(r *http.Request, c *Campaign) (map[string]a
 		out["automatic"] = c.Trigger.Auto
 		if c.Trigger.Kind == "totalRecharge" {
 			out["rechargeThreshold"] = c.Trigger.Amount
+			out["includeHistory"] = c.Trigger.IncludeHistory
 		}
 		requirements = append([]string{label}, requirements...)
 		if c.Trigger.Exclusive != "" {
@@ -298,7 +300,21 @@ func (h *Handler) myCampaignClaims(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.svc.now()
+	totals := map[string]string{}
+	byStart := map[time.Time]string{}
 	for _, c := range campaigns {
+		if c.Trigger != nil && c.Trigger.Kind == "totalRecharge" && c.StartsAt != nil && !now.Before(*c.StartsAt) && (c.EndsAt == nil || now.Before(*c.EndsAt)) {
+			start := c.rechargeStart()
+			if _, ok := byStart[start]; !ok {
+				amount, err := c.rechargeTotal(ctx, h.svc.pool, uid, now)
+				if err != nil {
+					httpx.WriteError(w, r, err)
+					return
+				}
+				byStart[start] = amount.String()
+			}
+			totals[c.ID.String()] = byStart[start]
+		}
 		if c.Trigger == nil || c.Stock == 0 || counts[c.ID.String()] >= c.PerUserLimit || c.EndsAt != nil && !now.Before(*c.EndsAt) {
 			continue
 		}
@@ -339,5 +355,5 @@ func (h *Handler) myCampaignClaims(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, e)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"counts": counts, "available": available, "badges": badges})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"counts": counts, "available": available, "badges": badges, "rechargeTotals": totals})
 }

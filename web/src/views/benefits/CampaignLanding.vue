@@ -18,6 +18,7 @@ const route = useRoute()
 const auth = useAuthStore()
 const campaign = ref<PublicCampaign | null>(null)
 const rewards = computed(() => campaign.value ? campaignRewards(campaign.value) : [])
+const discount = computed(() => rewards.value.some(r => r.type === 'discount'))
 const error = ref('')
 const claiming = ref(false)
 const count = ref(0)
@@ -97,8 +98,8 @@ async function share() {
         <Card class="gap-8">
           <CardHeader class="gap-3">
             <CardTitle class="text-2xl">
-              本次可领取
-            </CardTitle><CardDescription>{{ rewards.length > 1 ? '一次领取以下全部奖励，共用活动条件与领取次数。' : '领取后奖励将直接到账。' }}</CardDescription>
+              {{ discount ? '购买优惠' : '本次可领取' }}
+            </CardTitle><CardDescription>{{ discount ? '购买指定套餐时直接抵扣，无需领取。' : rewards.length > 1 ? '一次领取以下全部奖励，共用活动条件与领取次数。' : '领取后奖励将直接到账。' }}</CardDescription>
           </CardHeader>
           <CardContent class="space-y-6">
             <div v-for="(reward, index) in rewards" :key="index" class="bg-muted/40 space-y-3 rounded-xl border p-4">
@@ -108,7 +109,7 @@ async function share() {
                 </h2>
               </div>
               <p class="text-muted-foreground text-sm leading-relaxed">
-                {{ reward.type === 'balance' ? '存入账户余额，可用于模型消费。' : reward.type === 'lottery' ? '计入可用抽奖次数，可累积用于连抽。' : reward.type === 'reset_card' ? '领取后由你自行使用，保持额度原刷新时间。' : reward.type === 'badge' ? '领取后展示在活动中心。' : reward.type === 'extend' || reward.type === 'restore' ? '作用于最先到期的指定订阅，分组福利除外。' : '有效期 ' + formatDuration(reward.plan?.duration ?? '') + '，从领取时计算。' }}
+                {{ reward.type === 'discount' ? '仅限新购，不含续费、升级，结算时以实际剩余名额为准。' : reward.type === 'balance' ? '存入账户余额，可用于模型消费。' : reward.type === 'lottery' ? '计入可用抽奖次数，可累积用于连抽。' : reward.type === 'reset_card' ? '领取后由你自行使用，保持额度原刷新时间。' : reward.type === 'badge' ? '领取后展示在活动中心。' : reward.type === 'extend' || reward.type === 'restore' ? '作用于最先到期的指定订阅，分组福利除外。' : '有效期 ' + formatDuration(reward.plan?.duration ?? '') + '，从领取时计算。' }}
               </p>
               <p v-if="reward.type === 'reset_card'" class="text-muted-foreground text-sm">
                 {{ reward.validDays ? '领取后 ' + reward.validDays + ' 天内有效' : '长期有效' }}
@@ -180,7 +181,7 @@ async function share() {
           <CardHeader class="gap-2">
             <CardDescription>参与活动</CardDescription>
             <CardTitle class="text-2xl font-semibold">
-              {{ Number(campaign.price) > 0 ? money(campaign.price) : '免费领取' }}
+              {{ discount ? '新购 95 折' : Number(campaign.price) > 0 ? money(campaign.price) : '免费领取' }}
             </CardTitle>
             <CardDescription v-if="Number(campaign.price) > 0">
               从钱包余额支付
@@ -192,7 +193,12 @@ async function share() {
               <span class="text-foreground font-medium tabular-nums">{{ count }} / {{ campaign.perUserLimit }}</span>
             </p>
             <div class="grid gap-3">
-              <Button v-if="auth.isAuthenticated" size="lg" :disabled="claiming || available === 0 || state !== '进行中' || count >= campaign.perUserLimit" @click="claim">
+              <Button v-if="discount && auth.isAuthenticated" as-child size="lg">
+                <RouterLink to="/console/store">
+                  前往套餐商店
+                </RouterLink>
+              </Button>
+              <Button v-else-if="auth.isAuthenticated" size="lg" :disabled="claiming || available === 0 || state !== '进行中' || count >= campaign.perUserLimit" @click="claim">
                 <LoaderCircle v-if="claiming" class="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 {{ claiming ? '正在发放…' : count >= campaign.perUserLimit ? '已达到领取上限' : state !== '进行中' ? state : available === 0 ? '暂未达标或已领取' : Number(campaign.price) > 0 ? '支付并领取' : '立即领取' }}
               </Button>

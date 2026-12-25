@@ -24,6 +24,6 @@ describe('shared audience and benefit reward adapters', () => {
     expect(campaignRewards(old)).toEqual([{ type: 'lottery', quantity: 5 }])
     const items = [emptyReward('balance'), emptyReward('reset_card'), emptyReward('lottery')]
     expect(campaignRewards({ ...emptyCampaign(), rewards: items })).toEqual(items)
-    expect(items.map(rewardTitle)).toEqual(['$1 余额', '1 张周重置卡', '1 次抽奖'])
+    expect(items.map(rewardTitle)).toEqual(['钱包余额 $1', '1 张周重置卡', '1 次抽奖'])
   })
 })

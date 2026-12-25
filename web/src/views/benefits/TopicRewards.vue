@@ -4,7 +4,7 @@ import { ArrowRight, Check, LockKeyhole, Ticket, Gift, Layers, Gem, Info, Chevro
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { campaignTiers, tierProgress } from '@/lib/benefitPages'
-import { campaignRewards, campaignRewardTitle, campaignState, type PublicCampaign } from '@/lib/benefits'
+import { quotaPack, campaignRewards, campaignRewardTitle, campaignState, type PublicCampaign } from '@/lib/benefits'
 const props = defineProps<{
   title: string
   items: PublicCampaign[]
@@ -18,7 +18,7 @@ const props = defineProps<{
   now: number
   preview?: boolean
 }>()
-const tiers = computed(() => (props.display === 'choices' ? [] : campaignTiers(props.items, props.start)))
+const tiers = computed(() => (props.display === 'choices' ? [] : campaignTiers(props.items, props.items[0]?.startsAt ?? props.start)))
 const invite = computed(() => tiers.value[0]?.invite)
 const amount = computed(() => Number(invite.value ? props.invited : props.recharge))
 const progress = computed(() =>
@@ -38,22 +38,16 @@ function onOpen(open: boolean) {
 }
 const claimed = (c: PublicCampaign) => !!props.counts?.[c.id]
 function state(c: PublicCampaign) {
-  if (claimed(c)) return '已到账'
+  if (claimed(c)) return campaignRewards(c).some(r => r.type === 'discount') ? '已享折扣' : '已到账'
   const status = campaignState(c, props.now)
   if (status !== '进行中') return status
   return props.available?.[c.id] ? '已达标' : status
 }
-function reward(c: PublicCampaign) {
+function pack(c: PublicCampaign) {
   const rewards = campaignRewards(c)
-  const r = rewards[0]
-  if (rewards.length === 1 && r?.type === 'subscription') {
-    const rules = (r.plan ?? c.plan)?.rules
-    const rule = rules?.[0]
-    if (rules?.length === 1 && rule?.meter === 'charge' && rule.window.kind === 'lifetime')
-      return '+$' + Number(rule.limit)
-  }
-  return campaignRewardTitle(c)
+  return rewards.length === 1 && rewards[0] ? quotaPack(rewards[0]) : undefined
 }
+const history = computed(() => !!props.items[0]?.includeHistory)
 function unit(n: number) {
   return invite.value ? n + ' 人' : '¥' + Number(n.toFixed(6))
 }
@@ -81,7 +75,7 @@ const route = computed(() =>
       </h3>
       <p v-if="tiers.length" class="mt-2 text-sm">
         <template v-if="Number.isFinite(amount)">
-          {{ invite ? '有效直邀' : '累计兑换' }} <b>{{ unit(amount) }}</b><template v-if="next">
+          {{ invite ? '有效直邀' : history ? '开站以来累计充值' : '活动期累计充值' }} <b>{{ unit(amount) }}</b><template v-if="next">
             ，还差 <b>{{ unit(next.threshold - amount) }}</b> 达到下一档
           </template><template v-else>
             ，已达到最高档
@@ -110,9 +104,12 @@ const route = computed(() =>
           @click="detail = c"
         >
           <span class="glyph"><component :is="icons[i % icons.length]" class="size-5" /></span>
-          <strong :class="reward(c).startsWith('+$') ? 'text-2xl' : 'text-sm'" :title="reward(c)">{{
-            reward(c)
-          }}</strong>
+          <strong v-if="pack(c)" class="pack">
+            <span>{{ pack(c)?.label }}</span>
+            <b>${{ pack(c)?.amount }}</b>
+            <span>{{ pack(c)?.duration }}有效</span>
+          </strong>
+          <strong v-else class="text-sm" :title="campaignRewardTitle(c)">{{ campaignRewardTitle(c) }}</strong>
           <span class="point"><Check v-if="claimed(c)" class="size-4" :stroke-width="3" /><span
             v-else-if="i === progress.next || amount >= threshold"
             class="size-2 rounded-full bg-current"
@@ -139,7 +136,7 @@ const route = computed(() =>
         class="hover:bg-muted grid min-w-0 gap-2 rounded-xl border p-4 text-left"
         @click="detail = c"
       >
-        <span class="text-sm">{{ c.title }}</span><b class="text-lg">{{ reward(c) }}</b>
+        <span class="text-sm">{{ c.title }}</span><b class="text-lg">{{ campaignRewardTitle(c) }}</b>
         <span class="text-muted-foreground text-xs">{{ state(c) }} · {{ c.stock < 0 ? '不限量' : '剩余 ' + c.stock + ' 份' }}</span>
       </button>
     </div>
@@ -205,7 +202,7 @@ const route = computed(() =>
 .rail {
   position: absolute;
   inset-inline: calc(50% / var(--count));
-  top: 103px;
+  top: 127px;
   height: 2px;
   background: var(--border);
 }
@@ -239,12 +236,17 @@ const route = computed(() =>
   border-radius: 12px;
 }
 .step strong {
-  line-height: 52px;
+  height: 76px;
+  display: grid;
+  align-content: center;
+  line-height: 18px;
   max-width: 95%;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.pack span {font-size: 12px;font-weight:400}
+.pack b {font-size:20px;line-height:26px}
 .point {
   border-radius: 50%;
   width: 24px;
@@ -307,10 +309,10 @@ small,
     font-size: 12px;
   }
   .step strong {
-    font-size: 17px;
+    font-size: 12px;
   }
   .steps {
-    min-width: calc(var(--count) * 70px);
+    min-width: calc(var(--count) * 82px);
   }
 }
 </style>

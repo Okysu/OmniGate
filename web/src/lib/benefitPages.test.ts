@@ -17,6 +17,9 @@ describe('专题页面', () => {
     const c = { ...emptyCampaign(), requirements: [], startsAt: start, rechargeThreshold: '100' }
     const low = { ...c, rechargeThreshold: '50' }
     expect(campaignTiers([c, low], start).map((t) => t.threshold)).toEqual([50, 100])
+    const history = { ...low, includeHistory: true }
+    expect(campaignTiers([history], null)).toHaveLength(1)
+    expect(campaignTiers([history, c], start)).toEqual([])
     expect(campaignTiers([c, c], start)).toEqual([])
     expect(campaignTiers([c], '2027-01-02T00:00:00Z')).toEqual([])
     expect(campaignTiers([{ ...c, minPaidInvitees: 3 }], null)[0]?.invite).toBe(true)

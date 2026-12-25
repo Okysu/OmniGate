@@ -36,6 +36,7 @@ const props = defineProps<{
   rebates?: ReferralRebate[]
   plans?: PurchaseOption[]
   counts?: Record<string, number>
+  rechargeTotals?: Record<string, string>
   available?: Record<string, number>
 }>()
 const now = ref(Date.now())
@@ -70,7 +71,7 @@ const values = computed(() => {
     props.page.blocks.find((b) => b.kind === 'progress' && b.target !== 'invite')?.text ?? '',
   )
   const thresholds = configured.length || !featured.value ? configured : groups.value.flatMap(({ b }) =>
-    campaignTiers(list(b), props.page.startsAt).filter(t => !t.invite).map(t => t.threshold),
+    campaignTiers(list(b).filter(c => !c.includeHistory), props.page.startsAt).filter(t => !t.invite).map(t => t.threshold),
   ).sort((a, b) => a - b)
   const threshold = thresholds.find((n) => n > Number(props.progress?.recharge))
   return {
@@ -205,7 +206,7 @@ const countdown = computed(() => formatCountdown(props.page.endsAt, now.value))
           :start="page.startsAt"
           :counts="counts"
           :available="available"
-          :recharge="progress?.recharge"
+          :recharge="preview ? progress?.recharge : rechargeTotals?.[list(active.b)[0]!.id]"
           :invited="referral?.paidInvitees"
           :member="member"
           :now="now"
@@ -410,7 +411,7 @@ const countdown = computed(() => formatCountdown(props.page.endsAt, now.value))
           :key="c.id"
           class="flex flex-wrap justify-between gap-2 border-t pt-3 text-sm"
         >
-          <span>{{ c.title }} × {{ counts?.[c.id] }}</span><b>{{ progress?.quota[c.id] ? '$' + progress.quota[c.id] : campaignRewardTitle(c) }}</b>
+          <span>{{ c.title }} × {{ counts?.[c.id] }}</span><b>{{ campaignRewardTitle(c) }}</b>
         </div>
       </DialogContent>
     </Dialog>

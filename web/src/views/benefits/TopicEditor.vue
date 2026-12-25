@@ -85,6 +85,7 @@ const previewCampaigns = computed(() =>
     plan: rewardPlans.value.find((p) => p.id === c.planId),
     requirements: [],
     automatic: c.trigger?.auto,
+    includeHistory: c.trigger?.includeHistory,
     minPaidInvitees: c.conditions.minPaidInvitees,
     rechargeThreshold: c.trigger?.kind === 'totalRecharge' ? c.trigger.amount : undefined,
   })),
@@ -411,7 +412,7 @@ function badge(r: RecordPage) {
               /></label>
               <label class="flex justify-between">默认打开<Switch :model-value="!!current.defaultTab" @update:model-value="setDefault" /></label>
               <p class="text-muted-foreground text-xs">
-                阶梯需使用不同的有效直邀门槛，或与专题同时开始的累计兑换门槛。条件不符时展示卡片。
+                阶梯需使用不同的有效直邀门槛，或统计周期相同的累计充值门槛。条件不符时展示卡片。
               </p>
             </template>
             <label v-else-if="current.kind === 'campaigns'" class="flex justify-between">以标签页展示<Switch v-model="current.tabs" /></label>

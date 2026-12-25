@@ -32,7 +32,7 @@ func prepareRewards(c *Campaign) error {
 		return apperr.Validation("每个活动最多配置 10 项奖励", nil)
 	}
 	// New kinds stay inside the existing JSON bundle format (including singletons).
-	singleton := len(c.Rewards) == 1 && (c.Rewards[0].Type == "extend" || c.Rewards[0].Type == "restore" || c.Rewards[0].Type == "badge")
+	singleton := len(c.Rewards) == 1 && (c.Rewards[0].Type == "discount" || c.Rewards[0].Type == "extend" || c.Rewards[0].Type == "restore" || c.Rewards[0].Type == "badge")
 	if len(c.Rewards) == 1 && !singleton {
 		r := c.Rewards[0]
 		c.RewardType = r.Type
@@ -71,6 +71,10 @@ func validateRewardItem(r CampaignRewardItem) error {
 		}
 	case "badge":
 		if strings.TrimSpace(r.Kind) == "" || len([]rune(r.Kind)) > 24 || amount != 0 || r.PlanID != nil || r.Quantity != 0 || r.ValidDays != 0 || len(r.PlanIDs) != 0 {
+			return fail()
+		}
+	case "discount":
+		if amount != 0 || r.PlanID != nil || r.Quantity != 0 || r.Kind != "" || r.ValidDays != 0 || len(r.PlanIDs) > 0 {
 			return fail()
 		}
 	case "balance":

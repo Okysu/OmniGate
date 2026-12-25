@@ -300,6 +300,12 @@ function recordTitle(r: PurchaseRecord): string {
                   已订阅
                 </Badge>
               </div>
+              <div v-if="c.direct?.action === 'new' && c.option.plan.listPrice && Number(c.direct.price) < Number(c.option.plan.listPrice)" class="flex items-center gap-2 text-sm">
+                <del class="text-muted-foreground">{{ money(c.option.plan.listPrice) }}</del>
+                <Badge variant="secondary">
+                  新购 95 折 · 最高减 {{ money('4.95') }}
+                </Badge>
+              </div>
               <p v-if="c.direct" class="flex items-baseline gap-1">
                 <span class="text-3xl font-semibold tabular-nums">{{ money(c.direct.price) }}</span>
                 <span class="text-muted-foreground text-sm">/ {{ formatDuration(c.option.plan.duration) }}</span>

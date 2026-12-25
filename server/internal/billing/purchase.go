@@ -83,6 +83,10 @@ func (s *Service) PurchaseOptions(ctx context.Context, userID uuid.UUID) (*Purch
 		}
 		fromPlans[sub.PlanID] = p
 	}
+	discounts, err := s.purchaseDiscounts(ctx, s.pool, userID, now, false)
+	if err != nil {
+		return nil, err
+	}
 	out := &PurchaseOptions{Available: w.Available(), Currency: w.Currency, Plans: []PurchaseOption{}, Active: subs}
 	for _, p := range plans {
 		o := PurchaseOption{Plan: p, Purchasable: p.Purchasable() && p.Stock != 0, Action: subscription.PurchaseNew, Upgrades: []UpgradeOption{}}
@@ -97,6 +101,9 @@ func (s *Service) PurchaseOptions(ctx context.Context, userID uuid.UUID) (*Purch
 				o.Action = subscription.PurchaseRenew
 				o.RenewSubscriptionID, o.CurrentEndsAt = &t.ID, &t.EndsAt
 				ends = t.EndsAt.Add(period)
+			} else if discountFor(discounts, p.ID) != nil {
+				price := discountPrice(*p.ListPrice)
+				o.Price = &price
 			}
 			o.NewEndsAt = &ends
 			for _, sub := range subs {
@@ -188,6 +195,20 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 		} else if subscription.RenewTarget(subs, plan) != nil {
 			action = subscription.PurchaseRenew
 		}
+		var discount *Campaign
+		if action == subscription.PurchaseNew {
+			offers, e := s.purchaseDiscounts(ctx, tx, actor.ID, now, true)
+			if e != nil {
+				return e
+			}
+			discount = discountFor(offers, plan.ID)
+			if discount != nil {
+				price = discountPrice(price)
+				if price == *plan.ListPrice {
+					discount = nil
+				}
+			}
+		}
 		if price > in.ExpectedPrice {
 			e := apperr.New(apperr.KindConflict, "price_changed", "价格已变化，请确认新价格后重试")
 			e.Details = map[string]any{"price": price.String()}
@@ -245,6 +266,17 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 			id, actor.ID, action, plan.ID, plan.Name, sub.ID, fromPlanID, fromPlanName, int64(price), entry.ID, now); err != nil {
 			return err
 		}
+		if discount != nil {
+			if action != subscription.PurchaseNew {
+				return apperr.VersionConflict()
+			}
+			if _, err = tx.Exec(ctx, `UPDATE benefit_campaigns SET stock=stock-1,version=version+1,updated_at=$2 WHERE id=$1`, discount.ID, now); err != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, `INSERT INTO benefit_claims(id,campaign_id,user_id,request_id,subscription_id,ledger_id,created_at,reward_results) VALUES($1,$2,$3,$4,NULL,$5,$6,'[{"type":"discount"}]')`, uuid.New(), discount.ID, actor.ID, id, entry.ID, now); err != nil {
+				return err
+			}
+		}
 		view, err := subscription.DescribeTx(ctx, tx, sub, now)
 		if err != nil {
 			return err
@@ -252,6 +284,10 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 		res = PurchaseResult{ID: id, Action: action, Price: price, Wallet: toWallet(w, actor.ID, currency), Subscription: view}
 		md := map[string]any{"action": action, "planId": plan.ID, "planName": plan.Name, "price": price.String(),
 			"subscriptionId": sub.ID, "endsAt": sub.EndsAt, "purchaseId": id, "ledgerEntryId": entry.ID}
+		if discount != nil {
+			md["discountCampaignId"] = discount.ID
+			md["discountAmount"] = (*plan.ListPrice - price).String()
+		}
 		if from != nil {
 			md["fromPlanId"], md["fromPlanName"] = from.PlanID, from.PlanName
 		}

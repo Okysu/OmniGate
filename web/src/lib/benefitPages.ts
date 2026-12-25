@@ -129,16 +129,18 @@ export function template(type: 'blank' | 'spark' | 'year', campaigns: Campaign[]
     page.countdown = true
     page.gap = 18
     const events = campaigns
-      .filter((c) => /^(圣诞补给|跨年蓄势|长明计划|初见有礼)/.test(c.title) && c.status !== 'archived')
+      .filter((c) => /^(圣诞补给|跨年蓄势|长明计划|初见有礼|岁末足迹)/.test(c.title) && c.status !== 'archived')
       .reverse()
-    page.startsAt = events[0]?.startsAt ?? null
+    page.startsAt = events.find(c => !c.title.startsWith('岁末足迹'))?.startsAt ?? events[0]?.startsAt ?? null
     page.endsAt = events[0]?.endsAt ?? null
     for (const [name, icon] of Object.entries({
       圣诞补给: 'tree',
       跨年蓄势: 'coins',
       长明计划: 'flame',
       初见有礼: 'orbit',
+      岁末足迹: 'star',
     })) {
+      if (name === '岁末足迹' && !events.some(c => c.title.startsWith(name))) continue
       group(
         name,
         events.filter((c) => c.title.startsWith(name)),
@@ -146,7 +148,7 @@ export function template(type: 'blank' | 'spark' | 'year', campaigns: Campaign[]
       const b = page.blocks[page.blocks.length - 1]!
       b.icon = icon
       b.defaultTab = icon === 'coins'
-      b.display = b.defaultTab ? 'tiers' : 'choices'
+      b.display = b.defaultTab || name === '岁末足迹' ? 'tiers' : 'choices'
     }
     page.blocks.push({
       ...block(
@@ -234,6 +236,7 @@ export function tierProgress(thresholds: number[], amount: number) {
   }
 }
 export function campaignTiers(items: PublicCampaign[], start: string | null) {
+  const historical = !!items[0]?.includeHistory
   const invite = items.every((c) => Number(c.minPaidInvitees) > 0)
   // Only compare totals over the same time interval as the campaign.
   if (
@@ -241,8 +244,9 @@ export function campaignTiers(items: PublicCampaign[], start: string | null) {
     !items.every(
       (c) =>
         c.startsAt &&
-        start &&
-        Date.parse(c.startsAt) === Date.parse(start) &&
+        !!c.includeHistory === historical &&
+        (historical || (start && Date.parse(c.startsAt) === Date.parse(start))) &&
+        (c.endsAt ?? '') === (items[0]?.endsAt ?? '') &&
         Number(c.rechargeThreshold) > 0,
     )
   )

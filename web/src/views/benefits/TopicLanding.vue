@@ -128,6 +128,7 @@ async function share() {
       :campaigns="campaigns"
       :member="auth.isAuthenticated"
       :counts="claims?.counts"
+      :recharge-totals="claims?.rechargeTotals"
       :available="claims?.available"
       :name="auth.user?.displayName"
       :balance="options?.available"

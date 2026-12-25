@@ -135,7 +135,7 @@ async function share(c: Campaign) {
           </Select>
         </div>
         <ActivityTriggerFields v-if="form.conditions.minPaidInvitees === undefined" v-model="form" :plans="plans" />
-        <section class="space-y-3" aria-label="活动奖励组合">
+        <section v-if="form.trigger?.kind !== 'newDiscount'" class="space-y-3" aria-label="活动奖励组合">
           <div class="flex items-center justify-between gap-3">
             <h3 class="font-medium">
               奖励组合
@@ -166,7 +166,7 @@ async function share(c: Campaign) {
             </p>
           </div>
           <div class="space-y-2">
-            <Label for="event-limit">每人最多领取次数</Label><Input id="event-limit" :disabled="form.conditions.minPaidInvitees !== undefined || !!form.trigger && (!!form.trigger.exclusive || ['firstRecharge', 'firstPurchase', 'paidActive', 'active', 'continuous'].includes(form.trigger.kind))" :model-value="form.perUserLimit" type="number" min="1" max="1000" required @update:model-value="value => { if (form) form.perUserLimit = Number(value) }" />
+            <Label for="event-limit">每人最多领取次数</Label><Input id="event-limit" :disabled="form.conditions.minPaidInvitees !== undefined || !!form.trigger && (!!form.trigger.exclusive || ['newDiscount', 'firstRecharge', 'firstPurchase', 'paidActive', 'active', 'continuous'].includes(form.trigger.kind))" :model-value="form.perUserLimit" type="number" min="1" max="1000" required @update:model-value="value => { if (form) form.perUserLimit = Number(value) }" />
           </div>
           <div v-for="field in [{ key: 'startsAt' as const, label: '开始时间（北京时间，触发活动必填）' }, { key: 'endsAt' as const, label: '结束时间（北京时间，可留空）' }]" :key="field.key" class="space-y-2">
             <Label :for="'event-' + field.key">{{ field.label }}</Label><Input :id="'event-' + field.key" :model-value="form[field.key] ?? ''" type="datetime-local" @update:model-value="value => { if (form) form[field.key] = String(value) || null }" />
@@ -189,7 +189,7 @@ async function share(c: Campaign) {
         <Card v-for="c in items" :key="c.id">
           <CardHeader><CardTitle>{{ c.title }}</CardTitle></CardHeader><CardContent class="space-y-3">
             <p v-if="c.trigger" class="text-sm font-medium">
-              {{ triggerNames[c.trigger.kind] }} · {{ c.trigger.auto ? '自动到账' : '自行领取' }}
+              {{ triggerNames[c.trigger.kind] }} · {{ c.trigger.kind === 'newDiscount' ? '结算立减' : c.trigger.auto ? '自动到账' : '自行领取' }}
             </p>
             <p v-if="c.conditions.minPaidInvitees" class="text-sm font-medium">
               星火计划 · 满 {{ c.conditions.minPaidInvitees }} 人
@@ -199,7 +199,7 @@ async function share(c: Campaign) {
             </p><p class="text-sm">
               库存 {{ c.stock === -1 ? '不限' : c.stock }} 组 · 每人 {{ c.perUserLimit }} 次
             </p><div class="flex flex-wrap gap-2">
-              <Button v-if="c.trigger || c.conditions.minPaidInvitees" variant="outline" @click="previewTier = c">
+              <Button v-if="(c.trigger && c.trigger.kind !== 'newDiscount') || c.conditions.minPaidInvitees" variant="outline" @click="previewTier = c">
                 预览与补发
               </Button>
               <Button variant="outline" @click="edit(c)">
