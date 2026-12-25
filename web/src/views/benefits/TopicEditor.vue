@@ -152,6 +152,10 @@ function move(from: number, to: number) {
   index.value = to
   drag.value = -1
 }
+function removeBlock(i: number) {
+  page.value.blocks.splice(i, 1)
+  index.value = Math.max(0, i - 1)
+}
 function insert(b: Block) {
   if (!page.value) return
   page.value.blocks.push(copy(b))
@@ -315,10 +319,7 @@ function badge(r: RecordPage) {
               size="icon"
               variant="ghost"
               aria-label="删除"
-              @click="
-                page.blocks.splice(i, 1)
-                index = Math.max(0, i - 1)
-              "
+              @click="removeBlock(i)"
             >
               <Trash2 />
             </Button>
