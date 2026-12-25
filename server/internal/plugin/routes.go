@@ -364,7 +364,7 @@ func (t *Template) Ambiguous(o *Template) bool {
 // reservedRoots are first path segments owned by the server and the web app.
 // Tests compare them with the registered core and front-end routes.
 var reservedRoots = []string{
-	"api", "console", "login", "models", "join", "benefits", "dashboard", "healthz", "readyz", "metrics", "assets", ".well-known", "internal",
+	"api", "console", "login", "models", "join", "benefits", "events", "dashboard", "healthz", "readyz", "metrics", "assets", ".well-known", "internal",
 	// Top-level addresses the console keeps for old bookmarks.
 	"notifications", "settings", "channels", "plugins", "plaza", "my-models", "keys", "logs", "stats", "billing", "store", "referral", "admin", "routes", "groups",
 }
