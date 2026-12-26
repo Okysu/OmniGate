@@ -51,6 +51,13 @@ const upgrade = (id: string, name: string, price: string) => ({
 })
 
 describe('purchase intents', () => {
+  it('keeps membership discounts separate for each server quote', () => {
+    const o = option({ memberDiscount: true, upgrades: [upgrade('s1', 'Go', '50'), { ...upgrade('s2', 'Plus', '40'), memberDiscount: true }] })
+    expect(directIntent(o)?.memberDiscount).toBe(true)
+    expect(upgradeIntents(o).map(i => i.memberDiscount)).toEqual([true, undefined])
+    expect(directIntent({ ...o, memberDiscount: false })?.memberDiscount).toBeFalsy()
+  })
+
   it('builds new / renew intents and none for plans without a price', () => {
     expect(directIntent(option())).toMatchObject({ action: 'new', planId: 'pro', price: '100', fromSubscriptionId: null, currentEndsAt: null, endsAt: '2026-11-09T00:00:00Z' })
     const renew = directIntent(option({ action: 'renew', renewSubscriptionId: 's1', currentEndsAt: '2026-10-20T00:00:00Z', newEndsAt: '2026-11-19T00:00:00Z' }))

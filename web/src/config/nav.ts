@@ -8,6 +8,8 @@ import {
   CalendarClock,
   FileClock,
   Gift,
+  Orbit,
+  Award,
   KeyRound,
   LayoutDashboard,
   Network,
@@ -62,6 +64,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { title: '概览', to: '/console', icon: LayoutDashboard },
       // Every signed-in user; the badge shows the unread count (no header bell by design).
       { title: '通知中心', to: '/console/notifications', icon: Bell, badge: 'unread' },
+      { title: '成长中心', to: '/console/membership', icon: Orbit, permission: 'billing.own' },
       { title: '活动中心', to: '/console/benefits', icon: Gift, permission: 'billing.own' },
     ],
   },
@@ -157,6 +160,7 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: CalendarClock,
         permission: 'billing.manage',
       },
+      { title: '成长体系', to: '/console/admin/membership', icon: Award, permission: 'billing.manage' },
       {
         title: '兑换码',
         to: '/console/billing/redeem-codes',

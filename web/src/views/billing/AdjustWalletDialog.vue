@@ -5,6 +5,7 @@ import { Loader2, RefreshCw } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import FormField from '@/components/FormField.vue'
 import UserPicker from '@/components/UserPicker.vue'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -27,6 +28,7 @@ const userName = ref<string | null>(null)
 const wallet = ref<Wallet | null>(null)
 const walletLoading = ref(false)
 const walletError = ref<string | null>(null)
+const growth = ref(false)
 const amount = ref('')
 const note = ref('')
 const errors = ref<Record<string, string>>({})
@@ -40,6 +42,7 @@ watch(open, (v) => {
   userName.value = props.user?.displayName ?? null
   wallet.value = null
   walletError.value = null
+  growth.value = false
   amount.value = ''
   note.value = ''
   errors.value = {}
@@ -48,7 +51,10 @@ watch(open, (v) => {
 
 const userId = computed(() => userIds.value[0] ?? null)
 
+let request = 0
 async function loadWallet() {
+  const seq = ++request
+  walletLoading.value = false
   const id = userId.value
   wallet.value = null
   walletError.value = null
@@ -56,16 +62,22 @@ async function loadWallet() {
     return
   walletLoading.value = true
   try {
-    wallet.value = await adminBillingApi.wallet(id)
+    const loaded = await adminBillingApi.wallet(id)
+    if (seq === request) wallet.value = loaded
   }
   catch (err) {
+    if (seq !== request) return
     walletError.value = isApiError(err) && err.status === 404 ? '用户不存在' : errorMessage(err)
   }
   finally {
-    walletLoading.value = false
+    if (seq === request) walletLoading.value = false
   }
 }
-watch(userId, loadWallet)
+watch(userId, () => {
+  growth.value = false
+  void loadWallet()
+})
+watch(amount, v => { if (!(Number(v) > 0)) growth.value = false })
 
 function onPick(u: User | null) {
   userName.value = u?.displayName ?? null
@@ -93,11 +105,12 @@ async function submit() {
     return
   saving.value = true
   try {
-    const res = await adminBillingApi.adjust(userId.value, { amount: amount.value.trim(), note: note.value.trim(), version: wallet.value.version })
+    const res = await adminBillingApi.adjust(userId.value, { ...(growth.value && Number(amount.value) > 0 ? { growth: true } : {}), amount: amount.value.trim(), note: note.value.trim(), version: wallet.value.version })
     wallet.value = res.wallet
     emit('adjusted', res.wallet)
     toast.success('余额已调整', { description: `${userName.value ?? '用户'}：${money(res.entry.amount, { signed: true })}，调整后余额 ${money(res.wallet.balance)}` })
-    amount.value = ''
+    growth.value = false
+  amount.value = ''
     note.value = ''
   }
   catch (err) {
@@ -184,6 +197,7 @@ async function submit() {
         <p v-if="preview !== null && wallet" class="text-muted-foreground text-xs">
           调整后余额：<span class="tabular-nums" :class="amountSign(preview) < 0 ? 'text-destructive' : 'text-foreground'">{{ money(preview) }}</span>
         </p>
+        <label v-if="Number(amount) > 0" class="flex items-center gap-2 text-sm"><Checkbox v-model="growth" />真实充值，计入成长和保级（赠送、迁移和补偿请勿勾选）</label>
         <FormField label="备注" for="adj-note" required :error="errors.note" hint="用户可在流水中看到此备注。">
           <Input id="adj-note" v-model="note" maxlength="200" placeholder="例如：故障补偿" />
         </FormField>

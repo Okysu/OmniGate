@@ -366,7 +366,7 @@ func (t *Template) Ambiguous(o *Template) bool {
 var reservedRoots = []string{
 	"api", "console", "login", "models", "join", "benefits", "events", "dashboard", "healthz", "readyz", "metrics", "assets", ".well-known", "internal",
 	// Top-level addresses the console keeps for old bookmarks.
-	"notifications", "settings", "channels", "plugins", "plaza", "my-models", "keys", "logs", "stats", "billing", "store", "referral", "admin", "routes", "groups",
+	"notifications", "settings", "channels", "plugins", "plaza", "my-models", "keys", "logs", "stats", "billing", "membership", "store", "referral", "admin", "routes", "groups",
 }
 
 // reservedPaths are the core data-plane endpoints (any method).

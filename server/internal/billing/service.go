@@ -764,6 +764,7 @@ func (s *Service) AdminWallet(ctx context.Context, userID uuid.UUID) (Wallet, er
 
 // AdjustInput is a manual balance correction by an administrator.
 type AdjustInput struct {
+	Growth  bool
 	Amount  money.Amount // non-zero; negative debits
 	Note    string       // required
 	Version int          // expected wallet version
@@ -806,7 +807,12 @@ func (s *Service) AdjustWallet(ctx context.Context, actor Actor, userID uuid.UUI
 		if entry, err = s.applyLedger(ctx, tx, w, KindAdjust, in.Amount, RefAdmin, refID.String(), &note, &actor.ID); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, actor, meta, ActionWalletAdjust, "wallet", userID.String(), map[string]any{
+		if in.Growth {
+			if e := addManual(ctx, tx, entry.ID); e != nil {
+				return e
+			}
+		}
+		return s.audit(ctx, tx, actor, meta, ActionWalletAdjust, "wallet", userID.String(), map[string]any{"growth": in.Growth,
 			"userId": userID, "amount": in.Amount.String(), "balanceBefore": before.String(),
 			"balanceAfter": w.balance.String(), "note": in.Note, "ledgerEntryId": entry.ID,
 		})

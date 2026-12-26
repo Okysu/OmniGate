@@ -85,6 +85,8 @@ func utcPtr(t *time.Time) *time.Time {
 
 // BatchInput describes a new batch: wallet_credit (Amount) or plan (PlanID, Periods).
 type BatchInput struct {
+	Growth                bool
+	GrowthAmount          string
 	Kind                  string // "" → wallet_credit
 	Amount                money.Amount
 	PlanID                *uuid.UUID
@@ -208,6 +210,11 @@ func (s *Service) CreateBatch(ctx context.Context, actor Actor, in BatchInput, m
 			in.ValidFrom, in.ExpiresAt, in.Note, actor.ID, now); err != nil {
 			return err
 		}
+		if in.Growth {
+			if e := addMemberBatch(ctx, tx, batchID, in.GrowthAmount); e != nil {
+				return e
+			}
+		}
 		if _, err := tx.CopyFrom(ctx, "redeem_codes",
 			[]string{"id", "batch_id", "code_hash", "prefix", "created_at"}, rows); err != nil {
 			return err
@@ -217,7 +224,7 @@ func (s *Service) CreateBatch(ctx context.Context, actor Actor, in BatchInput, m
 			return err
 		}
 		md := map[string]any{
-			"kind": b.Kind, "count": b.Count,
+			"growth": in.Growth, "growthAmount": in.GrowthAmount, "kind": b.Kind, "count": b.Count,
 			"maxRedemptionsPerCode": b.MaxRedemptionsPerCode, "perUserLimit": b.PerUserLimit,
 			"validFrom": b.ValidFrom, "expiresAt": b.ExpiresAt, "note": b.Note,
 		}

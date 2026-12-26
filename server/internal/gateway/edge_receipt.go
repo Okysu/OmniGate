@@ -24,6 +24,7 @@ type edgeTicket struct {
 	At         time.Time
 	Model      string
 	Multiplier pricing.Multiplier
+	Member     pricing.Multiplier
 }
 type receipt struct {
 	Ticket string
@@ -38,7 +39,7 @@ func (g *Gateway) makeTicket(st *reqState) (string, error) {
 	if g.opts.EdgeBox == nil || st.auth == nil {
 		return "", errors.New("missing settlement authorization")
 	}
-	t := edgeTicket{At: st.start, Model: st.info.Model, Multiplier: st.groupMultiplier()}
+	t := edgeTicket{At: st.start, Model: st.info.Model, Multiplier: st.groupMultiplier(), Member: st.walletRate()}
 	s := &t.Settlement
 	s.RequestID = st.entry.RequestID
 	s.UserID = st.auth.UserID
@@ -103,7 +104,12 @@ func (g *Gateway) recoverReceipt(ctx context.Context, t *edgeTicket, u protocol.
 		return err
 	}
 	if p != nil {
-		charge, err := p.Compute(u, t.At, t.Multiplier)
+		member := t.Member
+		if s.Quota != nil || s.Hosting != nil {
+			member = 0
+		}
+		p, mult := memberPrice(p, t.At, t.Multiplier, member)
+		charge, err := p.Compute(u, t.At, mult)
 		if err != nil {
 			return err
 		}

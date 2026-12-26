@@ -936,6 +936,8 @@ export interface RedeemBatch {
 }
 
 export interface RedeemBatchInput {
+  growth?: boolean
+  growthAmount?: string
   /** Omitted → wallet_credit. */
   kind?: RedeemBatchKind
   /** wallet_credit only. */
@@ -958,6 +960,7 @@ export interface RedeemBatchCreated {
 }
 
 export interface WalletAdjustInput {
+  growth?: boolean
   amount: string
   note: string
   version: number
@@ -1130,6 +1133,7 @@ export type PurchaseAction = 'new' | 'renew' | 'upgrade'
 
 /** phase15 §3.1: an active subscription that can be upgraded to the option's plan. */
 export interface UpgradeOption {
+  memberDiscount?: boolean
   fromSubscriptionId: string
   fromPlanId: string
   /** Name from the subscription snapshot. */
@@ -1147,12 +1151,13 @@ export interface UpgradeOption {
 
 /** phase15 §3.1: one plan on the purchase page (prices computed by the server). */
 export interface PurchaseOption {
+  memberDiscount?: boolean
   plan: CatalogPlan
   /** listPrice > 0. */
   purchasable: boolean
   /** Action of a direct purchase. */
   action: 'new' | 'renew'
-  /** Direct purchase price (= listPrice; null when not purchasable). */
+  /** Direct purchase price after discounts ( null when not purchasable). */
   price: string | null
   renewSubscriptionId: string | null
   /** action = renew: the current end date. */

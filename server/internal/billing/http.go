@@ -34,6 +34,8 @@ func (h *Handler) Routes(r chi.Router) {
 	own.Get("/billing/ledger", h.ledger)
 	own.Post("/billing/redeem", h.redeem)
 	h.purchaseRoutes(own)
+	own.Get("/billing/membership", h.membership)
+	own.Post("/billing/membership/draw", h.memberDraw)
 	own.Get("/billing/lottery", h.lottery)
 	own.Post("/billing/lottery/draw", h.drawLottery)
 }
@@ -53,6 +55,10 @@ func (h *Handler) AdminRoutes(r chi.Router) {
 	m.Get("/billing/settings", h.getSettings)
 	m.Get("/billing/referral/rebates", h.adminReferralRebates)
 	m.Post("/billing/referral/bind", h.bindReferral)
+	m.Get("/billing/membership", h.adminMembers)
+	m.Post("/billing/membership/preview", h.saveMembers)
+	m.Put("/billing/membership", h.saveMembers)
+	m.Post("/billing/membership/reverse", h.reverseMember)
 	m.Get("/billing/lottery", h.getLotteryConfig)
 	m.Put("/billing/lottery", h.putLotteryConfig)
 	m.Put("/billing/settings", h.putSettings)
@@ -253,6 +259,8 @@ func (h *Handler) listBatches(w http.ResponseWriter, r *http.Request) {
 }
 
 type createBatchBody struct {
+	Growth                bool       `json:"growth"`
+	GrowthAmount          string     `json:"growthAmount"`
 	Kind                  string     `json:"kind"` // "" → wallet_credit
 	Amount                string     `json:"amount"`
 	PlanID                *uuid.UUID `json:"planId"`
@@ -272,7 +280,7 @@ func (h *Handler) createBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	details := map[string]any{}
-	in := BatchInput{Kind: body.Kind, PlanID: body.PlanID, Count: body.Count, ValidFrom: body.ValidFrom, ExpiresAt: body.ExpiresAt}
+	in := BatchInput{Growth: body.Growth, GrowthAmount: body.GrowthAmount, Kind: body.Kind, PlanID: body.PlanID, Count: body.Count, ValidFrom: body.ValidFrom, ExpiresAt: body.ExpiresAt}
 	switch body.Kind {
 	case BatchKindPlan:
 		if body.Amount != "" {
@@ -358,6 +366,7 @@ func (h *Handler) adminWallet(w http.ResponseWriter, r *http.Request) {
 }
 
 type adjustBody struct {
+	Growth  bool   `json:"growth"`
 	Amount  string `json:"amount"`
 	Note    string `json:"note"`
 	Version *int   `json:"version"`
@@ -387,7 +396,7 @@ func (h *Handler) adjust(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wl, entry, err := h.svc.AdjustWallet(r.Context(), actor(r), uid,
-		AdjustInput{Amount: amount, Note: strings.TrimSpace(body.Note), Version: *body.Version}, meta(r))
+		AdjustInput{Growth: body.Growth, Amount: amount, Note: strings.TrimSpace(body.Note), Version: *body.Version}, meta(r))
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

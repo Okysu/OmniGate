@@ -608,6 +608,7 @@ type reqState struct {
 	compression     *compressionStats
 	edge            *edgeSession
 	job             *edgeJob
+	member          pricing.Multiplier
 	hosting         *channel.Hosting
 	timing          timingPoint
 	firstByte       timingPoint
@@ -1037,7 +1038,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				if !admitted {
 					// Lazy billing: quotas and the wallet are only consulted
 					// right before the first platform channel is tried.
-					if gerr := g.admit(r, st, model); gerr != nil {
+					if gerr := g.admit(r, st, model, c.rt.HostingFor(st.info.Model) != nil); gerr != nil {
 						g.reg.Breaker.Release(target)
 						if i == 0 {
 							return gerr
@@ -1334,7 +1335,7 @@ func (g *Gateway) pin(st *reqState, ordered []routeCand) []routeCand {
 // capped at the available balance and the remaining spend limit. A request
 // that cannot be priced is rejected. Request state changes only when the
 // model is admitted.
-func (g *Gateway) admit(r *http.Request, st *reqState, model string) *protocol.GatewayError {
+func (g *Gateway) admit(r *http.Request, st *reqState, model string, hosted bool) *protocol.GatewayError {
 	if st.edge != nil {
 		defer st.endStage(stageAdmission, time.Now())
 	}
@@ -1385,7 +1386,15 @@ func (g *Gateway) admit(r *http.Request, st *reqState, model string) *protocol.G
 			} else if st.raw != nil {
 				est = st.raw.estimate(est)
 			}
-			estimate, err := sell.Compute(est, st.start, st.groupMultiplier())
+			// On fallback st.subscription and st.hosting can still refer to
+			// the previous model. Estimate using this wallet candidate.
+			rate, err := g.admissionRate(ctx, st, hosted)
+			if err != nil {
+				g.log.ErrorContext(ctx, "membership lookup failed", "err", err)
+				return protocol.NewError(protocol.ErrInternal, "membership pricing unavailable")
+			}
+			priced, group := memberPrice(sell, st.start, st.groupMultiplier(), rate)
+			estimate, err := priced.Compute(est, st.start, group)
 			if err != nil {
 				// The request cannot be priced (it would overflow): never
 				// admitted, whatever the balance.
@@ -1404,7 +1413,7 @@ func (g *Gateway) admit(r *http.Request, st *reqState, model string) *protocol.G
 				if g.opts.Limits != nil {
 					capAmount = g.opts.Limits.ReservationCap(ctx)
 				}
-				estimate = adjustedHold(sell, st.start, st.groupMultiplier(), usage, estimate, capAmount)
+				estimate = adjustedHold(priced, st.start, group, usage, estimate, capAmount)
 			}
 			if remaining != nil {
 				// Like the wallet, the hold never exceeds what the limit has left.
@@ -2120,7 +2129,7 @@ func (g *Gateway) finish(st *reqState, gerr *protocol.GatewayError) {
 		if sell, err := g.prices.Lookup(ctx, pricing.KindSell, served, nil, st.start); err == nil && sell != nil {
 			// Sell price × schedule multiplier at the request start × the
 			// user group's multiplier (phase8-api.md §1.1, §3).
-			group := st.groupMultiplier()
+			sell, group := memberPrice(sell, st.start, st.groupMultiplier(), st.walletRate())
 			e.SellPriceID = &sell.ID
 			var err error
 			if e.Charge, err = sell.Compute(e.Usage, st.start, group); err != nil {

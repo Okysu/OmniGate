@@ -39,6 +39,8 @@ const placeholderRoutes: RouteRecordRaw[] = NAV_ITEMS
 
 /** Every authenticated page, relative to {@link CONSOLE_BASE}. */
 const consoleRoutes: RouteRecordRaw[] = [
+  { path: 'membership', name: 'membership', component: () => import('@/views/billing/MemberCenter.vue'), meta: { title: '成长中心', permission: 'billing.own' } },
+  { path: 'admin/membership', name: 'admin-membership', component: () => import('@/views/billing/MemberAdmin.vue'), meta: { title: '成长体系', permission: 'billing.manage' } },
   { path: 'benefits/pages', name: 'benefit-pages', component: () => import('@/views/benefits/TopicEditor.vue'), meta: { title: '专题页面', permission: 'billing.manage' } },
   { path: 'groups/:id/review', name: 'group-review', component: () => import('@/views/benefits/GroupReviewView.vue'), meta: { title: '入组审核' } },
   { path: 'admin/edges', name: 'edges', component: () => import('@/views/admin/EdgesView.vue'), meta: { title: '边缘节点', permission: 'settings.write' } },

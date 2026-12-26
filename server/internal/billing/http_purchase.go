@@ -34,6 +34,7 @@ func amountPtr(a *money.Amount) *string {
 }
 
 type upgradeJSON struct {
+	MemberDiscount     bool      `json:"memberDiscount,omitempty"`
 	FromSubscriptionID uuid.UUID `json:"fromSubscriptionId"`
 	FromPlanID         uuid.UUID `json:"fromPlanId"`
 	FromPlanName       string    `json:"fromPlanName"`
@@ -45,6 +46,7 @@ type upgradeJSON struct {
 }
 
 type purchaseOptionJSON struct {
+	MemberDiscount      bool                         `json:"memberDiscount,omitempty"`
 	Plan                subscription.CatalogPlanJSON `json:"plan"`
 	Purchasable         bool                         `json:"purchasable"`
 	Action              string                       `json:"action"`
@@ -81,11 +83,11 @@ func (h *Handler) purchaseOptions(w http.ResponseWriter, r *http.Request) {
 		out.Subscriptions = append(out.Subscriptions, activeSubJSON{ID: s.ID, PlanID: s.PlanID, PlanName: s.PlanName, Models: s.Models, EndsAt: s.EndsAt})
 	}
 	for _, o := range opts.Plans {
-		v := purchaseOptionJSON{Plan: subscription.CatalogView(o.Plan), Purchasable: o.Purchasable, Action: o.Action,
+		v := purchaseOptionJSON{MemberDiscount: o.MemberDiscount, Plan: subscription.CatalogView(o.Plan), Purchasable: o.Purchasable, Action: o.Action,
 			Price: amountPtr(o.Price), RenewSubscriptionID: o.RenewSubscriptionID, CurrentEndsAt: o.CurrentEndsAt,
 			NewEndsAt: o.NewEndsAt, Upgrades: []upgradeJSON{}}
 		for _, u := range o.Upgrades {
-			v.Upgrades = append(v.Upgrades, upgradeJSON{FromSubscriptionID: u.FromSubscriptionID, FromPlanID: u.FromPlanID,
+			v.Upgrades = append(v.Upgrades, upgradeJSON{MemberDiscount: u.MemberDiscount, FromSubscriptionID: u.FromSubscriptionID, FromPlanID: u.FromPlanID,
 				FromPlanName: u.FromPlanName, FromPrice: amountPtr(u.FromPrice), Price: u.Price.String(), Credit: u.Credit.String(),
 				RemainingSeconds: int64(u.Remaining / time.Second), EndsAt: u.EndsAt})
 		}

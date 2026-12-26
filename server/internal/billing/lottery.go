@@ -89,7 +89,7 @@ type LotteryStatus struct {
 	TodayEarned bool   `json:"todayEarned"`
 }
 
-const earnedChances = `(SELECT count(*) FROM lottery_days WHERE user_id=$1 AND earned) + (SELECT COALESCE(sum(lottery_chances),0) FROM benefit_claims WHERE user_id=$1)`
+const earnedChances = `(SELECT COALESCE(sum(chances),0) FROM membership_draws WHERE user_id=$1) + (SELECT count(*) FROM lottery_days WHERE user_id=$1 AND earned) + (SELECT COALESCE(sum(lottery_chances),0) FROM benefit_claims WHERE user_id=$1)`
 
 const chanceQuery = `SELECT ` + earnedChances + ` -
  (SELECT COALESCE(sum(draw_count),0) FROM lottery_draws WHERE user_id=$1)`

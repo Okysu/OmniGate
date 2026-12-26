@@ -3,6 +3,7 @@ import type { Plan, RedeemBatchCreated, RedeemBatchInput, RedeemBatchKind } from
 import { computed, reactive, ref, watch } from 'vue'
 import { Loader2 } from '@lucide/vue'
 import FormField from '@/components/FormField.vue'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -29,6 +30,7 @@ const form = reactive({
   perUserLimit: 1 as number | string,
   validFrom: '',
   expiresAt: '',
+  growth: false, growthAmount: '',
   note: '',
 })
 const errors = ref<Record<string, string>>({})
@@ -38,7 +40,7 @@ const saving = ref(false)
 watch(open, (v) => {
   if (!v)
     return
-  Object.assign(form, { kind: 'wallet_credit', amount: '', planId: '', periods: 1, count: 10, maxRedemptionsPerCode: 1, perUserLimit: 1, validFrom: '', expiresAt: '', note: '' })
+  Object.assign(form, { growth: false, growthAmount: '', kind: 'wallet_credit', amount: '', planId: '', periods: 1, count: 10, maxRedemptionsPerCode: 1, perUserLimit: 1, validFrom: '', expiresAt: '', note: '' })
   errors.value = {}
   formError.value = null
   void loadPlans()
@@ -64,6 +66,8 @@ async function loadPlans() {
 const plan = computed(() => plans.value.find(p => p.id === form.planId) ?? null)
 function setKind(v: unknown) {
   if (v === 'wallet_credit' || v === 'plan') {
+    form.growth = false
+    form.growthAmount = ''
     form.kind = v
     errors.value = {}
   }
@@ -79,6 +83,8 @@ function validate(): Record<string, string> {
   if (form.kind === 'wallet_credit' && (!isValidAmount(form.amount) || amountSign(form.amount) <= 0))
     e.amount = '请输入大于 0 的金额（最多 9 位小数）'
   if (form.kind === 'plan') {
+    if (form.growth && (!isValidAmount(form.growthAmount) || amountSign(form.growthAmount) <= 0))
+      e.growthAmount = '请输入大于 0 的实收金额（最多 9 位小数）'
     if (!form.planId)
       e.planId = '请选择套餐'
     if (!intIn(form.periods, 1, 120))
@@ -122,6 +128,10 @@ async function submit() {
     body.validFrom = vf
   if (ex)
     body.expiresAt = ex
+  if (form.growth) {
+    body.growth = true
+    if (form.kind === 'plan') body.growthAmount = form.growthAmount.trim()
+  }
   if (form.note.trim())
     body.note = form.note.trim()
   saving.value = true
@@ -222,6 +232,10 @@ async function submit() {
             <Input id="b-exp" v-model="form.expiresAt" type="datetime-local" />
           </FormField>
         </div>
+        <label class="flex items-center gap-2 text-sm"><Checkbox v-model="form.growth" />真实充值，计入成长和保级（赠送和迁移请勿勾选）</label>
+        <FormField v-if="form.growth && form.kind==='plan'" label="每次兑换实收金额（元）" :error="errors.growthAmount" required>
+          <Input v-model="form.growthAmount" inputmode="decimal" placeholder="按实际收款填写" />
+        </FormField>
         <FormField label="备注" for="b-note" :error="errors.note">
           <Input id="b-note" v-model="form.note" maxlength="200" placeholder="例如：10 月活动" />
         </FormField>

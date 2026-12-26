@@ -16,6 +16,7 @@ export const PURCHASE_ACTION_LABELS: Record<PurchaseAction, string> = {
 
 /** One thing the user can buy: a direct purchase / renewal, or an upgrade from a subscription. */
 export interface PurchaseIntent {
+  memberDiscount?: boolean
   action: PurchaseAction
   planId: string
   planName: string
@@ -54,6 +55,7 @@ export function directIntent(o: PurchaseOption): PurchaseIntent | null {
     planId: o.plan.id,
     planName: o.plan.name,
     price: o.price,
+    ...(o.memberDiscount ? {memberDiscount: true} : {}),
     fromSubscriptionId: null,
     fromPlanName: null,
     currentEndsAt: o.action === 'renew' ? o.currentEndsAt : null,
@@ -71,6 +73,7 @@ export function upgradeIntents(o: PurchaseOption): PurchaseIntent[] {
       planId: o.plan.id,
       planName: o.plan.name,
       price: u.price,
+      ...(u.memberDiscount ? {memberDiscount: true} : {}),
       fromSubscriptionId: u.fromSubscriptionId,
       fromPlanName: u.fromPlanName,
       currentEndsAt: null,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { fromNano, toNano } from '@/lib/money'
 import type { PurchaseIntent } from '@/lib/purchase'
 import type { PurchaseOptions, PurchaseRecord, PurchaseResult } from '@/lib/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -300,10 +301,10 @@ function recordTitle(r: PurchaseRecord): string {
                   已订阅
                 </Badge>
               </div>
-              <div v-if="c.direct?.action === 'new' && c.option.plan.listPrice && Number(c.direct.price) < Number(c.option.plan.listPrice)" class="flex items-center gap-2 text-sm">
+              <div v-if="c.direct && c.option.plan.listPrice && toNano(c.direct.price) < toNano(c.option.plan.listPrice)" class="flex items-center gap-2 text-sm">
                 <del class="text-muted-foreground">{{ money(c.option.plan.listPrice) }}</del>
                 <Badge variant="secondary">
-                  新购 95 折 · 最高减 {{ money('4.95') }}
+                  {{ c.option.memberDiscount ? '会员优惠' : '新购 95 折' }} · 已省 {{ money(fromNano(toNano(c.option.plan.listPrice) - toNano(c.direct.price))) }}
                 </Badge>
               </div>
               <p v-if="c.direct" class="flex items-baseline gap-1">
@@ -469,7 +470,9 @@ function recordTitle(r: PurchaseRecord): string {
             {{ pending.action === 'upgrade' ? '补差价' : '价格' }}
           </dt>
           <dd class="text-right font-semibold tabular-nums">
-            {{ money(pending.price) }}
+            <Badge v-if="pending.memberDiscount" variant="secondary">
+              已享会员优惠
+            </Badge> {{ money(pending.price) }}
           </dd>
           <dt class="text-muted-foreground">
             当前可用余额
@@ -501,7 +504,7 @@ function recordTitle(r: PurchaseRecord): string {
 
         <p v-if="pending?.action === 'upgrade'" class="bg-muted/50 rounded-md p-3 text-xs">
           只把「{{ pending.fromPlanName ?? '当前套餐' }}」这一份订阅升级为「{{ pending.planName }}」，你的其他订阅不受影响。
-          升级后从现在起开始新套餐的完整周期；当前套餐未用完的天数按价值抵扣，越早升级越划算。已用额度保留，按新套餐上限重新计算百分比。
+          升级后从现在起开始新套餐的完整周期；当前套餐按实付金额和剩余时间折算抵扣。已用额度保留，按新套餐上限重新计算百分比。
         </p>
 
         <div

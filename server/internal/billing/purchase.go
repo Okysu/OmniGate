@@ -33,6 +33,7 @@ type PurchaseOptions struct {
 
 // PurchaseOption describes what buying one plan would do now.
 type PurchaseOption struct {
+	MemberDiscount      bool
 	Plan                *subscription.Plan
 	Purchasable         bool
 	Action              string // new | renew
@@ -45,6 +46,7 @@ type PurchaseOption struct {
 
 // UpgradeOption is one live subscription that can be upgraded to the plan.
 type UpgradeOption struct {
+	MemberDiscount     bool
 	FromSubscriptionID uuid.UUID
 	FromPlanID         uuid.UUID
 	FromPlanName       string
@@ -87,6 +89,11 @@ func (s *Service) PurchaseOptions(ctx context.Context, userID uuid.UUID) (*Purch
 	if err != nil {
 		return nil, err
 	}
+	level, err := memberTier(ctx, s.pool, userID, now)
+	if err != nil {
+		return nil, err
+	}
+	credits := map[uuid.UUID]money.Amount{}
 	out := &PurchaseOptions{Available: w.Available(), Currency: w.Currency, Plans: []PurchaseOption{}, Active: subs}
 	for _, p := range plans {
 		o := PurchaseOption{Plan: p, Purchasable: p.Purchasable() && p.Stock != 0, Action: subscription.PurchaseNew, Upgrades: []UpgradeOption{}}
@@ -95,27 +102,41 @@ func (s *Service) PurchaseOptions(ctx context.Context, userID uuid.UUID) (*Purch
 			return nil, err
 		}
 		if o.Purchasable {
-			o.Price = p.ListPrice
 			ends := now.Add(period)
 			if t := subscription.RenewTarget(subs, p); t != nil {
 				o.Action = subscription.PurchaseRenew
 				o.RenewSubscriptionID, o.CurrentEndsAt = &t.ID, &t.EndsAt
 				ends = t.EndsAt.Add(period)
-			} else if discountFor(discounts, p.ID) != nil {
-				price := discountPrice(*p.ListPrice)
-				o.Price = &price
 			}
+			price, member := purchasePrice(p, level, o.Action, discountFor(discounts, p.ID))
+			o.Price, o.MemberDiscount = &price, member
 			o.NewEndsAt = &ends
 			for _, sub := range subs {
 				if sub.PlanID == p.ID {
 					continue
 				}
 				from := fromPlans[sub.PlanID]
-				q, err := subscription.UpgradeCheck(sub, from, p, subs, now)
+				_, err := subscription.UpgradeCheck(sub, from, p, subs, now)
 				if err != nil {
 					continue
 				}
-				u := UpgradeOption{FromSubscriptionID: sub.ID, FromPlanID: sub.PlanID, FromPlanName: sub.PlanName,
+				credit, ok := credits[sub.ID]
+				if !ok {
+					terms, e := paidTerms(ctx, s.pool, sub.ID)
+					if e != nil {
+						return nil, e
+					}
+					credit, e = remainingValue(terms, now, sub.EndsAt)
+					if e != nil {
+						return nil, e
+					}
+					credits[sub.ID] = credit
+				}
+				q, upgradeMember, e := upgradePrice(p, level, credit, now)
+				if e != nil {
+					continue
+				}
+				u := UpgradeOption{MemberDiscount: upgradeMember, FromSubscriptionID: sub.ID, FromPlanID: sub.PlanID, FromPlanName: sub.PlanName,
 					Price: q.Price, Credit: q.Credit, Remaining: sub.EndsAt.Sub(now), EndsAt: q.EndsAt}
 				if from != nil {
 					u.FromPrice = from.ListPrice
@@ -173,7 +194,12 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 		if err != nil {
 			return err
 		}
+		level, err := memberTier(ctx, tx, actor.ID, now)
+		if err != nil {
+			return err
+		}
 		action, price := subscription.PurchaseNew, *plan.ListPrice
+		var member bool
 		var from *subscription.Subscription
 		var fromPlan *subscription.Plan
 		var quote subscription.UpgradeQuote
@@ -190,6 +216,18 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 			if quote, err = subscription.UpgradeCheck(from, fromPlan, plan, subs, now); err != nil {
 				return err
 			}
+			terms, e := paidTerms(ctx, tx, from.ID)
+			if e != nil {
+				return e
+			}
+			credit, e := remainingValue(terms, now, from.EndsAt)
+			if e != nil {
+				return e
+			}
+			quote, member, e = upgradePrice(plan, level, credit, now)
+			if e != nil {
+				return e
+			}
 			price = quote.Price
 			action = subscription.PurchaseUpgrade
 		} else if subscription.RenewTarget(subs, plan) != nil {
@@ -202,11 +240,11 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 				return e
 			}
 			discount = discountFor(offers, plan.ID)
-			if discount != nil {
-				price = discountPrice(price)
-				if price == *plan.ListPrice {
-					discount = nil
-				}
+		}
+		if action != subscription.PurchaseUpgrade {
+			price, member = purchasePrice(plan, level, action, discount)
+			if member || price == *plan.ListPrice {
+				discount = nil
 			}
 		}
 		if price > in.ExpectedPrice {
@@ -266,6 +304,9 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 			id, actor.ID, action, plan.ID, plan.Name, sub.ID, fromPlanID, fromPlanName, int64(price), entry.ID, now); err != nil {
 			return err
 		}
+		if err = saveTerm(ctx, tx, id, sub, plan, action, price, quote.Credit, now); err != nil {
+			return err
+		}
 		if discount != nil {
 			if action != subscription.PurchaseNew {
 				return apperr.VersionConflict()
@@ -288,8 +329,12 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 			md["discountCampaignId"] = discount.ID
 			md["discountAmount"] = (*plan.ListPrice - price).String()
 		}
+		if member {
+			md["memberLevel"] = level.Name
+		}
 		if from != nil {
 			md["fromPlanId"], md["fromPlanName"] = from.PlanID, from.PlanName
+			md["upgradeCredit"] = quote.Credit.String()
 		}
 		return s.audit(ctx, tx, actor, meta, subscription.ActionPurchase, "subscription", sub.ID.String(), md)
 	})
