@@ -1,12 +1,19 @@
 <script setup lang='ts'>
 import type { Member, Membership, Source } from '@/lib/membership'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import PageHeader from '@/components/PageHeader.vue'
+import SettingGroup from '@/components/settings/SettingGroup.vue'
+import SettingRow from '@/components/settings/SettingRow.vue'
+import { Badge } from '@/components/ui/badge'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Award, ChevronRight, Eye, Receipt, RefreshCw, Tags, Trash2, Users } from '@lucide/vue'
+import DataPagination from '@/components/DataPagination.vue'
+import SectionTabs from '@/components/settings/SectionTabs.vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { date, membership, stage, memberImport, validateImport } from '@/lib/membership'
 import { fetchAllPlans } from '@/lib/endpoints'
@@ -17,7 +24,23 @@ const sources = ref<Source[]>([])
 const members = ref<Member[]>([])
 const groups = ref<string[]>([])
 const selected = ref<Record<string, boolean>>({})
-const tab = ref('levels')
+const sections = [
+  { value: 'members', label: '会员列表', icon: Users },
+  { value: 'levels', label: '等级规则', icon: Award },
+  { value: 'rates', label: '套餐折扣', icon: Tags },
+  { value: 'sources', label: '充值来源', icon: Receipt },
+]
+const kinds: Record<string, string> = { wallet_credit: '余额码', plan: '套餐码', manual: '人工入账' }
+const tab = ref('members')
+const source = ref<Source>()
+const detail = ref<Member>()
+const query = ref('')
+const status = ref('included')
+const kind = ref('all')
+const rank = ref('all')
+const page = ref(1)
+const size = 15
+const offset = computed(() => (page.value - 1) * size)
 const search = ref('')
 const message = ref('')
 const busy = ref(false)
@@ -33,8 +56,19 @@ const data = computed(() => memberImport(config.value!, sources.value, selected.
 const dirty = computed(() => !!config.value && saved.value !== JSON.stringify(data.value))
 const ready = computed(() => !!preview.value && preview.value === JSON.stringify(data.value))
 const shown = computed(() => ready.value ? members.value : original.value)
-const filtered = computed(() => shown.value.filter(m => (m.name + m.id).toLowerCase().includes(search.value.toLowerCase())))
-const filteredSources = computed(() => sources.value.filter(s => (s.label + s.id + s.amount).toLowerCase().includes(search.value.toLowerCase())))
+const filtered = computed(() => shown.value.filter(m =>
+  (rank.value === 'all' || String(m.state.level) === rank.value)
+  && (m.name + m.id).toLowerCase().includes(search.value.trim().toLowerCase()))
+  .sort((a, b) => b.state.level - a.state.level || Number(b.state.growth) - Number(a.state.growth)))
+const filteredSources = computed(() => sources.value.filter(s =>
+  (kind.value === 'all' || s.kind === kind.value)
+  && (status.value === 'all' || (status.value === 'selected' ? selected.value[s.id] : s.included === (status.value === 'included')))
+  && (s.label + s.id + s.amount).toLowerCase().includes(query.value.trim().toLowerCase())))
+watch([tab, query, search, rank, kind, status, ready], () => { page.value = 1 })
+watch(() => filteredSources.value.length, count => {
+  if (tab.value === 'sources')
+    page.value = Math.max(1, Math.min(page.value, Math.ceil(count / size)))
+})
 
 async function load() {
   const [a, p] = await Promise.all([membership.admin(), fetchAllPlans()])
@@ -44,6 +78,8 @@ async function load() {
   sources.value = a.sources ?? []
   original.value = a.members ?? []
   selected.value = {}
+  status.value = a.sources?.some(s => s.included) ? 'included' : 'pending'
+  page.value = 1
   preview.value = ''
   saved.value = JSON.stringify(data.value)
   groups.value = [...new Set(p.filter(x => !x.hidden).map(x => x.group).filter((g): g is string => !!g))]
@@ -63,6 +99,7 @@ async function run(kind: string) {
       const payload = JSON.stringify(data.value)
       members.value = (await membership.preview(JSON.parse(payload))).members ?? []
       preview.value = payload
+      rank.value = 'all'
       tab.value = 'members'
       search.value = ''
     }
@@ -101,130 +138,315 @@ function addGroup(g: unknown) {
 onMounted(() => run('load'))
 </script>
 <template>
-  <main :inert="busy" class="space-y-5">
-    <header class="flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-xl font-semibold">
-        成长体系
-      </h1>
-      <div class="flex flex-wrap items-center gap-3">
-        <label v-if="config" class="flex items-center gap-2 text-sm"><Switch v-model="config.enabled" />启用会员</label>
-        <Button v-if="!config||dirty||preview" variant="ghost" :disabled="busy" @click="run('load')">
-          {{ config?'放弃编辑':'重试' }}
+  <div class="min-w-0 space-y-6">
+    <PageHeader title="成长体系" description="管理星轨计划的会员等级、充值认定和折扣。">
+      <template #badge>
+        <Badge v-if="config" variant="secondary">
+          {{ config.enabled ? '已启用' : '已关闭' }}{{ dirty ? ' · 草稿' : '' }}
+        </Badge>
+      </template>
+      <template #actions>
+        <Button size="sm" variant="outline" :disabled="busy" @click="run('load')">
+          <RefreshCw :class="{ 'animate-spin': busy }" />{{ dirty || preview ? '放弃编辑' : '刷新' }}
         </Button>
-        <Button variant="outline" :disabled="busy||!config" @click="run('preview')">
-          预览等级
+        <Button size="sm" variant="outline" :disabled="busy || !config" @click="run('preview')">
+          <Eye />预览等级
         </Button>
-        <Button :disabled="busy||!ready" @click="message='';confirm=true">
+        <Button size="sm" :disabled="busy || !ready || !dirty" @click="message = ''; confirm = true">
           保存配置
         </Button>
-      </div>
-    </header>
-    <p v-if="message||preview" role="status" class="rounded-lg border p-3 text-sm">
-      {{ message || (ready ? '预览已生成，尚未写入。' : '配置已变更，预览已失效。当前显示已保存的流水，请重新预览。') }}
+      </template>
+    </PageHeader>
+    <p v-if="message" role="status" class="text-sm">
+      {{ message }}
+    </p>
+    <p v-if="busy && !config" class="text-muted-foreground text-sm">
+      正在读取会员配置…
     </p>
     <template v-if="config">
-      <Tabs v-model="tab" @update:model-value="search=''">
-        <TabsList>
-          <TabsTrigger value="levels">
-            等级与权益
-          </TabsTrigger><TabsTrigger value="sources">
-            充值来源
-          </TabsTrigger><TabsTrigger value="members">
-            会员与流水
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-      <section v-if="tab==='levels'" class="space-y-4">
-        <p class="text-muted-foreground text-sm">
-          先配置等级和套餐分组，再到充值来源勾选历史记录。预览后才能保存。首次启用前的充值只计成长。启用后锁定门槛，防止追溯重算。
-        </p>
-        <div class="overflow-auto rounded-xl border">
-          <table class="w-full whitespace-nowrap text-left text-sm">
-            <thead><tr><th>等级</th><th>名称</th><th>成长门槛</th><th>每月保级（元）</th><th>按量 %</th><th>达标赠抽</th></tr></thead><tbody>
-              <tr v-for="(l,i) in config.levels" :key="i" :class="{'bg-muted':i===active}">
-                <td>
-                  <Button variant="ghost" :disabled="!i" @click="active=i">
+      <div v-if="dirty || preview" class="bg-muted flex flex-wrap items-center justify-between gap-2 rounded-lg px-4 py-3 text-sm" role="status">
+        {{ ready ? '正在预览，尚未写入线上配置。' : '配置已更改，保存前请重新预览等级。' }}
+        <Button v-if="ready" variant="outline" size="sm" @click="preview = ''">
+          退出预览
+        </Button>
+      </div>
+      <SectionTabs v-model="tab" :sections="sections" label="成长体系设置" :inert="busy">
+        <template #members>
+          <SettingGroup :title="ready ? '会员预览' : '会员列表'" :description="'共 ' + shown.length + ' 个账号，' + shown.filter(m => m.state.level > 0).length + ' 人已获得会员等级。'">
+            <div class="flex flex-wrap gap-2 px-4 py-3">
+              <Input v-model="search" class="min-w-36 flex-1" placeholder="搜索会员名称或用户 ID" aria-label="搜索会员" />
+              <Select v-model="rank">
+                <SelectTrigger class="w-40" aria-label="筛选会员等级">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    全部等级
+                  </SelectItem>
+                  <SelectItem v-for="(l, i) in config.levels" :key="i" :value="String(i)">
+                    Lv.{{ i }} {{ l.name }} ({{ shown.filter(m => m.state.level === i).length }})
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Table class="tabular-nums">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>会员</TableHead><TableHead>当前等级</TableHead>
+                  <TableHead class="text-right">
+                    累计成长
+                  </TableHead><TableHead class="text-right">
+                    本月充值
+                  </TableHead>
+                  <TableHead class="text-right">
+                    保级余额
+                  </TableHead><TableHead>考核月份</TableHead><TableHead class="text-right">
+                    操作
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="m in filtered.slice(offset, offset + size)" :key="m.id">
+                  <TableCell><span class="block max-w-48 truncate font-medium" :title="m.name">{{ m.name }}</span></TableCell>
+                  <TableCell>
+                    <Badge variant="secondary">
+                      Lv.{{ m.state.level }}
+                    </Badge> {{ config.levels[m.state.level]?.name }}
+                  </TableCell>
+                  <TableCell class="text-right">
+                    {{ m.state.growth }}
+                  </TableCell>
+                  <TableCell class="text-right">
+                    ¥{{ m.state.monthPaid }}
+                  </TableCell>
+                  <TableCell class="text-right">
+                    ¥{{ m.state.balance }}
+                  </TableCell>
+                  <TableCell>{{ m.state.assessment || '免考核' }}</TableCell>
+                  <TableCell class="text-right">
+                    <Button size="sm" variant="ghost" @click="detail = m">
+                      详情<ChevronRight />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+                <TableRow v-if="!filtered.length">
+                  <TableCell colspan="7" class="text-muted-foreground py-10 text-center">
+                    没有匹配的会员
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+            <DataPagination v-model:page="page" class="px-4 py-3" :page-size="size" :total="filtered.length" />
+          </SettingGroup>
+        </template>
+        <template #levels>
+          <SettingGroup title="等级规则">
+            <SettingRow label="启用星轨计划" for="member-enable" description="关闭后暂停会员权益，已累计的成长值保留。" layout="switch">
+              <Switch id="member-enable" v-model="config.enabled" />
+            </SettingRow>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>等级</TableHead><TableHead>名称</TableHead><TableHead>成长门槛</TableHead><TableHead>月保级 (¥)</TableHead><TableHead>按量实付 (%)</TableHead><TableHead>赠抽次数</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="(l, i) in config.levels" :key="i">
+                  <TableCell class="font-medium">
                     Lv.{{ i }}
-                  </Button>
-                </td><td><Input v-model="l.name" class="min-w-36" aria-label="等级名称" /></td>
-                <td><Input v-model.number="l.threshold" type="number" min="0" :disabled="!i||stage(config.started)" aria-label="成长门槛" /></td><td><Input v-model.number="l.keep" type="number" min="0" :disabled="!i||stage(config.started)" aria-label="每月保级" /></td>
-                <td><Input v-model.number="l.wallet" type="number" min="1" max="100" :disabled="!i" aria-label="钱包按量百分比" /></td><td><Input v-model.number="l.draws" type="number" :disabled="!l.keep&&!l.draws" min="0" max="100" aria-label="达标赠抽" /></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div v-if="level" class="space-y-4 rounded-xl border p-4">
-          <div class="flex flex-wrap items-center gap-3">
-            <h2 class="font-semibold">
-              购买折扣
-            </h2>
-            <Select :model-value="String(active)" @update:model-value="active=Number($event)">
-              <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
-                <SelectItem v-for="(l,i) in config.levels.slice(1)" :key="i" :value="String(i+1)">
-                  Lv.{{ i+1 }} {{ l.name }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Select :key="active+'-'+level.rates.length" @update:model-value="addGroup">
-              <SelectTrigger><SelectValue placeholder="添加套餐分组" /></SelectTrigger><SelectContent>
-                <SelectItem v-for="g in groups" :key="g" :value="g" :disabled="level.rates.some(r=>r.group===g)">
-                  {{ g }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <p class="text-sm text-muted-foreground">
-            填写实付百分比，例如 95 表示 95 折。未配置分组不提供会员优惠。用户组倍率低于 1× 时不参与购买或按量折扣。活动价与会员价取低，隐藏套餐不参与。
-          </p>
-          <div v-for="(r,i) in level.rates" :key="r.group" class="grid grid-cols-2 items-end gap-3 text-sm sm:grid-cols-5">
-            <strong>{{ r.group }}</strong>
-            <label>新购 %<Input v-model.number="r.new" type="number" /></label><label>续费 %<Input v-model.number="r.renew" type="number" /></label><label>补差 %<Input v-model.number="r.upgrade" type="number" /></label><Button variant="outline" @click="level.rates.splice(i,1)">
-              移除
-            </Button>
-          </div>
-        </div>
-      </section>
-      <section v-else-if="tab==='sources'" class="space-y-3">
-        <p class="text-sm text-muted-foreground">
-          只勾选真实收款。余额码按面额，套餐码按每次兑换实收。勾选会覆盖该批次历史和未来兑换，保存后如有退款请在流水中冲正。
-        </p>
-        <div class="flex flex-wrap items-center gap-3 text-sm">
-          <Input v-model="search" class="flex-1" placeholder="搜索备注、金额或 ID" /><span>已选 {{ Object.keys(data.batches).length }} 个批次 · {{ data.manual.length }} 笔人工充值</span>
-        </div>
-        <p v-if="!filteredSources.length" class="text-muted-foreground py-6 text-center text-sm">
-          暂无匹配来源
-        </p>
-        <div v-for="s in filteredSources" :key="s.id" class="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
-          <Checkbox :model-value="s.included||!!selected[s.id]" :disabled="s.included" :aria-label="'计入成长 '+(s.label||s.id)" @update:model-value="selected[s.id]=$event===true" />
-          <div class="min-w-40 flex-1">
-            <b>{{ s.kind==='manual'?'人工入账':s.kind==='plan'?'套餐码':'余额码' }} · {{ s.label||'无备注' }}</b><p class="text-muted-foreground break-all text-xs">
-              {{ s.createdAt?date(s.createdAt)+" · ":"" }}{{ s.id }}
+                  </TableCell>
+                  <TableCell><Input v-model="l.name" class="min-w-32" aria-label="等级名称" /></TableCell>
+                  <TableCell><span v-if="!i || stage(config.started)">{{ l.threshold }}</span><Input v-else v-model.number="l.threshold" type="number" min="0" aria-label="成长门槛" /></TableCell>
+                  <TableCell><span v-if="!i || stage(config.started)">{{ l.keep || '免保级' }}</span><Input v-else v-model.number="l.keep" type="number" min="0" aria-label="每月保级" /></TableCell>
+                  <TableCell><Input v-model.number="l.wallet" type="number" min="1" max="100" :disabled="!i" aria-label="钱包实付百分比" /></TableCell>
+                  <TableCell><Input v-model.number="l.draws" type="number" :disabled="!l.keep && !l.draws" min="0" max="100" aria-label="达标赠抽" /></TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+            <p class="text-muted-foreground px-6 py-4 text-sm">
+              首次启用后锁定成长门槛和保级金额。每月充值达标后可领取赠抽，填 0 关闭。
             </p>
-          </div>
-          <span v-if="s.kind!=='manual'">已兑 {{ s.count }} 次</span>
-          <Input v-if="s.kind==='plan'&&selected[s.id]&&!s.included" v-model="s.amount" inputmode="decimal" class="w-32" placeholder="实收金额" aria-label="每次兑换实收金额" /><span v-else>¥{{ s.amount }}</span><b v-if="s.included">已纳入</b>
-        </div>
-      </section>
-      <section v-else class="space-y-3">
-        <b>{{ ready?'待保存预览':preview?'配置已改，请重新预览':'当前记录' }} · {{ shown.length }} 人</b>
-        <div class="flex flex-wrap gap-2">
-          <span v-for="(_,i) in config.levels" :key="i" class="rounded-md border px-3 py-2 text-sm">Lv.{{ i }} {{ shown.filter(m=>m.state.level===i).length }} 人</span>
-        </div>
-        <Input v-model="search" placeholder="搜索名称或用户 ID" />
-        <details v-for="m in filtered" :key="m.id" class="rounded-lg border p-3 text-sm">
-          <summary class="cursor-pointer">
-            Lv.{{ m.state.level }} {{ m.name }} 成长值 {{ m.state.growth }} 保级余额 ¥{{ m.state.balance }} {{ m.state.assessment }}
-          </summary>
-          <p class="text-muted-foreground my-2 break-all">
-            {{ m.id }}
+          </SettingGroup>
+        </template>
+        <template #rates>
+          <SettingGroup v-if="level" title="套餐折扣" description="按分组填写实付百分比，95 表示原价的 95%。活动价更低时优先使用活动价。">
+            <div class="flex flex-wrap justify-between gap-2 px-4 py-3">
+              <Select :model-value="String(active)" @update:model-value="active = Number($event)">
+                <SelectTrigger aria-label="选择会员等级">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="(l, i) in config.levels.slice(1)" :key="i" :value="String(i + 1)">
+                    Lv.{{ i + 1 }} {{ l.name }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <Select :key="active + '-' + level.rates.length" @update:model-value="addGroup">
+                <SelectTrigger><SelectValue placeholder="添加套餐分组" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="g in groups" :key="g" :value="g" :disabled="level.rates.some(r => r.group === g)">
+                    {{ g }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Table>
+              <TableHeader><TableRow><TableHead>套餐分组</TableHead><TableHead>新购 (%)</TableHead><TableHead>续费 (%)</TableHead><TableHead>补差 (%)</TableHead><TableHead /></TableRow></TableHeader>
+              <TableBody>
+                <TableRow v-for="(r, i) in level.rates" :key="r.group">
+                  <TableCell class="font-medium">
+                    {{ r.group }}
+                  </TableCell>
+                  <TableCell><Input v-model.number="r.new" type="number" min="1" max="100" aria-label="新购" /></TableCell>
+                  <TableCell><Input v-model.number="r.renew" type="number" min="1" max="100" aria-label="续费" /></TableCell>
+                  <TableCell><Input v-model.number="r.upgrade" type="number" min="1" max="100" aria-label="补差" /></TableCell>
+                  <TableCell>
+                    <Button variant="ghost" size="icon-sm" :aria-label="'移除 ' + r.group" @click="level.rates.splice(i, 1)">
+                      <Trash2 />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+                <TableRow v-if="!level.rates.length">
+                  <TableCell colspan="5" class="text-muted-foreground py-10 text-center">
+                    此等级暂无套餐折扣
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+            <p class="text-muted-foreground px-6 py-4 text-sm">
+              未添加的分组按原价购买。用户组倍率低于 1× 时，不再享受会员折扣。
+            </p>
+          </SettingGroup>
+        </template>
+        <template #sources>
+          <SettingGroup title="充值来源" description="默认只显示已计入成长的记录。补偿、奖励和迁移余额请勿计入。">
+            <div class="flex flex-wrap gap-2 px-4 py-3">
+              <Input v-model="query" class="min-w-36 flex-1" placeholder="搜索用户、备注或 ID" aria-label="搜索充值来源" />
+              <Select v-model="kind">
+                <SelectTrigger aria-label="来源类型">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    全部来源
+                  </SelectItem>
+                  <SelectItem v-for="(label, key) in kinds" :key="key" :value="String(key)">
+                    {{ label }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <Select v-model="status">
+                <SelectTrigger aria-label="计入状态">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="included">
+                    已计入
+                  </SelectItem><SelectItem value="pending">
+                    未计入
+                  </SelectItem>
+                  <SelectItem value="selected">
+                    本次选择
+                  </SelectItem><SelectItem value="all">
+                    全部状态
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Table class="tabular-nums">
+              <TableHeader>
+                <TableRow>
+                  <TableHead class="w-10" /><TableHead>来源</TableHead><TableHead>用户 / 备注</TableHead>
+                  <TableHead>创建时间</TableHead><TableHead class="text-right">
+                    已兑换
+                  </TableHead>
+                  <TableHead class="text-right">
+                    单笔金额 (¥)
+                  </TableHead><TableHead>状态</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="s in filteredSources.slice(offset, offset + size)" :key="s.id">
+                  <TableCell><Checkbox v-if="!s.included" v-model="selected[s.id]" :aria-label="'计入 ' + (s.label || s.id)" /></TableCell>
+                  <TableCell>{{ kinds[s.kind] || s.kind }}</TableCell>
+                  <TableCell class="w-full">
+                    <button type="button" class="hover:text-action block max-w-48 truncate text-left font-medium xl:max-w-72" :title="s.label || s.id" @click="source = s">
+                      {{ s.label || '批次 ' + s.id.slice(-8) }}
+                    </button>
+                  </TableCell>
+                  <TableCell class="text-muted-foreground text-xs">
+                    {{ s.createdAt ? date(s.createdAt) : '—' }}
+                  </TableCell>
+                  <TableCell class="text-right">
+                    {{ s.kind === 'manual' ? '—' : s.count }}
+                  </TableCell>
+                  <TableCell class="text-right">
+                    <Input v-if="s.kind === 'plan' && !s.included" v-model="s.amount" class="ml-auto w-24 text-right" inputmode="decimal" aria-label="每次兑换实收" />
+                    <span v-else>{{ s.amount }}</span>
+                  </TableCell>
+                  <TableCell>
+                    <Badge :variant="s.included || selected[s.id] ? 'secondary' : 'outline'">
+                      {{ s.included ? '已计入' : selected[s.id] ? '待保存' : '未计入' }}
+                    </Badge>
+                  </TableCell>
+                </TableRow>
+                <TableRow v-if="!filteredSources.length">
+                  <TableCell colspan="7" class="text-muted-foreground py-10 text-center">
+                    暂无匹配记录，试试切换计入状态
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+            <DataPagination v-model:page="page" class="px-4 py-3" :page-size="size" :total="filteredSources.length" />
+            <SettingRow label="本次新增" description="余额码按面额，套餐码按单次实收。选中的批次会计入历史和未来兑换。">
+              <span class="text-sm">{{ Object.keys(data.batches).length }} 个批次 · {{ data.manual.length }} 笔人工充值</span>
+            </SettingRow>
+          </SettingGroup>
+        </template>
+      </SectionTabs>
+      <Dialog :open="!!source" @update:open="!$event && (source = undefined)">
+        <DialogContent v-if="source">
+          <DialogHeader>
+            <DialogTitle>{{ kinds[source.kind] }}</DialogTitle><DialogDescription class="break-all">
+              {{ source.id }}
+            </DialogDescription>
+          </DialogHeader>
+          <p class="text-sm break-all">
+            {{ source.label || '无备注' }}
           </p>
-          <div v-for="e in m.state.history" :key="e.id" class="flex flex-wrap items-center gap-3 border-t py-2">
-            <span class="flex-1 break-all">{{ date(e.at) }} · {{ e.source }} · {{ e.amount }} {{ e.reversed?'已冲正':'' }}</span><Button v-if="!dirty&&!preview&&!e.reversed&&Number(e.amount)>0" size="sm" variant="outline" @click="reason='';message='';reverse=e.id">
-              退款冲正
-            </Button>
-          </div>
-        </details>
-      </section>
+        </DialogContent>
+      </Dialog>
+      <Dialog :open="!!detail" @update:open="!$event && (detail = undefined)">
+        <DialogContent v-if="detail" class="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{{ detail.name }} · Lv.{{ detail.state.level }}</DialogTitle>
+            <DialogDescription class="break-all">
+              {{ detail.id }}
+            </DialogDescription>
+          </DialogHeader>
+          <p class="text-sm">
+            历史最高 Lv.{{ detail.state.peak }} · 累计成长 {{ detail.state.growth }}
+          </p>
+          <Table v-if="detail.state.history.length">
+            <TableHeader><TableRow><TableHead>时间</TableHead><TableHead>来源</TableHead><TableHead>成长值</TableHead><TableHead /></TableRow></TableHeader>
+            <TableBody>
+              <TableRow v-for="e in detail.state.history" :key="e.id">
+                <TableCell>{{ date(e.at) }}</TableCell><TableCell>{{ e.source.startsWith('冲正') ? '退款冲正' : e.source }}</TableCell>
+                <TableCell>{{ e.amount }}</TableCell>
+                <TableCell class="text-right">
+                  <span v-if="e.reversed">已冲正</span>
+                  <Button v-else-if="!dirty && !preview && Number(e.amount) > 0" size="sm" variant="outline" @click="reason = ''; message = ''; reverse = e.id; detail = undefined">
+                    退款冲正
+                  </Button>
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+          <p v-else class="text-muted-foreground text-sm">
+            暂无计入成长的充值
+          </p>
+        </DialogContent>
+      </Dialog>
       <Dialog v-model:open="confirm">
         <DialogContent>
           <DialogHeader><DialogTitle>保存成长体系</DialogTitle><DialogDescription>会员权益将{{ config.enabled?'启用':'关闭' }}。新增 {{ Object.keys(data.batches).length }} 个批次及 {{ data.manual.length }} 笔人工充值。请核实来源，保存后无法取消整个批次。</DialogDescription></DialogHeader><p v-if="message" role="alert" class="text-destructive text-sm">
@@ -250,6 +472,10 @@ onMounted(() => run('load'))
         </DialogContent>
       </Dialog>
     </template>
-  </main>
+  </div>
 </template>
-<style scoped>td,th{padding:.6rem;border-bottom:1px solid var(--border)}td :deep(input){min-width:5rem}</style>
+
+<style scoped>
+:deep([data-slot=table-cell]), :deep([data-slot=table-head]) { padding: .625rem 1rem; }
+:deep([data-slot=table-cell] input[type=number]) { min-width: 5rem; max-width: 7rem; }
+</style>
