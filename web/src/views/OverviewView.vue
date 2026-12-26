@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { NormalizedLimits } from '@/lib/limits'
-import type { QuotaOverflow, StatsSummary, Subscription, Wallet as WalletInfo } from '@/lib/types'
+import type { QuotaOverflow, StatsSummary, Wallet as WalletInfo } from '@/lib/types'
 import { computed, onMounted, ref } from 'vue'
 import { Activity, ArrowRight, Boxes, CircleCheck, Coins, KeyRound, ScrollText, Timer, Wallet } from '@lucide/vue'
 import WorkspacePanel from '@/components/WorkspacePanel.vue'
@@ -14,11 +14,12 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCurrency } from '@/composables/useCurrency'
+import { useMySubscriptions } from '@/composables/useMySubscriptions'
 import { errorMessage } from '@/lib/api'
 import { billingApi, logsApi } from '@/lib/endpoints'
 import { formatCompact, formatDateTime, formatMs, formatNumber, formatPercent, ROLE_LABELS } from '@/lib/format'
 import { normalizeBillingLimits } from '@/lib/limits'
-import { isQuotaOverflow, sortSubscriptions } from '@/lib/quota'
+import { isQuotaOverflow } from '@/lib/quota'
 import { presetRange } from '@/lib/timeRange'
 import { useAuthStore } from '@/stores/auth'
 import { useSystemStore } from '@/stores/system'
@@ -60,13 +61,12 @@ async function loadWallet() {
   }
 }
 
-const subscriptions = ref<Subscription[] | null>(null)
+const { subscriptions } = useMySubscriptions(() => canBilling.value)
 const limits = ref<NormalizedLimits | null>(null)
 const overflow = ref<QuotaOverflow | null>(null)
 // Optional parts of the account card; the billing page shows their errors.
 async function loadPlanUsage() {
   await Promise.allSettled([
-    billingApi.subscriptions().then((r) => { subscriptions.value = sortSubscriptions(r.items) }),
     billingApi.limits().then((r) => { limits.value = normalizeBillingLimits(r) }),
     billingApi.preferences().then((r) => { overflow.value = isQuotaOverflow(r.quotaOverflow) ? r.quotaOverflow : null }),
   ])

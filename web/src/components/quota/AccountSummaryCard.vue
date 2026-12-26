@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { useCurrency } from '@/composables/useCurrency'
 import { formatDateTime } from '@/lib/format'
 import { isDepletedPack, QUOTA_OVERFLOW_BADGE } from '@/lib/quota'
-import RuleUsageItem from './RuleUsageItem.vue'
+import SubscriptionUsage from './SubscriptionUsage.vue'
 import WalletPanel from './WalletPanel.vue'
 
 /** Overview: wallet balance beside the quota windows of the plan used first. */
@@ -40,7 +40,7 @@ const details = computed(() => {
 <template>
   <section class="bg-card text-card-foreground grid overflow-hidden rounded-xl border lg:grid-cols-[minmax(16rem,4fr)_11fr]" aria-label="账户余额与套餐额度">
     <WalletPanel :wallet="wallet" :error="walletError" :details="details" />
-    <div class="flex min-w-0 flex-col justify-center gap-4 p-5 sm:p-6">
+    <div class="@container flex min-w-0 flex-col justify-center gap-4 p-5 sm:p-6">
       <template v-if="current">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -56,9 +56,7 @@ const details = computed(() => {
           </div>
           <span class="text-muted-foreground text-sm tabular-nums" :title="formatDateTime(current.endsAt)">{{ formatDateTime(current.endsAt).slice(0, 10) }} 到期</span>
         </div>
-        <div class="grid gap-x-8 gap-y-5" :class="current.rules.length > 1 ? 'sm:grid-cols-2' : ''">
-          <RuleUsageItem v-for="r in current.rules" :key="r.id" :rule="r" :now="now.getTime()" :overflow="overflow" />
-        </div>
+        <SubscriptionUsage :rules="current.rules" :now="now.getTime()" :overflow="overflow" />
       </template>
       <div v-else-if="subscriptions" class="flex flex-wrap items-center justify-between gap-3">
         <div class="space-y-1">

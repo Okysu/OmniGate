@@ -210,10 +210,16 @@ func (h *Handler) reorderMine(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) mine(w http.ResponseWriter, r *http.Request) {
-	items, err := h.svc.ListMine(r.Context(), auth.PrincipalFrom(r.Context()).UserID)
+	owner := auth.PrincipalFrom(r.Context()).UserID
+	items, err := h.svc.ListMine(r.Context(), owner)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
+	}
+	if r.URL.Query().Get("forecast") == "1" {
+		if err := h.svc.addForecasts(r.Context(), owner, items); err != nil && r.Context().Err() == nil {
+			h.svc.log.Warn("subscription forecast unavailable", "err", err)
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, httpx.List[*SubscriptionView]{Items: items, Total: len(items), Page: 1, PageSize: mySubsLimit})
 }

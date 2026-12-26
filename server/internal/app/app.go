@@ -197,6 +197,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 		return nil, err
 	}
 	r7 := newRound7(log, pool, rec, keySvc, reg, admin, r6.notify)
+	bill.UseInsightPricing(prices, r7.groups)
 	// User management (phase7-api.md §2): detail sources and notifications.
 	admin.Pool, admin.Keys, admin.Subscriptions, admin.SessionIdle, admin.Log = pool, keySvc, subs, cfg.Auth.SessionIdleTTL, log
 	admin.OnStatusChanged = r6.notify.AccountStatusChanged

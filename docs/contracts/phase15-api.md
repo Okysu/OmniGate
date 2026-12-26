@@ -140,6 +140,28 @@ interface PurchaseRecord {
 }
 ```
 
+### 3.4 `GET /api/billing/purchase/insights`
+
+按登录账号近 30 天保留的成功计费请求，模拟分别开通一份在售套餐。使用实际服务模型、当前价格、原请求时段及当前用户组倍率，按时间顺序套用套餐规则。模拟时以整笔请求能否放入全部适用窗口判断覆盖，超额请求不扣其他窗口。不叠加钱包、已有订阅和重置卡。该接口独立于下单，不改变账户状态。
+
+```ts
+{
+  tooMany?: boolean                 // 超过 10 万条时跳过回放，plans 为空
+  plans: Array<{
+    planId: string
+    requests: number                // 本档适用的请求数
+    groupRequests: number           // 同组、同期限在售套餐适用请求的并集
+    days: (0 | 1 | 2)[]             // 从早到晚每 24 小时一格，0 无请求、1 全覆盖、2 有缺口
+    shortByRule?: Record<string, number> // 每条规则无法覆盖的次数，同一请求可命中多个限制
+    walletOnlyTotal?: string        // 全部由钱包支付时的实际扣款合计
+    recent: { requests: number, input: number, output: number, cacheRead: number }
+    tokenEstimates?: Record<string, number> // 每条限额分别折算，Flow 按满额容量
+  }>
+}
+```
+
+短套餐按实际期限回放。仅支持整天期限及内置计量规则。Token 折算使用最近 7 天每条规则适用的输入（含缓存读写）、输出和加权消耗，至少需要 5 次文本请求。多个窗口不可相加。样本不足时省略对应估算。
+
 ## 4. 邀请返利
 
 ### 4.1 设置（`/api/admin/settings`，`billing` 组）

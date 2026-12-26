@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { fromNano, toNano } from '@/lib/money'
 import type { PurchaseIntent } from '@/lib/purchase'
-import type { PurchaseOptions, PurchaseRecord, PurchaseResult } from '@/lib/types'
+import type { PurchaseInsights, PurchaseOptions, PurchaseRecord, PurchaseResult } from '@/lib/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowRight, ArrowUpCircle, CircleAlert, CircleCheck, Loader2, Package, ReceiptText, RefreshCw, ShoppingCart, Ticket, Wallet, X } from '@lucide/vue'
@@ -40,8 +40,11 @@ import {
   purchaseSuccessText,
   shortfall,
 } from '@/lib/purchase'
+import { planFits } from '@/lib/purchaseInsights'
 import { isAbortError, queryInt } from '@/lib/query'
 import { formatDuration, modelsSummary, rulesSummary } from '@/lib/quota'
+import PlanCoverage from './PlanCoverage.vue'
+import StoreInsights from './StoreInsights.vue'
 
 const PAGE_SIZE = 10
 const BILLING_PATH = '/console/billing'
@@ -54,26 +57,57 @@ const { money, currency } = useCurrency()
 const options = ref<PurchaseOptions | null>(null)
 const optionsLoading = ref(false)
 const optionsError = ref<unknown>(null)
+const insights = ref<PurchaseInsights | null>(null)
+const insightsFailed = ref(false)
+let optionsRequest: AbortController | undefined
+onBeforeUnmount(() => optionsRequest?.abort())
+
+async function loadInsights(signal: AbortSignal) {
+  try {
+    const data = await billingApi.purchaseInsights(signal)
+    if (!signal.aborted)
+      insights.value = data
+  }
+  catch {
+    if (!signal.aborted)
+      insightsFailed.value = true
+  }
+}
+
 async function loadOptions() {
+  optionsRequest?.abort()
+  const request = new AbortController()
+  optionsRequest = request
   optionsLoading.value = true
   optionsError.value = null
+  insights.value = null
+  insightsFailed.value = false
   try {
-    options.value = await billingApi.purchaseOptions()
+    const data = await billingApi.purchaseOptions(request.signal)
+    if (request.signal.aborted)
+      return
+    options.value = data
+    if (data.plans.some(o => o.purchasable))
+      void loadInsights(request.signal)
     if (typeof route.query.plan === 'string') {
       await nextTick()
       document.getElementById('offer-' + route.query.plan)?.scrollIntoView({ block: 'center' })
     }
   }
   catch (err) {
-    optionsError.value = err
+    if (!request.signal.aborted)
+      optionsError.value = err
   }
   finally {
-    optionsLoading.value = false
+    if (!request.signal.aborted)
+      optionsLoading.value = false
   }
 }
 onMounted(loadOptions)
 const cards = computed(() => buildPurchaseCards(options.value))
 const cardGroups = computed(() => groupCards(cards.value))
+const owned = computed(() => new Set(options.value?.subscriptions?.map(s => s.planId)))
+const fits = computed(() => planFits(cards.value, insights.value?.plans ?? []))
 const available = computed(() => options.value?.available ?? null)
 
 /** Long descriptions collapse behind 展开 / 收起. */
@@ -279,6 +313,13 @@ function recordTitle(r: PurchaseRecord): string {
       class="rounded-xl border"
     />
     <div v-else class="space-y-8">
+      <StoreInsights v-if="fits.size" :groups="cardGroups" :fits="fits" :owned="owned" />
+      <p v-else-if="insightsFailed || insights?.tooMany" class="text-muted-foreground text-xs" role="status">
+        {{ insights?.tooMany ? '近 30 天请求超过 10 万次，已跳过用量回放。' : '暂时无法估算个人用量，可正常购买或稍后刷新。' }}
+      </p>
+      <p v-else-if="insights" class="text-muted-foreground text-xs">
+        暂无可用于估算的计费记录。使用套餐适用的模型后，这里会按你的用量推荐。
+      </p>
       <section v-for="g in cardGroups" :key="g.key" class="space-y-3" :aria-label="g.label">
         <h2 v-if="cardGroups.length > 1" class="text-lg font-semibold">
           {{ g.label }}
@@ -288,7 +329,8 @@ function recordTitle(r: PurchaseRecord): string {
             v-for="c in g.cards"
             :id="'offer-'+c.option.plan.id"
             :key="c.option.plan.id"
-            class="bg-card text-card-foreground ring-foreground/10 flex min-w-0 flex-col gap-4 rounded-xl p-5 ring-1"
+            tabindex="-1"
+            class="bg-card text-card-foreground ring-foreground/10 flex min-w-0 scroll-mt-20 flex-col gap-4 rounded-xl p-5 ring-1 outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             :aria-label="`套餐：${c.option.plan.name}`"
           >
             <div class="space-y-2">
@@ -326,6 +368,8 @@ function recordTitle(r: PurchaseRecord): string {
                 <span>{{ c.option.plan.stackable ? '可叠加' : '重复购买将续期' }}</span>
               </div>
             </div>
+
+            <PlanCoverage v-if="fits.has(c.option.plan.id)" :fit="fits.get(c.option.plan.id)!" />
 
             <div v-if="c.option.plan.description" class="text-muted-foreground text-xs">
               <p

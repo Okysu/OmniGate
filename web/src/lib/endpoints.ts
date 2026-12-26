@@ -35,6 +35,7 @@ import type {
   PluginTestResult,
   PluginVersion,
   PurchaseInput,
+  PurchaseInsights,
   PurchaseOptions,
   PurchaseRecord,
   PurchaseResult,
@@ -342,7 +343,7 @@ export const billingApi = {
     api.get<Paginated<LedgerEntry>>('/api/billing/ledger', { query: { ...params }, signal }),
   redeem: (code: string) => api.post<RedeemResult>('/api/billing/redeem', { code }),
   /** My subscriptions (newest 50, including expired / cancelled) with current usage. */
-  subscriptions: (signal?: AbortSignal) => api.get<Paginated<Subscription>>('/api/billing/subscriptions', { signal }),
+  subscriptions: (signal?: AbortSignal) => api.get<Paginated<Subscription>>('/api/billing/subscriptions', { query: { forecast: 1 }, signal }),
   /** The order active subscriptions are used in (first used first); returns my subscriptions. */
   finishDepleted: (id: string) => api.post<Subscription>(`/api/billing/subscriptions/${enc(id)}/finish`),
   reorderSubscriptions: (ids: string[]) => api.put<Paginated<Subscription>>('/api/billing/subscriptions/order', { ids }),
@@ -355,6 +356,7 @@ export const billingApi = {
   catalog: (signal?: AbortSignal) => api.get<Paginated<CatalogPlan>>('/api/plans', { signal }),
   /** phase15 §3.1: plans for sale with server-computed prices, renewals and upgrades. */
   purchaseOptions: (signal?: AbortSignal) => api.get<PurchaseOptions>('/api/billing/purchase/options', { signal }),
+  purchaseInsights: (signal?: AbortSignal) => api.get<PurchaseInsights>('/api/billing/purchase/insights', { signal }),
   /** phase15 §3.2: buy / renew, or upgrade with `fromSubscriptionId`, paid from the wallet. */
   purchase: (body: PurchaseInput) => api.post<PurchaseResult>('/api/billing/purchase', body),
   /** phase15 §3.3: my purchase records, newest first. */

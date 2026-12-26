@@ -1109,7 +1109,20 @@ export type PlanPatch = Partial<PlanInput> & {
   syncSubscriptionWeights?: boolean
 }
 
+/** Advisory only. No rate or balance prediction when recent activity is sparse. */
+export interface UsageForecast {
+  asOf: string
+  through: string
+  remainingTokens?: number
+  days: number
+  rate?: string
+  budget?: string
+  left?: string
+  exhaustsAt?: string
+}
+
 export interface RuleUsage extends QuotaRule {
+  forecast?: UsageForecast
   /** Weighted usage in the current window. */
   used: string
   /** null: session window not started yet. */
@@ -1182,6 +1195,23 @@ export interface PurchaseOption {
   newEndsAt: string | null
   /** Ascending by price. */
   upgrades: UpgradeOption[]
+}
+
+/** Single-plan replay. Days are trailing 24h intervals, oldest first. */
+export interface PlanReplay {
+  planId: string
+  requests: number
+  groupRequests: number
+  walletOnlyTotal?: string
+  days: (0 | 1 | 2)[]
+  shortByRule?: Record<string, number>
+  recent: { requests: number, input: number, output: number, cacheRead: number }
+  tokenEstimates?: Record<string, number>
+}
+
+export interface PurchaseInsights {
+  plans: PlanReplay[]
+  tooMany?: boolean
 }
 
 /** `GET /api/billing/purchase/options`. */

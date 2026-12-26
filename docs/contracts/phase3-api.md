@@ -71,6 +71,16 @@ interface Subscription {
     resetsAt: string | null            // null：lifetime
     remaining: string
     exceeded: boolean
+    forecast?: {                        // 仅本人主动请求预测时可能返回
+      asOf: string
+      through: string                   // 本次刷新、补满或订阅到期，取较早者
+      days: number                      // 参考的完整天数，短窗口为 0
+      rate?: string                     // 短窗口按小时，长窗口按天
+      budget?: string                   // 按剩余时间平均分配的可用量，与 rate 同单位
+      left?: string                     // 预计剩余量，期间提前耗尽时为 0
+      exhaustsAt?: string               // 预计首次提前耗尽的时间
+      remainingTokens?: number          // 仅当前余量，不含未来恢复量
+    }
   }>
   createdAt: string
 }
@@ -111,7 +121,7 @@ interface Subscription {
 | GET | `/api/admin/billing/plans` | `billing.manage` | 全部套餐（含 archived），`?status=` |
 | POST | `/api/admin/billing/plans` | `billing.manage` | 创建 |
 | PATCH | `/api/admin/billing/plans/{id}` | `billing.manage` | 修改（带 `version`）；不影响已有订阅 |
-| GET | `/api/billing/subscriptions` | `billing.own` | 我的订阅（含已过期，最近 50 条），带用量 |
+| GET | `/api/billing/subscriptions` | `billing.own` | 我的订阅（含已过期，最近 50 条），带用量。可选 `?forecast=1` 返回本人活动窗口的预测 |
 | GET | `/api/admin/billing/subscriptions` | `billing.manage` | 分页，`?userId=&planId=&status=` |
 | POST | `/api/admin/billing/subscriptions` | `billing.manage` | `{userId, planId, periods}` 开通或续期（规则同兑换） |
 | POST | `/api/admin/billing/subscriptions/{id}/cancel` | `billing.manage` | `{note}` 立即取消 |

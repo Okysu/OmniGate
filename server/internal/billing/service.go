@@ -24,6 +24,8 @@ import (
 	"omnigate/internal/lottery"
 	"omnigate/internal/money"
 	"omnigate/internal/platform/db"
+	"omnigate/internal/pricing"
+	"omnigate/internal/usergroup"
 )
 
 // Audit actions written by this package.
@@ -84,6 +86,8 @@ type Service struct {
 	enforceAt  time.Time
 	currency   string
 	redeemRate *limiter
+	prices     *pricing.Service
+	groups     *usergroup.Service
 	settings   SettingsSource
 	referral   func(ctx context.Context) ReferralConfig
 

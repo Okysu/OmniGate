@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { formatDateTime } from '@/lib/format'
 import { formatRemaining, isDepletedPack, modelsSummary, QUOTA_OVERFLOW_BADGE, SUBSCRIPTION_SOURCE_LABELS } from '@/lib/quota'
 import RuleUsageItem from './RuleUsageItem.vue'
+import SubscriptionUsage from './SubscriptionUsage.vue'
 import SubscriptionStatusBadge from './SubscriptionStatusBadge.vue'
 
 const props = defineProps<{
@@ -77,7 +78,8 @@ const exceeded = computed(() => live.value && props.subscription.rules.some(r =>
         </template>
       </p>
     </header>
-    <div class="grid gap-x-8 gap-y-5" :class="subscription.rules.length > 1 ? '@md:grid-cols-2' : ''">
+    <SubscriptionUsage v-if="live && !depleted" :rules="subscription.rules" :now="now" :overflow="overflow" />
+    <div v-else class="grid gap-x-8 gap-y-5" :class="subscription.rules.length > 1 ? '@md:grid-cols-2' : ''">
       <RuleUsageItem v-for="r in subscription.rules" :key="r.id" :rule="r" :now="now" :live="live && !depleted" :overflow="overflow" />
     </div>
     <footer class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 border-t pt-3 text-xs">

@@ -456,11 +456,12 @@ func addUsage(ctx context.Context, tx db.Tx, sub uuid.UUID, rule string, window 
 // RuleUsage is a snapshotted rule with its current window (contract §2).
 type RuleUsage struct {
 	Rule
-	Used        string     `json:"used"`
-	WindowStart *time.Time `json:"windowStart"`
-	ResetsAt    *time.Time `json:"resetsAt"`
-	Remaining   string     `json:"remaining"`
-	Exceeded    bool       `json:"exceeded"`
+	Forecast    *UsageForecast `json:"forecast,omitempty"`
+	Used        string         `json:"used"`
+	WindowStart *time.Time     `json:"windowStart"`
+	ResetsAt    *time.Time     `json:"resetsAt"`
+	Remaining   string         `json:"remaining"`
+	Exceeded    bool           `json:"exceeded"`
 }
 
 // IDName is a reference with a display name.

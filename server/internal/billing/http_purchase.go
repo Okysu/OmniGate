@@ -19,6 +19,7 @@ import (
 // Wallet purchases and referral endpoints (docs/contracts/phase15-api.md §3, §4.4).
 func (h *Handler) purchaseRoutes(r chi.Router) {
 	r.Get("/billing/purchase/options", h.purchaseOptions)
+	r.Get("/billing/purchase/insights", h.purchaseInsights)
 	r.Post("/billing/purchase", h.purchase)
 	r.Get("/billing/purchases", h.purchases)
 	r.Get("/billing/referral", h.referral)

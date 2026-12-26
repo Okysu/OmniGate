@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { LedgerEntry, QuotaOverflow, Subscription, Wallet } from '@/lib/types'
+import type { LedgerEntry, QuotaOverflow, Wallet } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChevronDown, Loader2, Package, ReceiptText, RefreshCw, ShoppingCart, Ticket } from '@lucide/vue'
@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useCurrency } from '@/composables/useCurrency'
+import { useMySubscriptions } from '@/composables/useMySubscriptions'
 import { errorMessage, isApiError } from '@/lib/api'
 import { billingApi } from '@/lib/endpoints'
 import { formatDateTime } from '@/lib/format'
@@ -26,7 +27,7 @@ import { LEDGER_KIND_LABELS, REF_TYPE_LABELS } from '@/lib/labels'
 import { amountSign } from '@/lib/money'
 import { isAbortError, queryInt } from '@/lib/query'
 import ChoiceCards from '@/components/ChoiceCards.vue'
-import { isQuotaOverflow, PLAN_ERROR_MESSAGES, QUOTA_OVERFLOW_OPTIONS, QUOTA_OVERFLOW_SHORT, sortSubscriptions } from '@/lib/quota'
+import { isQuotaOverflow, PLAN_ERROR_MESSAGES, QUOTA_OVERFLOW_OPTIONS, QUOTA_OVERFLOW_SHORT } from '@/lib/quota'
 import { normalizeRedeemCode, REDEEM_ERROR_MESSAGES } from '@/lib/redeem'
 import ResetCardsSection from './reset-cards/ResetCardsSection.vue'
 import SubscriptionOrder from './SubscriptionOrder.vue'
@@ -89,23 +90,7 @@ onBeforeUnmount(() => controller?.abort())
 
 // ---------- subscriptions ----------
 const now = useNow({ scheduler: cb => useIntervalFn(cb, 30_000) })
-const subscriptions = ref<Subscription[] | null>(null)
-const subsLoading = ref(false)
-const subsError = ref<unknown>(null)
-async function loadSubscriptions() {
-  subsLoading.value = true
-  subsError.value = null
-  try {
-    subscriptions.value = sortSubscriptions((await billingApi.subscriptions()).items)
-  }
-  catch (err) {
-    subsError.value = err
-  }
-  finally {
-    subsLoading.value = false
-  }
-}
-onMounted(loadSubscriptions)
+const { subscriptions, subsLoading, subsError, loadSubscriptions } = useMySubscriptions()
 const activeSubs = computed(() => (subscriptions.value ?? []).filter(s => s.status === 'active'))
 const pastSubs = computed(() => (subscriptions.value ?? []).filter(s => s.status !== 'active'))
 const pastOpen = ref(false)
@@ -323,7 +308,7 @@ function amountClass(v: string): string {
         <Skeleton v-for="i in 2" :key="i" class="h-48 w-full rounded-xl" />
       </div>
       <template v-else>
-        <SubscriptionOrder v-if="activeSubs.length > 1" :subscriptions="activeSubs" @saved="(items) => (subscriptions = sortSubscriptions(items))" />
+        <SubscriptionOrder v-if="activeSubs.length > 1" :subscriptions="activeSubs" @saved="loadSubscriptions" />
         <div v-if="activeSubs.length" class="grid gap-4 lg:grid-cols-2">
           <SubscriptionCard v-for="s in activeSubs" :key="s.id" :subscription="s" :now="now.getTime()" :overflow="overflow" store-link @finished="refresh" />
         </div>
