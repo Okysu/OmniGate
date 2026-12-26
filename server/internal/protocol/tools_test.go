@@ -146,10 +146,10 @@ func TestToolNames(t *testing.T) {
 			t.Errorf("%s -> %v, want %v", flat, got, ref)
 		}
 	}
-	if _, ok := m.lookup("a__b"); ok {
+	if _, ok, _ := m.resolve(gjson.Parse(`{"type":"function_call","name":"a__b"}`)); ok {
 		t.Error("the client's own a__b was taken for a namespaced tool")
 	}
-	if ref, ok := m.lookup("b__c"); !ok || ref != (toolRef{Namespace: "a", Name: "b__c"}) {
+	if ref, ok, _ := m.resolve(gjson.Parse(`{"type":"function_call","name":"b__c"}`)); !ok || ref != (toolRef{Namespace: "a", Name: "b__c"}) {
 		t.Errorf("unprefixed call = %v %v", ref, ok)
 	}
 	_, again, _ := adapt(t, OpenAIResponses, OpenAIChat, body, ToolPolicy{}, Lenient)
@@ -171,7 +171,7 @@ func TestAdaptCompactTools(t *testing.T) {
 	if out.Get("input.#").Int() != 1 || out.Get("reasoning").Raw != `{"effort":"high"}` {
 		t.Fatalf("body = %s", out.Raw)
 	}
-	if ref, ok := m.lookup("exec"); ok {
+	if ref, ok, _ := m.resolve(gjson.Parse(`{"type":"function_call","name":"exec"}`)); ok {
 		t.Fatalf("exec needs no restoring: %v", ref)
 	}
 }

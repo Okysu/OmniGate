@@ -16,7 +16,7 @@ Codex 等 Agent 使用 Responses API，并发送其他协议没有的内容：�
 | 输入中的 `additional_tools`、`tool_search_output.tools` | 合并到 `tools` 并去重；名为 `functions` 的命名空间等同没有命名空间 | — |
 | 历史 `function_call`（带命名空间）、`custom_tool_call`、`tool_search_call` 及其输出 | 使用同一映射改写，已不再声明的工具也一样 | — |
 | `tool_choice` 指定工具 | 改为映射后的函数名 | — |
-| `tool_choice.type = allowed_tools` | 只发送允许的工具，选择方式取其 `mode` | — |
+| `tool_choice.type = allowed_tools` | 跨协议时只发送允许的工具，选择方式取其 `mode`。原生 Responses 在展开工具时同步更新允许列表 | 还原时过滤未获允许的函数和自定义工具调用 |
 | `client_metadata` | 删除 | — |
 
 名称规则：
@@ -27,8 +27,11 @@ Codex 等 Agent 使用 Responses API，并发送其他协议没有的内容：�
 - 还原时按完整名称查表，不按 `__` 拆分。模型漏写前缀时，只有该短名唯一才还原。
 - 相同的重复定义合并；内容不同的重复定义保留第一个，并记录 `tools.duplicate`。
 
-流式响应边接收边还原：自定义工具的 `input` 以 `response.custom_tool_call_input.delta` 逐段输出。因输出上限等原因中断、`input` 不完整的
-自定义调用不会发出完成事件，避免客户端执行半截内容。
+允许列表按本轮声明的工具和原始命名空间匹配。选择 `functions` 命名空间时，顶层函数和只在历史消息中出现的工具不会自动获得许可。
+原生 Responses 渠道仅展开自定义工具时，保留命名空间，声明、历史调用和指定工具使用相同的名称。
+
+Chat 并行调用按工具索引分别拼接参数。自定义工具的 `input` 以 `response.custom_tool_call_input.delta` 逐段输出，包含首个事件携带的参数。
+因输出上限等原因中断、`input` 不完整的自定义调用不会发出完成事件，避免客户端执行半截内容。
 
 ## 2. 渠道设置
 
@@ -44,7 +47,8 @@ Codex 等 Agent 使用 Responses API，并发送其他协议没有的内容：�
 | `models` | `{逻辑模型名: 上述字段}` | 按模型覆盖；`auto` 表示恢复自动。渠道没有的模型在保存时忽略 |
 
 `webSearch` 对三种协议的服务端搜索都生效（Responses `web_search*`、Messages `web_search_*`、Chat `web_search_options`）。
-网关自身不执行搜索。
+Responses 的搜索策略也会检查命名空间、`additional_tools`、`tool_search_output.tools`、历史搜索调用和 `tool_choice`。
+移除最后一个允许的搜索工具时，选择方式变为 `none`。名为 `web_search` 的普通函数不受影响。网关自身不执行搜索。
 
 原生 Responses 上游默认**原样直通**，不改动工具和元数据。
 

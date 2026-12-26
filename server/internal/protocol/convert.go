@@ -159,7 +159,7 @@ func newResponsesToChat(model string, includeUsage bool) *responsesToChatStream 
 }
 
 func newChatToResponses(model string) *chatToResponsesStream {
-	return &chatToResponsesStream{model: model, id: respID(), created: time.Now().Unix(), callItem: map[int]string{}}
+	return &chatToResponsesStream{model: model, id: respID(), created: time.Now().Unix(), callItem: map[int]*responseCall{}}
 }
 
 func newAnthropicToChat(model string, includeUsage bool) *anthropicToChatStream {

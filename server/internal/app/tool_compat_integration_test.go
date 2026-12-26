@@ -42,8 +42,10 @@ func newAgentUpstream(t *testing.T) *agentUpstream {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		sse(w, fmt.Sprintf(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"1","type":"function","function":{"name":"collaboration__spawn_agent","arguments":%q}}]}}]}`, spawn))
+		// Parallel calls can resume after a different call has started.
+		sse(w, fmt.Sprintf(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"1","type":"function","function":{"name":"collaboration__spawn_agent","arguments":%q}}]}}]}`, spawn[:8]))
 		sse(w, `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"2","type":"function","function":{"name":"apply_patch","arguments":""}}]}}]}`)
+		sse(w, fmt.Sprintf(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":%q}}]}}]}`, spawn[8:]))
 		for _, part := range []string{patch[:15], patch[15:]} {
 			sse(w, fmt.Sprintf(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":%q}}]}}]}`, part))
 		}
@@ -63,7 +65,7 @@ func codexTurn(model string, stream bool, tools string) string {
 
 func checkAgentCalls(t *testing.T, code int, raw string) {
 	t.Helper()
-	for _, want := range []string{`"namespace":"collaboration"`, `"name":"spawn_agent"`, `"custom_tool_call"`, `"input":"line 1\nline 2"`} {
+	for _, want := range []string{`"namespace":"collaboration"`, `"name":"spawn_agent"`, `"arguments":"{\"message\":\"go\"}"`, `"custom_tool_call"`, `"input":"line 1\nline 2"`} {
 		if code != 200 || !strings.Contains(raw, want) {
 			t.Fatalf("%d, response lacks %s: %s", code, want, raw)
 		}
@@ -197,8 +199,15 @@ func TestEdgeToolCompat(t *testing.T) {
 		{"prepared", "", "tools.custom(apply_patch)", false},
 		{"search", `,{"type":"web_search"}`, "tools.web_search(dropped:channel_policy)", true},
 	} {
-		code, _, raw := readBody(gwPost(t, t.Context(), edge.URL, "/v1/responses", key, codexTurn(c.model, c.stream, c.tools)))
+		body := codexTurn(c.model, c.stream, c.tools)
+		if c.model == "search" {
+			body = strings.Replace(body, `"input":[`, `"input":[{"type":"additional_tools","tools":[{"type":"web_search_preview"}]},{"type":"web_search_call","id":"ws_1","status":"completed"},`, 1)
+		}
+		code, _, raw := readBody(gwPost(t, t.Context(), edge.URL, "/v1/responses", key, body))
 		checkAgentCalls(t, code, raw)
+		if sent := up.sent(); strings.Contains(sent, "web_search") {
+			t.Errorf("hosted search sent upstream: %s", sent)
+		}
 		log := e.lastLog(e.admin, "model="+c.model)
 		if w, _ := log["compatWarnings"].(string); !strings.Contains(w, c.warning) {
 			t.Errorf("%s warnings = %q", c.model, w)

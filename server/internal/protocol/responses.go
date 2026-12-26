@@ -936,6 +936,14 @@ func (s *responsesToChatStream) Done() bool           { return s.done }
 
 // ---- streaming: Chat chunks -> Responses events ----
 
+// Chat has an index per call but no per-call end marker. Reserve an output
+// slot on the first delta and finish calls in that order at the end of the turn.
+type responseCall struct {
+	index                int
+	itemID, callID, name string
+	args                 strings.Builder
+}
+
 type chatToResponsesStream struct {
 	model     string
 	id        string
@@ -943,16 +951,15 @@ type chatToResponsesStream struct {
 	seq       int
 	started   bool
 	outIndex  int
-	open      string // "", "message", "reasoning", "function_call"
+	open      string // "", "message", "reasoning"
 	itemID    string
 	text      strings.Builder
 	reasoning strings.Builder
 	summary   bool            // the open reasoning item has a summary part
 	blob      *ReasoningBlock // provider blob of the open reasoning item
 	items     []map[string]any
-	calls     []ChatToolCall
-	callItem  map[int]string // chat tool index -> item id
-	curTool   int
+	calls     []*responseCall
+	callItem  map[int]*responseCall // chat tool index -> pending output item
 	finish    string
 	usage     Usage
 	hasUsage  bool
@@ -1008,12 +1015,6 @@ func (s *chatToResponsesStream) closeItem(buf *bytes.Buffer) {
 		s.items = append(s.items, item)
 		s.reasoning.Reset()
 		s.summary, s.blob = false, nil
-	case "function_call":
-		c := s.calls[len(s.calls)-1]
-		s.emit(buf, "response.function_call_arguments.done", map[string]any{"item_id": s.itemID, "output_index": s.outIndex, "arguments": c.Function.Arguments})
-		item := map[string]any{"type": "function_call", "id": s.itemID, "call_id": c.ID, "name": c.Function.Name, "arguments": c.Function.Arguments, "status": "completed"}
-		s.emit(buf, "response.output_item.done", map[string]any{"output_index": s.outIndex, "item": item})
-		s.items = append(s.items, item)
 	default:
 		return
 	}
@@ -1084,23 +1085,25 @@ func (s *chatToResponsesStream) Process(ev *Event) ([]byte, error) {
 				if tc.Index != nil {
 					idx = *tc.Index
 				}
-				if _, seen := s.callItem[idx]; !seen {
+				call := s.callItem[idx]
+				if call == nil {
 					id := tc.ID
 					if id == "" {
 						id = "call_" + randomID()
 					}
-					s.closeItem(&buf) // the previous call reads the last entry of s.calls
-					s.calls = append(s.calls, ChatToolCall{ID: id, Type: "function", Function: ChatToolCallFunc{Name: tc.Function.Name}})
-					item := map[string]any{"type": "function_call", "id": "fc_" + randomID(), "call_id": id, "name": tc.Function.Name, "arguments": "", "status": "in_progress"}
-					s.openItem(&buf, "function_call", item)
-					s.callItem[idx], s.curTool = s.itemID, idx
-				} else if s.open != "function_call" || s.curTool != idx {
-					return nil, fmt.Errorf("上游流式工具调用参数交错，无法转换")
+					s.closeItem(&buf)
+					call = &responseCall{index: s.outIndex, itemID: "fc_" + randomID(), callID: id, name: tc.Function.Name}
+					s.callItem[idx] = call
+					s.calls = append(s.calls, call)
+					s.items = append(s.items, nil)
+					s.outIndex++
+					item := map[string]any{"type": "function_call", "id": call.itemID, "call_id": id, "name": call.name, "arguments": "", "status": "in_progress"}
+					s.emit(&buf, "response.output_item.added", map[string]any{"output_index": call.index, "item": item})
 				}
 				if tc.Function.Arguments != "" {
-					s.calls[len(s.calls)-1].Function.Arguments += tc.Function.Arguments
+					call.args.WriteString(tc.Function.Arguments)
 					s.out += len(tc.Function.Arguments)
-					s.emit(&buf, "response.function_call_arguments.delta", map[string]any{"item_id": s.itemID, "output_index": s.outIndex, "delta": tc.Function.Arguments})
+					s.emit(&buf, "response.function_call_arguments.delta", map[string]any{"item_id": call.itemID, "output_index": call.index, "delta": tc.Function.Arguments})
 				}
 			}
 		}
@@ -1121,6 +1124,15 @@ func (s *chatToResponsesStream) stop(buf *bytes.Buffer) []byte {
 	status, incomplete := "completed", ""
 	if s.finish == "length" {
 		status, incomplete = "incomplete", "max_output_tokens"
+	}
+	for _, call := range s.calls {
+		args := call.args.String()
+		if status == "completed" {
+			s.emit(buf, "response.function_call_arguments.done", map[string]any{"item_id": call.itemID, "output_index": call.index, "arguments": args})
+		}
+		item := map[string]any{"type": "function_call", "id": call.itemID, "call_id": call.callID, "name": call.name, "arguments": args, "status": status}
+		s.items[call.index] = item
+		s.emit(buf, "response.output_item.done", map[string]any{"output_index": call.index, "item": item})
 	}
 	output := s.items
 	if len(output) == 0 {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -39,7 +40,9 @@ func customInput(args string) (input string, partial bool) {
 	if json.Unmarshal([]byte(args), &s) == nil {
 		return s, false
 	}
-	if t := strings.TrimSpace(args); strings.HasPrefix(t, "{") && strings.HasPrefix(strings.TrimSpace(t[1:]), `"input"`) {
+	// A JSON wrapper can be cut anywhere, even inside its first key. Never
+	// reinterpret malformed structured arguments as a complete free-form call.
+	if t := strings.TrimSpace(args); t != "" && strings.ContainsRune("{[\"", rune(t[0])) && !json.Valid([]byte(t)) {
 		return "", true
 	}
 	return args, false // raw text instead of JSON
@@ -48,15 +51,21 @@ func customInput(args string) (input string, partial bool) {
 // restoreItem gives a call its client-side shape: nil = unchanged, drop = the
 // call is unusable and must not reach the client. done is false for the item
 // of an output_item.added event, whose arguments are still to come.
-func (m *ToolMap) restoreItem(raw []byte, done bool) (out []byte, drop bool) {
+func (m *ToolMap) restoreItem(raw []byte, done, incomplete bool) (out []byte, drop bool) {
 	it := gjson.ParseBytes(raw)
 	typ := it.Get("type").Str
 	if typ != "function_call" && typ != "custom_tool_call" {
 		return nil, false
 	}
-	ref, ok := m.lookup(it.Get("name").Str)
+	ref, ok, denied := m.resolve(it)
+	if denied {
+		return nil, true
+	}
 	if !ok {
 		return nil, false
+	}
+	if done && (ref.Kind == toolCustom || ref.Kind == toolSearch) && (incomplete || it.Get("status").Str == "incomplete") {
+		return nil, true
 	}
 	edits := []memberEdit{{"name", rawJSON(ref.Name)}}
 	if ref.Namespace != "" {
@@ -101,7 +110,7 @@ func retypedID(id, prefix string) string {
 }
 
 // restoreOutput rewrites the calls of an output array; nil = unchanged.
-func (m *ToolMap) restoreOutput(raw []byte) []byte {
+func (m *ToolMap) restoreOutput(raw []byte, incomplete bool) []byte {
 	var items []json.RawMessage
 	if json.Unmarshal(raw, &items) != nil {
 		return nil
@@ -109,7 +118,7 @@ func (m *ToolMap) restoreOutput(raw []byte) []byte {
 	out := make([]json.RawMessage, 0, len(items))
 	changed := false
 	for _, it := range items {
-		r, drop := m.restoreItem(it, true)
+		r, drop := m.restoreItem(it, true, incomplete)
 		switch {
 		case drop:
 			changed = true
@@ -130,7 +139,7 @@ func (m *ToolMap) Restore(body []byte) []byte {
 	if m == nil {
 		return body
 	}
-	if out := m.restoreOutput([]byte(gjson.GetBytes(body, "output").Raw)); out != nil {
+	if out := m.restoreOutput([]byte(gjson.GetBytes(body, "output").Raw), gjson.GetBytes(body, "status").Str == "incomplete"); out != nil {
 		if b, err := setMembers(body, memberEdit{"output", out}); err == nil {
 			return b
 		}
@@ -150,17 +159,19 @@ func (m *ToolMap) Stream(inner StreamProcessor) StreamProcessor {
 func (s *CanonicalStream) RestoreTools(m *ToolMap) { s.proc = m.Stream(s.proc) }
 
 type toolStreamCall struct {
-	ref   toolRef
-	id    string // the id the client knows
-	input inputDecoder
-	sent  strings.Builder
+	denied bool
+	ref    toolRef
+	id     string // the id the client knows
+	input  inputDecoder
+	sent   strings.Builder
 }
 
 type toolStream struct {
 	StreamProcessor
-	m     *ToolMap
-	calls map[string]*toolStreamCall
-	shift int64 // events added minus events removed so far
+	m      *ToolMap
+	calls  map[string]*toolStreamCall
+	shift  int64   // events added minus events removed so far
+	hidden []int64 // denied output indices, omitted from the final output array
 }
 
 func (s *toolStream) Process(ev *Event) ([]byte, error) {
@@ -177,14 +188,15 @@ func (s *toolStream) Finish() []byte {
 	if out, err := s.pipe(b); err == nil {
 		return out
 	}
-	return b
+	// An oversized or malformed final event must not bypass tool filtering.
+	return nil
 }
 
 func (s *toolStream) pipe(b []byte) ([]byte, error) {
 	if len(b) == 0 {
 		return nil, nil
 	}
-	if s.shift == 0 && len(s.calls) == 0 && !bytes.Contains(b, []byte("function_call")) && !bytes.Contains(b, []byte("custom_tool_call")) {
+	if s.shift == 0 && len(s.hidden) == 0 && len(s.calls) == 0 && !bytes.Contains(b, []byte("function_call")) && !bytes.Contains(b, []byte("custom_tool_call")) {
 		return b, nil // text and reasoning: keep the bytes
 	}
 	var out bytes.Buffer
@@ -204,6 +216,14 @@ func (s *toolStream) pipe(b []byte) ([]byte, error) {
 }
 
 func (s *toolStream) emit(out *bytes.Buffer, typ string, data []byte, edits ...memberEdit) error {
+	if len(s.hidden) > 0 {
+		if n := gjson.GetBytes(data, "output_index"); n.Exists() {
+			before, _ := slices.BinarySearch(s.hidden, n.Int())
+			if before > 0 {
+				edits = append(edits, memberEdit{"output_index", strconv.AppendInt(nil, n.Int()-int64(before), 10)})
+			}
+		}
+	}
 	if s.shift != 0 {
 		if n := gjson.GetBytes(data, "sequence_number"); n.Exists() {
 			edits = append(edits, memberEdit{"sequence_number", strconv.AppendInt(nil, n.Int()+s.shift, 10)})
@@ -231,25 +251,58 @@ func (s *toolStream) event(out *bytes.Buffer, ev *Event) error {
 	if key == "" {
 		key = "#" + e.Get("output_index").Raw
 	}
+	// Some providers identify deltas by index only, others by item_id.
+	if c := s.calls[key]; c != nil && c.denied {
+		if typ == "response.output_item.done" {
+			delete(s.calls, key)
+		}
+		s.shift--
+		return nil
+	}
+	if len(s.hidden) > 0 {
+		if index := e.Get("output_index"); index.Exists() {
+			if _, hidden := slices.BinarySearch(s.hidden, index.Int()); hidden {
+				s.shift--
+				return nil
+			}
+		}
+	}
 	switch typ {
 	case "response.output_item.added":
 		item := e.Get("item")
-		fixed, _ := s.m.restoreItem([]byte(item.Raw), false)
+		fixed, drop := s.m.restoreItem([]byte(item.Raw), false, false)
+		if drop {
+			s.calls[key] = &toolStreamCall{denied: true}
+			if index := e.Get("output_index"); index.Exists() {
+				pos, _ := slices.BinarySearch(s.hidden, index.Int())
+				s.hidden = slices.Insert(s.hidden, pos, index.Int())
+			}
+			s.shift--
+			return nil
+		}
 		if fixed == nil {
 			break
 		}
+		if err := s.emit(out, typ, ev.Data, memberEdit{"item", fixed}); err != nil {
+			return err
+		}
 		if item.Get("type").Str == "function_call" {
-			ref, _ := s.m.lookup(item.Get("name").Str)
+			ref, _, _ := s.m.resolve(item)
 			c := &toolStreamCall{ref: ref, id: gjson.GetBytes(fixed, "id").Str}
 			s.calls[key] = c
-			if a := item.Get("arguments").Str; a != "" {
-				// Some upstreams send the first arguments with the item.
-				c.input.feed(a)
+			if a := item.Get("arguments").Str; ref.Kind == toolCustom && a != "" {
+				// The restored added event has an empty input. Emit any decoded
+				// prefix before the first real delta, including its sequence slot.
+				if d := c.input.feed(a); d != "" {
+					c.sent.WriteString(d)
+					s.shift++
+					return s.customEvent(out, c, "response.custom_tool_call_input.delta", ev.Data, "delta", d)
+				}
 			}
 		}
-		return s.emit(out, typ, ev.Data, memberEdit{"item", fixed})
+		return nil
 	case "response.output_item.done":
-		fixed, drop := s.m.restoreItem([]byte(e.Get("item").Raw), true)
+		fixed, drop := s.m.restoreItem([]byte(e.Get("item").Raw), true, false)
 		delete(s.calls, key)
 		if drop {
 			s.shift--
@@ -297,7 +350,7 @@ func (s *toolStream) event(out *bytes.Buffer, ev *Event) error {
 		return nil
 	default:
 		if o := e.Get("response.output"); o.IsArray() && o.Get("0").Exists() {
-			if fixed := s.m.restoreOutput([]byte(o.Raw)); fixed != nil {
+			if fixed := s.m.restoreOutput([]byte(o.Raw), typ == "response.incomplete" || e.Get("response.status").Str == "incomplete"); fixed != nil {
 				resp, err := setMembers([]byte(e.Get("response").Raw), memberEdit{"output", fixed})
 				if err != nil {
 					return err
@@ -306,7 +359,7 @@ func (s *toolStream) event(out *bytes.Buffer, ev *Event) error {
 			}
 		}
 	}
-	if s.shift != 0 {
+	if s.shift != 0 || len(s.hidden) > 0 {
 		return s.emit(out, typ, ev.Data)
 	}
 	out.Write(ev.Raw)
@@ -314,7 +367,7 @@ func (s *toolStream) event(out *bytes.Buffer, ev *Event) error {
 }
 
 func (s *toolStream) customEvent(out *bytes.Buffer, c *toolStreamCall, typ string, data []byte, field, value string) error {
-	edits := []memberEdit{{"type", rawJSON(typ)}, {"item_id", rawJSON(c.id)}, {name: "arguments"}, {name: "name"}, {field, rawJSON(value)}}
+	edits := []memberEdit{{"type", rawJSON(typ)}, {"item_id", rawJSON(c.id)}, {name: "item"}, {name: "arguments"}, {name: "name"}, {field, rawJSON(value)}}
 	return s.emit(out, typ, data, edits...)
 }
 

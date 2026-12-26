@@ -112,7 +112,7 @@ func (a toolActions) needed(body []byte) bool {
 		a.custom && has(`"custom`) ||
 		a.metadata && has(`"client_metadata"`) ||
 		a.cross && has(`"allowed_tools"`) ||
-		(a.dropSearch || a.rejectSearch) && has(`web_search`)
+		(a.dropSearch || a.rejectSearch) && (has(`web_search`) || has(`\u`))
 }
 
 // MayAdaptTools reports whether AdaptTools could change some request between
@@ -148,13 +148,18 @@ func (r toolRef) plain() bool { return r.Kind == toolFunction && r.Namespace == 
 type ToolMap struct {
 	byFlat map[string]toolRef
 	flat   map[toolRef]string
+	// live is keyed by the actual upstream declaration, and keeps the
+	// original namespace (including "functions") until after tool_choice.
+	// Unlike flat, it never includes a name learned solely from history.
+	live       map[toolRef]toolRef
+	restricted bool
 	// local finds the only tool with a local name, for models that call a
 	// namespaced tool without its prefix. "" = ambiguous.
 	local map[string]string
 }
 
 func newToolMap() *ToolMap {
-	return &ToolMap{byFlat: map[string]toolRef{}, flat: map[toolRef]string{}, local: map[string]string{}}
+	return &ToolMap{byFlat: map[string]toolRef{}, flat: map[toolRef]string{}, local: map[string]string{}, live: map[toolRef]toolRef{}}
 }
 
 const maxToolName = 64
@@ -199,7 +204,7 @@ func (m *ToolMap) assign(ref toolRef) string {
 	return name
 }
 
-// history is assign for a call or a tool_choice, which may name a tool that
+// history is assign for a past call, which may name a tool that
 // is no longer declared, or declared as another kind.
 func (m *ToolMap) history(ref toolRef) string {
 	if _, ok := m.byFlat[ref.Name]; ok && ref.plain() {
@@ -213,24 +218,33 @@ func (m *ToolMap) history(ref toolRef) string {
 	return m.assign(ref)
 }
 
-// lookup finds the client's tool behind an upstream call.
-func (m *ToolMap) lookup(name string) (toolRef, bool) {
-	if ref, ok := m.byFlat[name]; ok {
-		return ref, !ref.plain()
+// resolve applies the allow list even to unmodified functions and short
+// aliases. Never reinterpret an explicitly namespaced call as a flat name.
+func (m *ToolMap) resolve(item gjson.Result) (ref toolRef, rewrite, denied bool) {
+	wire := toolRef{Namespace: item.Get("namespace").Str, Name: item.Get("name").Str}
+	if item.Get("type").Str == "custom_tool_call" {
+		wire.Kind = toolCustom
 	}
-	if f := m.local[name]; f != "" {
-		return m.byFlat[f], true
+	if _, exact := m.byFlat[wire.Name]; !exact && wire.Namespace == "" && m.local[wire.Name] != "" {
+		wire.Name = m.local[wire.Name]
 	}
-	return toolRef{}, false
+	ref, ok := m.live[wire]
+	if !ok {
+		return toolRef{}, false, m.restricted
+	}
+	if wire.Namespace == "" {
+		ref.Namespace = namespaceOf(ref.Namespace)
+	}
+	return ref, ref != wire, false
 }
 
 func (m *ToolMap) mapped() bool {
-	for _, ref := range m.byFlat {
-		if !ref.plain() {
+	for wire, ref := range m.live {
+		if ref != wire {
 			return true
 		}
 	}
-	return false
+	return m.restricted
 }
 
 // agentTool is a Responses tool declaration.
@@ -354,8 +368,9 @@ func rawJSON(v any) json.RawMessage {
 	return b
 }
 
-// search removes (or refuses) hosted web search. top is updated so the next
-// step sees the result.
+// search removes (or refuses) hosted web search before any Codex declarations
+// are lifted. Walk only recognized tool containers, never message text,
+// function parameters, or user-defined functions called "web_search".
 func (a *toolAdapter) search(client string, top map[string]json.RawMessage) ([]memberEdit, error) {
 	var found bool
 	var edits []memberEdit
@@ -369,44 +384,84 @@ func (a *toolAdapter) search(client string, top map[string]json.RawMessage) ([]m
 		edits = append(edits, memberEdit{name, v})
 	}
 	removed := map[string]bool{}
-	var list []json.RawMessage
 	left := 0
+	var list []json.RawMessage
 	if !isNull(top["tools"]) && json.Unmarshal(top["tools"], &list) == nil {
-		keep := make([]json.RawMessage, 0, len(list))
-		for _, t := range list {
-			if typ := gjson.GetBytes(t, "type").Str; isWebSearchType(typ) {
-				removed[typ] = true
-				if n := gjson.GetBytes(t, "name").Str; n != "" {
-					removed[n] = true
-				}
-				continue
-			}
-			keep = append(keep, t)
+		keep, changed, err := filterHostedSearch(list, removed, client == OpenAIResponses)
+		if err != nil {
+			return nil, err
 		}
 		left = len(keep)
-		if len(keep) < len(list) {
-			if len(keep) == 0 {
+		if changed {
+			if left == 0 {
 				set("tools", nil)
 			} else {
 				set("tools", rawJSON(keep))
 			}
 		}
 	}
+	if in := top["input"]; client == OpenAIResponses && (bytes.Contains(in, []byte("web_search")) || bytes.Contains(in, []byte(`\u`))) {
+		var input []json.RawMessage
+		if json.Unmarshal(in, &input) == nil {
+			kept := input[:0]
+			changed := false
+			for _, it := range input {
+				switch gjson.GetBytes(it, "type").Str {
+				case "web_search_call", "web_search_call_output":
+					changed = true
+					continue
+				case "additional_tools", "tool_search_output":
+					var container agentTool
+					if err := json.Unmarshal(it, &container); err != nil {
+						return nil, invalid("搜索工具格式错误：%v", err)
+					}
+					tools, filtered, err := filterHostedSearch(container.Tools, removed, true)
+					if err != nil {
+						return nil, err
+					}
+					left += len(tools)
+					if filtered {
+						changed = true
+						it, err = setMembers(it, memberEdit{"tools", rawJSON(tools)})
+						if err != nil {
+							return nil, err
+						}
+					}
+				}
+				kept = append(kept, it)
+			}
+			if changed {
+				set("input", rawJSON(kept))
+			}
+		}
+	}
 	if client == OpenAIChat && !isNull(top["web_search_options"]) {
 		set("web_search_options", nil)
 	}
-	if !found {
-		return nil, nil
-	}
-	if a.rejectSearch {
-		return nil, &ConvertError{Class: ErrUnsupportedParameter, Message: "该渠道不支持联网搜索（渠道的工具兼容设置为拒绝 web_search）", Fields: []string{"tools[].type=web_search"}}
-	}
-	a.is.drop("tools.web_search(dropped:channel_policy)")
 	if tc := top["tool_choice"]; !isNull(tc) {
 		name, required := toolChoiceTarget(tc)
 		typ := gjson.GetBytes(tc, "type").Str
 		required = required || typ == "any"
-		if isWebSearchType(typ) || removed[name] || left == 0 && required {
+		if client == OpenAIResponses && typ == "allowed_tools" {
+			var allowed agentTool
+			if err := json.Unmarshal(tc, &allowed); err != nil {
+				return nil, invalid("tool_choice 格式错误：%v", err)
+			}
+			keep := slices.DeleteFunc(allowed.Tools, func(t json.RawMessage) bool { return isWebSearchType(gjson.GetBytes(t, "type").Str) })
+			if len(keep) != len(allowed.Tools) {
+				// Dropping the last allowed tool must not enable all other tools.
+				if len(keep) == 0 {
+					set("tool_choice", rawJSON("none"))
+					a.m.restricted = true
+				} else {
+					v, err := setMembers(tc, memberEdit{"tools", rawJSON(keep)})
+					if err != nil {
+						return nil, err
+					}
+					set("tool_choice", v)
+				}
+			}
+		} else if isWebSearchType(typ) || (client == Anthropic && removed[name]) || (found && left == 0 && required) {
 			set("tool_choice", nil)
 		}
 	}
@@ -419,7 +474,51 @@ func (a *toolAdapter) search(client string, top map[string]json.RawMessage) ([]m
 			}
 		}
 	}
+	if !found {
+		return nil, nil
+	}
+	if a.rejectSearch {
+		return nil, &ConvertError{Class: ErrUnsupportedParameter, Message: "该渠道不支持联网搜索（渠道的工具兼容设置为拒绝 web_search）", Fields: []string{"tools[].type=web_search"}}
+	}
+	a.is.drop("tools.web_search(dropped:channel_policy)")
 	return edits, nil
+}
+
+func filterHostedSearch(list []json.RawMessage, removed map[string]bool, namespace bool) ([]json.RawMessage, bool, error) {
+	keep := list[:0]
+	changed := false
+	for _, t := range list {
+		typ := gjson.GetBytes(t, "type").Str
+		if isWebSearchType(typ) {
+			changed = true
+			if n := gjson.GetBytes(t, "name").Str; n != "" {
+				removed[n] = true
+			}
+			continue
+		}
+		if namespace && typ == "namespace" {
+			var ns agentTool
+			if err := json.Unmarshal(t, &ns); err != nil {
+				return nil, false, invalid("tools 格式错误：%v", err)
+			}
+			children, filtered, err := filterHostedSearch(ns.Tools, removed, false)
+			if err != nil {
+				return nil, false, err
+			}
+			if filtered {
+				changed = true
+				if len(children) == 0 {
+					continue
+				}
+				t, err = setMembers(t, memberEdit{"tools", rawJSON(children)})
+				if err != nil {
+					return nil, false, err
+				}
+			}
+		}
+		keep = append(keep, t)
+	}
+	return keep, changed, nil
 }
 
 // responses rewrites the tools, the calls in the history and tool_choice.
@@ -441,7 +540,7 @@ func (a *toolAdapter) responses(top map[string]json.RawMessage) ([]memberEdit, e
 	steps := make([]step, len(items))
 	changed, lifted := false, false
 	all := slices.Clone(tools)
-	if a.namespaces {
+	if a.namespaces || a.custom {
 		for i, it := range items {
 			typ := gjson.GetBytes(it, "type").Str
 			if typ != "additional_tools" && typ != "tool_search_output" {
@@ -450,6 +549,25 @@ func (a *toolAdapter) responses(top map[string]json.RawMessage) ([]memberEdit, e
 			var x agentTool
 			if err := json.Unmarshal(it, &x); err != nil {
 				return nil, invalid("input[%d]：%v", i, err)
+			}
+			if !a.namespaces {
+				// Keep compact declarations in place, but adapt custom tools
+				// there just like their history and top-level counterparts.
+				inline := toolAdapter{toolActions: a.toolActions, m: a.m, seen: map[string]string{}, notes: a.notes}
+				for _, decl := range x.Tools {
+					if err := inline.tool(decl, true); err != nil {
+						return nil, err
+					}
+				}
+				if !slices.EqualFunc(x.Tools, inline.tools, func(x, y json.RawMessage) bool { return bytes.Equal(x, y) }) {
+					v, err := setMembers(it, memberEdit{"tools", rawJSON(inline.tools)})
+					if err != nil {
+						return nil, err
+					}
+					items[i] = v
+					changed = true
+				}
+				continue
 			}
 			all = append(all, x.Tools...)
 			if typ == "additional_tools" {
@@ -529,8 +647,8 @@ func (a *toolAdapter) responses(top map[string]json.RawMessage) ([]memberEdit, e
 	return edits, nil
 }
 
-// offer adds a declaration unless the same tool was already offered.
-func (a *toolAdapter) offer(name string, decl json.RawMessage, found bool) {
+// offer records only the declarations that actually reached the upstream.
+func (a *toolAdapter) offer(source toolRef, name string, decl json.RawMessage, found bool) {
 	if prev, ok := a.seen[name]; ok {
 		if prev != string(decl) && !found {
 			a.note("tools.duplicate", safeToolName(name))
@@ -538,6 +656,11 @@ func (a *toolAdapter) offer(name string, decl json.RawMessage, found bool) {
 		return
 	}
 	a.seen[name] = string(decl)
+	wire := toolRef{Name: name}
+	if source.Kind == toolCustom && !a.custom {
+		wire.Kind = toolCustom
+	}
+	a.m.live[wire] = source
 	a.tools = append(a.tools, decl)
 }
 
@@ -550,10 +673,10 @@ func (a *toolAdapter) tool(raw json.RawMessage, found bool) error {
 	}
 	switch {
 	case t.Type == "function":
-		a.offer(t.Name, raw, found)
+		a.offer(toolRef{Name: t.Name}, t.Name, raw, found)
 	case t.Type == "custom" && a.custom:
 		name := a.m.assign(toolRef{Name: t.Name, Kind: toolCustom})
-		a.offer(name, functionTool(name, customDescription(t), customParameters, nil), found)
+		a.offer(toolRef{Name: t.Name, Kind: toolCustom}, name, functionTool(name, customDescription(t), customParameters, nil), found)
 		a.note("tools.custom", safeToolName(t.Name))
 	case t.Type == "tool_search" && a.namespaces && t.Execution == "client":
 		name := a.m.assign(toolRef{Name: "tool_search", Kind: toolSearch})
@@ -561,7 +684,7 @@ func (a *toolAdapter) tool(raw json.RawMessage, found bool) error {
 		if isNull(params) {
 			params = json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"number"}},"required":["query"]}`)
 		}
-		a.offer(name, functionTool(name, t.Description, params, nil), found)
+		a.offer(toolRef{Name: "tool_search", Kind: toolSearch}, name, functionTool(name, t.Description, params, nil), found)
 		a.note("tools.tool_search", "function")
 	case t.Type == "namespace" && a.namespaces:
 		ns := namespaceOf(t.Name)
@@ -579,18 +702,18 @@ func (a *toolAdapter) tool(raw json.RawMessage, found bool) error {
 			switch n.Type {
 			case "function":
 				name := a.m.assign(toolRef{Namespace: ns, Name: n.Name})
-				a.offer(name, functionTool(name, desc, unsealed(n.Parameters), n.Strict), found)
+				a.offer(toolRef{Namespace: t.Name, Name: n.Name}, name, functionTool(name, desc, unsealed(n.Parameters), n.Strict), found)
 			case "custom":
 				name := a.m.assign(toolRef{Namespace: ns, Name: n.Name, Kind: toolCustom})
 				n.Description = desc
 				if a.custom {
-					a.offer(name, functionTool(name, customDescription(n), customParameters, nil), found)
+					a.offer(toolRef{t.Name, n.Name, toolCustom}, name, functionTool(name, customDescription(n), customParameters, nil), found)
 				} else {
 					decl, err := setMembers(inner, memberEdit{"name", rawJSON(name)}, memberEdit{"description", rawJSON(desc)})
 					if err != nil {
 						return err
 					}
-					a.offer(name, decl, found)
+					a.offer(toolRef{t.Name, n.Name, toolCustom}, name, decl, found)
 				}
 			default:
 				a.is.unsupportedField("tools[].tools[].type=" + safeToolName(n.Type))
@@ -601,6 +724,43 @@ func (a *toolAdapter) tool(raw json.RawMessage, found bool) error {
 		if ns != "" {
 			a.note("tools.namespace", fmt.Sprintf("%.64s:%d", safeToolName(ns), len(t.Tools)))
 		}
+	case t.Type == "namespace":
+		// A native Responses provider may understand namespaces but only
+		// support functions inside them. Keep the scope and the local name.
+		changed := false
+		for i, inner := range t.Tools {
+			var child agentTool
+			if err := json.Unmarshal(inner, &child); err != nil {
+				return invalid("tools 格式错误：%v", err)
+			}
+			if child.Type != "function" && child.Type != "custom" {
+				continue
+			}
+			source := toolRef{Namespace: t.Name, Name: child.Name}
+			if child.Type == "custom" {
+				source.Kind = toolCustom
+			}
+			wire := source
+			if source.Kind == toolCustom && a.custom {
+				wire.Kind = toolFunction
+				t.Tools[i] = functionTool(child.Name, customDescription(child), customParameters, nil)
+				a.note("tools.custom", safeToolName(child.Name))
+				changed = true
+			}
+			a.m.live[wire] = source
+		}
+		if changed {
+			var err error
+			raw, err = setMembers(raw, memberEdit{"tools", rawJSON(t.Tools)})
+			if err != nil {
+				return err
+			}
+		}
+		a.tools = append(a.tools, raw)
+	case t.Type == "custom":
+		ref := toolRef{Name: t.Name, Kind: toolCustom}
+		a.m.live[ref] = ref
+		a.tools = append(a.tools, raw)
 	default:
 		a.tools = append(a.tools, raw)
 	}
@@ -709,8 +869,12 @@ func (a *toolAdapter) item(raw json.RawMessage) (json.RawMessage, error) {
 		return setMembers(raw, memberEdit{name: "id"}, memberEdit{name: "namespace"}, memberEdit{name: "encrypted_function_args"}, memberEdit{"name", rawJSON(name)})
 	case "custom_tool_call":
 		if a.custom {
+			args := string(rawJSON(map[string]string{"input": it.Input}))
+			if !a.namespaces && it.Namespace != "" {
+				return rawJSON(map[string]string{"type": "function_call", "call_id": it.CallID, "name": it.Name, "namespace": it.Namespace, "arguments": args}), nil
+			}
 			name := a.m.history(toolRef{Namespace: ns, Name: it.Name, Kind: toolCustom})
-			return call(name, string(rawJSON(map[string]string{"input": it.Input}))), nil
+			return call(name, args), nil
 		}
 		if it.Namespace != "" && a.namespaces {
 			name := a.m.history(toolRef{Namespace: ns, Name: it.Name, Kind: toolCustom})
@@ -770,74 +934,126 @@ func (a *toolAdapter) foundNames(tools []json.RawMessage) []string {
 
 // choice converts tool_choice along with the tools; nil keeps it.
 func (a *toolAdapter) choice(raw json.RawMessage) (json.RawMessage, error) {
+	if a.m.restricted {
+		// Search filtering already removed the last allowed tool.
+		clear(a.m.live)
+		return nil, nil
+	}
 	type target struct {
+		Name      string            `json:"name,omitempty"`
+		Namespace string            `json:"namespace,omitempty"`
 		Type      string            `json:"type"`
-		Name      string            `json:"name"`
-		Namespace string            `json:"namespace"`
-		Mode      string            `json:"mode"`
-		Tools     []json.RawMessage `json:"tools"`
+		Mode      string            `json:"mode,omitempty"`
+		Tools     []json.RawMessage `json:"tools,omitempty"`
 	}
 	var c target
 	if isNull(raw) || json.Unmarshal(raw, &c) != nil {
 		return nil, nil // a string such as "auto"
 	}
-	// names lists the upstream functions a target stands for.
-	names := func(t target) (out []string, ok bool) {
-		ns := namespaceOf(t.Namespace)
-		switch {
-		case t.Type == "function" && (t.Namespace == "" || a.namespaces):
-			return []string{a.m.history(toolRef{Namespace: ns, Name: t.Name})}, true
-		case t.Type == "custom" && a.custom:
-			return []string{a.m.history(toolRef{Namespace: ns, Name: t.Name, Kind: toolCustom})}, true
-		case t.Type == "tool_search" && a.namespaces:
-			return []string{a.m.history(toolRef{Name: "tool_search", Kind: toolSearch})}, true
-		case t.Type == "namespace" && a.namespaces:
-			for ref, flat := range a.m.flat {
-				if ref.Namespace == namespaceOf(t.Name) {
-					out = append(out, flat)
-				}
-			}
-			slices.Sort(out)
-			return out, true
+	// Match original identities before normalizing Codex's "functions"
+	// namespace. Only declared tools may be selected, never history aliases.
+	bySource := make(map[toolRef]toolRef, len(a.m.live))
+	groups := map[string][]toolRef{}
+	for wire, source := range a.m.live {
+		bySource[source] = wire
+		if source.Namespace != "" {
+			groups[source.Namespace] = append(groups[source.Namespace], wire)
 		}
-		return nil, false
+	}
+	match := func(t target) ([]toolRef, bool) {
+		key := toolRef{Namespace: t.Namespace, Name: t.Name}
+		switch t.Type {
+		case "function":
+		case "custom":
+			key.Kind = toolCustom
+		case "tool_search":
+			if !a.namespaces {
+				return nil, false
+			}
+			key = toolRef{Name: "tool_search", Kind: toolSearch}
+		case "namespace":
+			group := groups[t.Name]
+			slices.SortFunc(group, func(x, y toolRef) int { return strings.Compare(x.Name, y.Name) })
+			return group, true
+		default:
+			return nil, false
+		}
+		if wire, ok := bySource[key]; ok {
+			return []toolRef{wire}, true
+		}
+		return nil, true
+	}
+	encode := func(wire toolRef) json.RawMessage {
+		typ := "function"
+		if wire.Kind == toolCustom {
+			typ = "custom"
+		}
+		return rawJSON(target{Type: typ, Name: wire.Name, Namespace: wire.Namespace})
 	}
 	if c.Type != "allowed_tools" {
-		n, ok := names(c)
-		if !ok || len(n) != 1 || c.Type == "function" && c.Namespace == "" {
+		wires, ok := match(c)
+		if !ok || len(wires) != 1 || c.Type == "namespace" && !a.namespaces {
 			return nil, nil
 		}
-		return rawJSON(map[string]string{"type": "function", "name": n[0]}), nil
+		wire := wires[0]
+		if c.Type != "namespace" && a.m.live[wire] == wire {
+			return nil, nil
+		}
+		return encode(wire), nil
 	}
-	allowed := map[string]bool{}
+	if c.Mode != "auto" && c.Mode != "required" {
+		return nil, invalid("不支持的 tool_choice.mode %q", c.Mode)
+	}
+	allowed := map[toolRef]toolRef{}
+	other := map[string]bool{}
 	entries := make([]json.RawMessage, 0, len(c.Tools))
 	for _, e := range c.Tools {
 		var t target
 		if json.Unmarshal(e, &t) != nil {
 			return nil, invalid("tool_choice.tools 格式错误")
 		}
-		n, ok := names(t)
+		wires, ok := match(t)
 		if !ok {
-			allowed["type:"+t.Type] = true
+			other[t.Type] = true
 			entries = append(entries, e)
 			continue
 		}
-		for _, name := range n {
-			allowed[name] = true
-			entries = append(entries, rawJSON(map[string]string{"type": "function", "name": name}))
+		preserveGroup := t.Type == "namespace" && !a.namespaces
+		if preserveGroup && len(wires) > 0 {
+			entries = append(entries, e)
+		}
+		for _, wire := range wires {
+			allowed[wire] = a.m.live[wire]
+			if t.Type != "namespace" && wire == a.m.live[wire] {
+				entries = append(entries, e)
+			} else if !preserveGroup {
+				entries = append(entries, encode(wire))
+			}
 		}
 	}
+	a.m.live, a.m.restricted = allowed, true
 	if !a.cross {
+		if len(entries) == 0 {
+			return rawJSON("none"), nil
+		}
 		return setMembers(raw, memberEdit{"tools", rawJSON(entries)})
 	}
 	// Other protocols have no allow list: offer the allowed tools only.
-	if c.Mode != "auto" && c.Mode != "required" {
-		return nil, invalid("不支持的 tool_choice.mode %q", c.Mode)
-	}
 	a.tools = slices.DeleteFunc(a.tools, func(t json.RawMessage) bool {
 		typ := gjson.GetBytes(t, "type").Str
-		return !allowed[gjson.GetBytes(t, "name").Str] && (typ == "function" || !allowed["type:"+typ])
+		if typ != "function" && typ != "custom" {
+			return !other[typ]
+		}
+		wire := toolRef{Name: gjson.GetBytes(t, "name").Str}
+		if typ == "custom" {
+			wire.Kind = toolCustom
+		}
+		_, ok := allowed[wire]
+		return !ok
 	})
 	a.is.drop("tool_choice(allowed_tools->tools)")
+	if len(a.tools) == 0 {
+		return rawJSON("none"), nil
+	}
 	return rawJSON(c.Mode), nil
 }
