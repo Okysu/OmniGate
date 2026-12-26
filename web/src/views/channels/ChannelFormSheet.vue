@@ -29,6 +29,7 @@ import { useAuthStore } from '@/stores/auth'
 import DiscoverModelsDialog from './DiscoverModelsDialog.vue'
 import { emptyPluginForm, pluginPayload, validatePluginForm } from './pluginForm'
 import PluginSection from './PluginSection.vue'
+import ToolCompatSection from './ToolCompatSection.vue'
 
 const props = defineProps<{
   /** Channel being edited; null = create. */
@@ -81,7 +82,7 @@ function tabOf(key: string): Tab | null {
     return 'models'
   if (['priority', 'weight', 'alerts', 'alerts.balanceBelow'].includes(key))
     return 'routing'
-  if (['config.headers', 'config.timeoutSeconds', 'config.maxTokensField', 'config.authHeader'].includes(key))
+  if (['config.headers', 'config.timeoutSeconds', 'config.maxTokensField', 'config.authHeader'].includes(key) || key.startsWith('config.toolCompat'))
     return 'advanced'
   if (key === 'scope' || key.startsWith('sharedWith'))
     return 'sharing'
@@ -248,7 +249,7 @@ const otherErrors = computed(() => {
     const m = /^(pluginConfig|secrets)\.(.+)$/.exec(k)
     return m !== null && Object.prototype.hasOwnProperty.call(schemaProps, m[2]!)
   }
-  return Object.entries(errors.value).filter(([k]) => !known.has(k) && !inline(k))
+  return Object.entries(errors.value).filter(([k]) => !known.has(k) && !k.startsWith('config.toolCompat.') && !inline(k))
 })
 
 /** Opens the first section with an error and brings the message (or the conflict banner) into view. */
@@ -593,6 +594,10 @@ function setScope(v: unknown) {
                 </Select>
               </SettingRow>
             </SettingGroup>
+            <ToolCompatSection
+              v-model:policy="form.toolPolicy" v-model:overrides="form.toolOverrides"
+              :models="form.models.map(m => m.model.trim()).filter(Boolean)" :errors="errors"
+            />
             <SettingGroup title="请求">
               <SettingRow label="响应头超时" for="ch-timeout" :error="errors['config.timeoutSeconds']" description="等待上游响应头的时间，不限制流式响应的总时长。0 = 默认 60 秒，-1 = 不限制；画图、大文件上传等要很久才返回的渠道可设为不限制。">
                 <UnitInput id="ch-timeout" v-model.number="form.timeoutSeconds" type="number" min="-1" step="1" suffix="秒" :aria-invalid="!!errors['config.timeoutSeconds']" />

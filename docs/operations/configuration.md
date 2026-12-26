@@ -568,6 +568,7 @@ gateway.example.com {
 | `maxTokensField` | `max_tokens` | 仅 `openai` 渠道：Anthropic 请求（如 Claude Code）或 Responses 请求被转换为 Chat Completions 时，输出上限写入哪个字段。o 系列等较新的 OpenAI 模型拒绝 `max_tokens`，此时设为 `max_completion_tokens`。同协议直通、以及发往 Responses 上游（使用 `max_output_tokens`）的请求不受影响。 |
 | `timeoutSeconds` | `0`（= 60 秒） | 等待上游**响应头**的超时，范围 0–600 秒。不限制流式响应的总时长（流式在上游 5 分钟无数据时中止）。推理模型首包较慢时可适当调大。 |
 | `headers` | 无 | 附加到每个上游请求的自定义请求头，最多 20 个。名称只能包含字母、数字、`-`、`_`（最长 64），值不能含换行。**禁止**设置 `Authorization`、`x-api-key`（认证头由网关根据 API Key 生成）以及 `Host`、`Content-Length`、`Content-Type`、`Accept-Encoding`、`Connection`、`Transfer-Encoding`、`Cookie`、`TE`、`Upgrade`、`Keep-Alive`、`Proxy-Authorization`、`Proxy-Connection`（不区分大小写）。典型用途：OpenRouter 的 `HTTP-Referer` / `X-Title`、某些代理服务要求的组织 / 项目头。 |
+| `toolCompat` | 自动 | Codex 等 Agent 的命名空间、自定义工具、联网搜索和客户端元数据如何发往上游，可按模型单独设置。默认跨协议时自动转换并在响应中还原，原生 Responses 直通。见 [tool-compat.md](../contracts/tool-compat.md)。 |
 
 `config` 在修改时整体替换（未提交的字段回到默认值）。
 
@@ -1358,6 +1359,10 @@ claude
 - 让 Claude Code 使用 OpenAI 兼容渠道时（协议转换；只支持 Responses 的模型在映射中设 `upstreamProtocol: "responses"` 即可），建议把该 Key 的兼容模式设为 `lenient`：`cache_control`、`context_management`、历史 `thinking` 块等提示类字段
   无论如何都会被丢弃，而 Anthropic 专有的服务端工具等无法转换的字段在 `strict` 下会导致 400。目标渠道是 o 系列等模型时记得设置 `maxTokensField=max_completion_tokens`。
 - 反向代理必须对 `/v1` 关闭缓冲（见第 7 节），否则 Claude Code 会长时间无输出。
+
+**Codex**：把 `wire_api` 设为 `responses`，`base_url` 设为 `PUBLIC_URL/v1`。命名空间工具、`apply_patch` 等自定义工具在任何兼容模式下都会自动转换并还原。
+Codex 启用联网搜索、而上游协议不支持时，`strict` 的 Key 会得到 400；把 Key 设为 `lenient`，或把渠道的“工具兼容 → 联网搜索”设为“移除后继续”。
+请求日志的“协议转换”会列出转换、降级和丢弃了什么。
 
 ### 12.4 curl
 

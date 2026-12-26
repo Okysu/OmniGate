@@ -269,6 +269,15 @@ func (r *Runtime) anthropicAuth() (apiKey, bearer bool) {
 	return true, true
 }
 
+// ToolPolicy is the agent tool policy for a logical model.
+func (r *Runtime) ToolPolicy(model string) protocol.ToolPolicy {
+	t := r.Config.ToolCompat
+	if t == nil {
+		return protocol.ToolPolicy{}
+	}
+	return t.ToolPolicy.Override(t.Models[model])
+}
+
 // MaxTokensField for converted requests to openai channels.
 func (r *Runtime) MaxTokensField() string {
 	if r.Config.MaxTokensField != "" {

@@ -96,16 +96,19 @@ func (g *Gateway) attemptCustom(w http.ResponseWriter, r *http.Request, st *reqS
 
 	// Client request → Chat Completions (CanonicalRequest).
 	var chatBody []byte
-	var err error
-	if st.dialect == protocol.OpenAIChat {
-		chatBody, err = protocol.RewriteForPassthrough(protocol.OpenAIChat, st.body, upstreamModel, st.info.Stream)
-	} else {
-		chatBody, st.warnings, err = protocol.ConvertRequest(st.dialect, protocol.OpenAIChat, st.body, upstreamModel, "max_tokens", st.compat)
+	in, warnings, err := st.adaptTools(rt, protocol.OpenAIChat)
+	if err == nil && st.dialect == protocol.OpenAIChat {
+		chatBody, err = protocol.RewriteForPassthrough(protocol.OpenAIChat, in, upstreamModel, st.info.Stream)
+	} else if err == nil {
+		var more []string
+		chatBody, more, err = protocol.ConvertRequest(st.dialect, protocol.OpenAIChat, in, upstreamModel, "max_tokens", st.compat)
+		warnings = append(warnings, more...)
 	}
 	if err != nil {
 		g.reg.Breaker.Release(target)
 		return convertError(err), ""
 	}
+	st.setWarnings(warnings)
 
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
@@ -235,6 +238,7 @@ func (g *Gateway) customUnary(ctx context.Context, w http.ResponseWriter, r *htt
 		if final, _, err = protocol.ConvertResponse(st.dialect, protocol.OpenAIChat, chat, st.info.Model); err != nil {
 			return fail(pluginError(err), routing.RetryServerError, true)
 		}
+		final = st.tools.Restore(final)
 	}
 	if !hasUsage {
 		// Billing uses reported usage only (ADR-0006): no estimate.
@@ -255,6 +259,7 @@ func (g *Gateway) customStream(ctx context.Context, w http.ResponseWriter, r *ht
 	if err != nil {
 		return fail(protocol.NewError(protocol.ErrInternal, err.Error()), "", false)
 	}
+	cs.RestoreTools(st.tools)
 	flusher, _ := w.(http.Flusher)
 	idle := time.AfterFunc(g.opts.StreamIdle, func() { resp.Body.Close() })
 	defer idle.Stop()

@@ -637,6 +637,8 @@ type reqState struct {
 	entry                               *requestlog.Entry
 	written                             bool
 	warnings                            []string
+	// tools restores the client's agent tools in this attempt's response.
+	tools *protocol.ToolMap
 	// subscription covering this request (wallet is skipped when set)
 	subscription *uuid.UUID
 	// reserved is set once balance was reserved for the request.
@@ -1451,15 +1453,47 @@ func convertError(err error) *protocol.GatewayError {
 
 // buildBody produces the upstream request body for rt.
 func (st *reqState) buildBody(rt *channel.Runtime, upDialect, upstreamModel string) ([]byte, []string, error) {
-	if upDialect == st.dialect {
-		b, err := protocol.RewriteForPassthrough(st.dialect, st.body, upstreamModel, st.info.Stream)
-		return b, nil, err
+	in, adapted, err := st.adaptTools(rt, upDialect)
+	if err != nil {
+		return nil, nil, err
 	}
-	b, warnings, err := protocol.ConvertRequest(st.dialect, upDialect, st.body, upstreamModel, rt.MaxTokensField(), st.compat)
+	if upDialect == st.dialect {
+		b, err := protocol.RewriteForPassthrough(st.dialect, in, upstreamModel, st.info.Stream)
+		return b, adapted, err
+	}
+	b, warnings, err := protocol.ConvertRequest(st.dialect, upDialect, in, upstreamModel, rt.MaxTokensField(), st.compat)
 	if err == nil && st.autoCache(rt, upDialect) {
 		b = protocol.AddCacheControl(b)
 	}
-	return b, warnings, err
+	return b, append(adapted, warnings...), err
+}
+
+// toolPolicy is the agent tool policy of rt for this request.
+func (st *reqState) toolPolicy(rt *channel.Runtime) protocol.ToolPolicy {
+	if st.job != nil {
+		if st.job.Tools != nil {
+			return *st.job.Tools
+		}
+		return protocol.ToolPolicy{}
+	}
+	return rt.ToolPolicy(st.info.Model)
+}
+
+// adaptTools rewrites the client's agent tools for an upstream speaking
+// upDialect and remembers how to restore them in the response.
+func (st *reqState) adaptTools(rt *channel.Runtime, upDialect string) (body []byte, warnings []string, err error) {
+	body, st.tools, warnings, err = protocol.AdaptTools(st.dialect, upDialect, st.body, st.toolPolicy(rt), st.compat)
+	return body, warnings, err
+}
+
+// setWarnings records what the conversion changed, for the response header
+// and the request log.
+func (st *reqState) setWarnings(warnings []string) {
+	st.warnings, st.entry.CompatWarnings = warnings, nil
+	if len(warnings) > 0 {
+		w := strings.Join(warnings, ",")
+		st.entry.CompatWarnings = &w
+	}
 }
 
 // autoCache reports whether the channel wants prompt cache breakpoints added
@@ -1472,6 +1506,7 @@ func (st *reqState) autoCache(rt *channel.Runtime, upDialect string) bool {
 // its retry class (routing.Retry*; "" = another channel must not be tried).
 func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, rt *channel.Runtime, tier channel.Tier) (*protocol.GatewayError, string) {
 	st.sentEffort, st.nextEffort = "", ""
+	st.tools = nil
 	st.hosting = rt.HostingFor(st.info.Model)
 	delegate := st.edge != nil && st.info.Model == st.entry.Model && st.edge.local(rt, tier)
 	// A transform runs once on Master with the full client body. Older
@@ -1487,12 +1522,18 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	if delegate && prepare && !st.edge.meta.AcceptPrepared {
 		delegate = false
 	}
-	if st.edge != nil && (!delegate || prepare) {
+	// Older workers cannot restore converted tools. Only the full body tells
+	// whether this request has any.
+	inspect := delegate && !st.edge.meta.ToolsV1 && protocol.MayAdaptTools(st.dialect, rt.Dialect(st.dialect, st.info.Model), st.toolPolicy(rt))
+	if st.edge != nil && (!delegate || prepare || inspect) {
 		if _, err := st.fullBody(); err != nil {
 			g.reg.Breaker.Release(channel.Target{Channel: rt.ID, Model: st.info.Model})
 			st.entry.Attempts = append(st.entry.Attempts, requestlog.Attempt{ChannelID: rt.ID, ChannelName: rt.Name, StatusCode: 502})
 			return edgeFailure(), ""
 		}
+	}
+	if inspect && protocol.NeedsToolCompat(st.dialect, rt.Dialect(st.dialect, st.info.Model), st.body, st.toolPolicy(rt)) {
+		delegate = false
 	}
 	if rt.Plugin != nil && rt.Plugin.CustomProtocol() {
 		return g.attemptCustom(w, r, st, rt, tier) // custom.go
@@ -1537,6 +1578,10 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 	if st.job != nil && st.job.Prepared {
 		// Already converted, adjusted for retry and transformed by Master.
 		body = st.job.Body
+		if _, _, err := st.adaptTools(rt, upDialect); err != nil {
+			g.reg.Breaker.Release(target)
+			return convertError(err), ""
+		}
 	} else if st.multipart == nil && (!delegate || prepare) {
 		var warnings []string
 		var err error
@@ -1561,12 +1606,7 @@ func (g *Gateway) attempt(w http.ResponseWriter, r *http.Request, st *reqState, 
 			}
 			warnings = append(warnings, "upstream_rejected_effort("+original+"->"+st.retryEffort+")")
 		}
-		st.warnings = warnings
-		st.entry.CompatWarnings = nil
-		if len(warnings) > 0 {
-			w := strings.Join(warnings, ",")
-			st.entry.CompatWarnings = &w
-		}
+		st.setWarnings(warnings)
 		k := st.affinity.PromptCacheKey()
 		if st.job != nil {
 			k = st.job.CacheKey
@@ -1870,6 +1910,7 @@ func (g *Gateway) unary(w http.ResponseWriter, st *reqState, rt *channel.Runtime
 	if err != nil {
 		return fail(protocol.NewError(protocol.ErrUpstreamInvalid, "upstream returned a malformed response"), routing.RetryServerError, true)
 	}
+	out = st.tools.Restore(out)
 	g.reg.Breaker.Success(channel.Target{Channel: rt.ID, Model: st.info.Model})
 	g.writeHeaders(w, st, "application/json")
 	if _, writeErr := w.Write(out); writeErr == nil && st.controlResponse != nil {
@@ -1909,6 +1950,7 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 	if err != nil {
 		return fail(protocol.NewError(protocol.ErrInternal, err.Error()), "", false)
 	}
+	proc = st.tools.Stream(proc)
 	flusher, _ := w.(http.Flusher)
 
 	// Abort if the upstream goes silent for StreamIdle.

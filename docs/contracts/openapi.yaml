@@ -9071,6 +9071,37 @@ components:
           type: string
           enum: [auto, x-api-key, bearer, both]
           description: 仅 anthropic 渠道：密钥放在哪个请求头。auto（默认）= 发往 Anthropic 官方只用 x-api-key，发往第三方同时发送 x-api-key 与 Authorization Bearer
+        toolCompat:
+          description: Agent 工具兼容设置（`tool-compat.md`）；全部自动时省略
+          allOf:
+            - $ref: "#/components/schemas/ToolPolicy"
+            - type: object
+              properties:
+                models:
+                  type: object
+                  description: 按逻辑模型名覆盖；渠道没有的模型在保存时忽略
+                  additionalProperties:
+                    $ref: "#/components/schemas/ToolPolicy"
+
+    ToolPolicy:
+      type: object
+      description: 省略的字段为自动（在 models 中为沿用渠道设置）
+      properties:
+        mode:
+          type: string
+          enum: [auto, "off"]
+        namespaces:
+          type: string
+          enum: [auto, expand, "off"]
+        customTools:
+          type: string
+          enum: [auto, expand, "off"]
+        webSearch:
+          type: string
+          enum: [auto, drop, reject]
+        clientMetadata:
+          type: string
+          enum: [auto, drop, "off"]
 
     SecretInfo:
       type: object
@@ -11046,7 +11077,7 @@ components:
           $ref: "#/components/schemas/LogClient"
         compatWarnings:
           type: [string, "null"]
-          description: 协议转换时丢弃或无法转换的字段（逗号分隔，同响应头 X-OmniGate-Compat-Warnings）；没有时为 null
+          description: 协议转换时转换、降级或丢弃的内容（逗号分隔，同响应头 X-OmniGate-Compat-Warnings；代码见 `tool-compat.md` §4）；没有时为 null
 
     RequestLogList:
       allOf:

@@ -228,6 +228,7 @@ func (w *worker) ServeHTTP(dst http.ResponseWriter, r *http.Request) {
 	hints, key := uploadHint(conn, r, info.Model)
 	meta.BodyFollows = len(body) <= 4<<20 && hints.wants(key)
 	meta.AcceptPrepared = true
+	meta.ToolsV1 = true
 	sentAt := time.Now()
 	meta.Elapsed = sentAt.Sub(started)
 	if sendEdge(ctx, conn, meta) != nil || (meta.BodyFollows && sendUpload(ctx, conn, body, compressed) != nil) {

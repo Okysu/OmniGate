@@ -36,6 +36,7 @@ import PriceTierLogBadge from '@/components/pricing/PriceTierLogBadge.vue'
 import { tierLabel } from '@/lib/priceTiers'
 import { ERROR_CLASS_HINTS, INBOUND_LABELS } from '@/lib/labels'
 import { isOutcome, OUTCOME_CLASSES, OUTCOME_HINTS, OUTCOME_LABELS } from '@/lib/affinity'
+import { COMPAT_KIND_HINTS, COMPAT_KIND_LABELS, compatGroups } from '@/lib/toolCompat'
 import { isAbortError, queryInt, queryStr } from '@/lib/query'
 import { useAuthStore } from '@/stores/auth'
 
@@ -640,10 +641,13 @@ function toggleColumn(id: ColumnId) {
                           <dt class="text-muted-foreground">
                             协议转换
                           </dt>
-                          <dd data-testid="compat-warnings-detail" class="flex flex-wrap gap-1">
-                            <Badge v-for="(warning, index) in l.compatWarnings.split(',')" :key="index" variant="secondary" class="max-w-full font-mono break-all whitespace-normal">
-                              {{ warning.trim() }}
-                            </Badge>
+                          <dd data-testid="compat-warnings-detail" class="space-y-1">
+                            <div v-for="g in compatGroups(l.compatWarnings)" :key="g.kind" class="flex flex-wrap items-baseline gap-1">
+                              <span class="text-muted-foreground shrink-0 text-xs" :title="COMPAT_KIND_HINTS[g.kind]">{{ COMPAT_KIND_LABELS[g.kind] }}</span>
+                              <Badge v-for="n in g.items" :key="n.code" variant="secondary" class="max-w-full break-all whitespace-normal" :title="n.code">
+                                {{ n.text }}
+                              </Badge>
+                            </div>
                           </dd>
                         </template>
                         <template v-if="l.errorClass || l.errorMessage">

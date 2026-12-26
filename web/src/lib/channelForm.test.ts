@@ -195,3 +195,11 @@ describe('Completions support (phase14)', () => {
     expect(buildChannelPayload(a).config).toEqual({})
   })
 })
+
+it('sends tool compatibility only when it was changed', () => {
+  expect(buildChannelPayload(formFromChannel(channel), channel).config?.toolCompat).toBeUndefined()
+  const model = channel.models![0]!.model
+  const toolCompat = { webSearch: 'drop' as const, models: { [model]: { webSearch: 'auto' as const } } }
+  const f = formFromChannel({ ...channel, config: { toolCompat } })
+  expect(buildChannelPayload(f, channel).config?.toolCompat).toEqual(toolCompat)
+})

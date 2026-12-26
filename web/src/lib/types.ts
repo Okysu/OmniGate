@@ -308,6 +308,22 @@ export interface ChannelConfig {
   alwaysOn?: boolean
   /** Anthropic channels: how the key is sent (absent = auto). */
   authHeader?: AnthropicAuthHeader
+  /** How agent tools reach the upstream (absent = automatic). */
+  toolCompat?: ToolCompat
+}
+
+/** Absent fields are automatic (channel) or inherited (model override). */
+export interface ToolPolicy {
+  mode?: 'auto' | 'off'
+  namespaces?: 'auto' | 'expand' | 'off'
+  customTools?: 'auto' | 'expand' | 'off'
+  webSearch?: 'auto' | 'drop' | 'reject'
+  clientMetadata?: 'auto' | 'drop' | 'off'
+}
+
+export interface ToolCompat extends ToolPolicy {
+  /** Overrides by logical model name. */
+  models?: Record<string, ToolPolicy>
 }
 
 /** auto = x-api-key to Anthropic itself, both headers to third parties. */

@@ -1,6 +1,8 @@
 // Pure helpers for the channel create / edit form.
-import type { AnthropicAuthHeader, Channel, ChannelInput, ChannelScope, ChannelType, EnabledStatus, MaxTokensField, ModelMapping, SharedWith } from './types'
+import type { ToolOverrideRow } from './toolCompat'
+import type { AnthropicAuthHeader, Channel, ChannelInput, ChannelScope, ChannelType, EnabledStatus, MaxTokensField, ModelMapping, SharedWith, ToolPolicy } from './types'
 import { fromNano, isValidAmount, toNano } from './money'
+import { buildToolCompat, overrideRows, toolPolicyOf } from './toolCompat'
 
 export interface HeaderRow {
   key: string
@@ -32,6 +34,8 @@ export interface ChannelFormState {
   /** Anthropic channels: how the key is sent. */
   authHeader: AnthropicAuthHeader
   maxTokensField: MaxTokensField
+  toolPolicy: ToolPolicy
+  toolOverrides: ToolOverrideRow[]
   scope: ChannelScope
   /** phase8 §1.2: user ids and group ids. */
   sharedWith: SharedWith
@@ -60,6 +64,8 @@ export function emptyChannelForm(): ChannelFormState {
     alwaysOn: false,
     authHeader: 'auto',
     maxTokensField: 'max_tokens',
+    toolPolicy: {},
+    toolOverrides: [],
     scope: 'private',
     sharedWith: { users: [], groups: [] },
     balanceBelow: '',
@@ -119,6 +125,8 @@ export function formFromChannel(c: Channel): ChannelFormState {
     alwaysOn: c.config.alwaysOn ?? false,
     authHeader: c.config.authHeader ?? 'auto',
     maxTokensField: c.config.maxTokensField ?? 'max_tokens',
+    toolPolicy: toolPolicyOf(c.config.toolCompat),
+    toolOverrides: overrideRows(c.config.toolCompat),
     scope: c.scope,
     sharedWith: normalizeSharedWith(c.sharedWith),
     balanceBelow: c.alerts?.balanceBelow ?? '',
@@ -180,6 +188,9 @@ export function buildChannelPayload(form: ChannelFormState, original?: Channel):
     config.autoCacheControl = true
   if (form.alwaysOn)
     config.alwaysOn = true
+  const toolCompat = buildToolCompat(form.toolPolicy, form.toolOverrides, models.map(m => m.model))
+  if (toolCompat)
+    config.toolCompat = toolCompat
 
   const body: ChannelInput = {
     name: form.name.trim(),

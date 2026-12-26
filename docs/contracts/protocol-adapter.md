@@ -173,6 +173,8 @@ Responses 转换的取舍：`previous_response_id`（依赖上游会话状态）
 | 提示类（只影响缓存/延迟，或历史中无法还原） | `cache_control`、无法交给目标上游的历史推理（见下）、`service_tier`、未识别为支持严格工具的 Messages 上游的 `tools[].function.strict` | 丢弃 + 告警头 | 丢弃 + 告警头 |
 | 无法转换 | `top_k`、`seed`、`logprobs:true`、`n>1`、服务端工具、文档块 | **400 unsupported_parameter** | 丢弃 + 告警头 |
 
+Agent 专有的命名空间、自定义工具和 `client_metadata` 在转换前改写、在响应中还原，见 [tool-compat.md](tool-compat.md)。
+
 **思考（reasoning）映射**：
 
 | 方向 | 规则 |

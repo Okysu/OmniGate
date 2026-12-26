@@ -1089,6 +1089,7 @@ func (s *chatToResponsesStream) Process(ev *Event) ([]byte, error) {
 					if id == "" {
 						id = "call_" + randomID()
 					}
+					s.closeItem(&buf) // the previous call reads the last entry of s.calls
 					s.calls = append(s.calls, ChatToolCall{ID: id, Type: "function", Function: ChatToolCallFunc{Name: tc.Function.Name}})
 					item := map[string]any{"type": "function_call", "id": "fc_" + randomID(), "call_id": id, "name": tc.Function.Name, "arguments": "", "status": "in_progress"}
 					s.openItem(&buf, "function_call", item)

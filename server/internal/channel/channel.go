@@ -67,6 +67,46 @@ type Config struct {
 	// upstreams expect one or the other — Claude Code's ANTHROPIC_API_KEY vs
 	// ANTHROPIC_AUTH_TOKEN); "x-api-key", "bearer" or "both" force one.
 	AuthHeader string `json:"authHeader,omitempty"`
+	// ToolCompat adjusts how agent tools reach the upstream (tool-compat.md);
+	// nil = automatic.
+	ToolCompat *ToolCompat `json:"toolCompat,omitempty"`
+}
+
+// ToolCompat is a channel's tool policy with per-model overrides, keyed by
+// logical model name.
+type ToolCompat struct {
+	protocol.ToolPolicy
+	Models map[string]protocol.ToolPolicy `json:"models,omitempty"`
+}
+
+// normalize returns t without automatic values and without overrides of
+// models the channel does not serve; nil when nothing is left. field names
+// the first invalid field.
+func (t *ToolCompat) normalize(models []ModelMap) (out *ToolCompat, field string) {
+	if t == nil {
+		return nil, ""
+	}
+	if f := t.ToolPolicy.Validate(); f != "" {
+		return nil, f
+	}
+	c := ToolCompat{ToolPolicy: t.ToolPolicy.Explicit()}
+	for _, m := range models {
+		p, ok := t.Models[m.Model]
+		if !ok || p == (protocol.ToolPolicy{}) {
+			continue
+		}
+		if f := p.Validate(); f != "" {
+			return nil, "models"
+		}
+		if c.Models == nil {
+			c.Models = map[string]protocol.ToolPolicy{}
+		}
+		c.Models[m.Model] = p
+	}
+	if c.ToolPolicy == (protocol.ToolPolicy{}) && c.Models == nil {
+		return nil, ""
+	}
+	return &c, ""
 }
 
 // Anthropic credential modes (Config.AuthHeader).
@@ -449,6 +489,11 @@ func (in *Input) apply(c *Channel, create bool) error {
 			details["config.authHeader"] = "只能是 auto、x-api-key、bearer 或 both"
 		}
 		c.Config = cfg
+	}
+	if tc, field := c.Config.ToolCompat.normalize(c.Models); field != "" {
+		details["config.toolCompat."+field] = "工具兼容设置的取值无效"
+	} else {
+		c.Config.ToolCompat = tc
 	}
 	if c.Scope != authz.ScopePrivate {
 		c.Config.EdgeEnabled = false
