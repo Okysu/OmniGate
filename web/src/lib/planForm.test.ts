@@ -34,6 +34,44 @@ const plan: Plan = {
 }
 
 describe('plan form ↔ payload', () => {
+  it('limits weekly advances to a single shared weekly charge window', () => {
+    const f = formFromPlan({ ...plan, allowWeeklyFlex: true })
+    expect(validatePlanForm(f).allowWeeklyFlex).toBeTruthy()
+    f.stackable = false
+    f.rules = [{ ...f.rules[0]!, meter: 'charge', durationN: 168, durationUnit: 'h' }]
+    expect(validatePlanForm(f).allowWeeklyFlex).toBeUndefined()
+    expect(buildPlanPayload(f)).toMatchObject({ allowWeeklyFlex: true, weeklyFlexBps: 2000, weeklyFlexCooldownDays: 30 })
+    f.rules[0]!.windowKind = 'flow'
+    expect(validatePlanForm(f).allowWeeklyFlex).toBeTruthy()
+  })
+
+  it('edits per-plan percentages in hundredths and preserves saved values when disabled', () => {
+    const f = formFromPlan({ ...plan, allowWeeklyFlex: true, weeklyFlexBps: 2027, weeklyFlexCooldownDays: 15 })
+    expect(f.weeklyFlexPercent).toBe(20.27)
+    expect(f.weeklyFlexCooldownDays).toBe(15)
+    expect(buildPlanPayload(f)).toMatchObject({ weeklyFlexBps: 2027, weeklyFlexCooldownDays: 15 })
+    f.weeklyFlexPercent = '0.29'
+    f.weeklyFlexCooldownDays = '7'
+    expect(buildPlanPayload(f)).toMatchObject({ weeklyFlexBps: 29, weeklyFlexCooldownDays: 7 })
+    f.allowWeeklyFlex = false
+    expect(buildPlanPayload(f)).not.toHaveProperty('weeklyFlexBps')
+    expect(buildPlanPayload(f)).not.toHaveProperty('weeklyFlexCooldownDays')
+    expect(emptyPlanForm()).toMatchObject({ weeklyFlexPercent: 20, weeklyFlexCooldownDays: 30 })
+  })
+
+  it('rejects invalid percentages and cooldowns on enabled plans only', () => {
+    const f = formFromPlan({ ...plan, allowWeeklyFlex: true })
+    for (const weeklyFlexPercent of ['', -1, 0, '1.001', 100, 101, '0x5'])
+      expect(validatePlanForm({ ...f, weeklyFlexPercent }).weeklyFlexBps).toBeTruthy()
+    for (const weeklyFlexCooldownDays of ['', 0, -1, 1.5, 367])
+      expect(validatePlanForm({ ...f, weeklyFlexCooldownDays }).weeklyFlexCooldownDays).toBeTruthy()
+    for (const weeklyFlexPercent of [0.01, 99.99, '20.27'])
+      expect(validatePlanForm({ ...f, weeklyFlexPercent }).weeklyFlexBps).toBeUndefined()
+    for (const weeklyFlexCooldownDays of [1, 366])
+      expect(validatePlanForm({ ...f, weeklyFlexCooldownDays }).weeklyFlexCooldownDays).toBeUndefined()
+    expect(validatePlanForm({ ...f, allowWeeklyFlex: false, weeklyFlexPercent: '' }).weeklyFlexBps).toBeUndefined()
+  })
+
   it('round-trips a plan', () => {
     const body = buildPlanPayload(formFromPlan(plan))
     expect(body).toEqual({
@@ -45,6 +83,7 @@ describe('plan form ↔ payload', () => {
       duration: '30d',
       models: ['gpt-x'],
       rules: plan.rules,
+      allowWeeklyFlex: false,
       allowFinishDepleted: true,
       stackable: true,
       group: '',

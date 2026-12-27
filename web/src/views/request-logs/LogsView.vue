@@ -77,8 +77,12 @@ function effortSummary(a?: FallbackAttempt) {
   return `${effortLabel(a.requestedEffort)} → ${effortLabel(a.upstreamEffort)}`
 }
 
-/** Served by a fallback model of a route rule (Round 5 `servedModel`). */
-function isFallback(l: RequestLog): l is RequestLog & { servedModel: string } {
+/** A personal route or a fallback selected another logical model. */
+function classificationParent(l: RequestLog) {
+  const prefix = '/internal/model-routes/classify/'
+  return l.path?.startsWith(prefix) ? l.path.slice(prefix.length) : ''
+}
+function isRouted(l: RequestLog): l is RequestLog & { servedModel: string } {
   return typeof l.servedModel === 'string' && l.servedModel !== '' && l.servedModel !== l.model
 }
 
@@ -314,13 +318,16 @@ function toggleColumn(id: ColumnId) {
                       推理 {{ effortSummary(l.fallbackPath?.at(-1)) }}
                     </span>
                     <Badge
-                      v-if="isFallback(l)"
+                      v-if="isRouted(l)"
                       variant="outline"
                       class="mt-0.5 h-4 max-w-48 border-violet-500/50 px-1 font-sans text-[10px] text-violet-700 dark:text-violet-400"
-                      :title="`请求的模型 ${l.model} 的渠道均失败，改用回退模型 ${l.servedModel} 提供服务（按 ${l.servedModel} 计价）`"
+                      :title="`请求 ${l.model}，实际由 ${l.servedModel} 提供服务并计价`"
                       data-testid="served-model"
                     >
-                      <span class="truncate">回退 → {{ l.servedModel }}</span>
+                      <span class="truncate">实际 → {{ l.servedModel }}</span>
+                    </Badge>
+                    <Badge v-if="classificationParent(l)" variant="secondary" class="mt-0.5 font-sans text-[10px]" title="模型路由的独立判定请求，按实际用量计费">
+                      LLM 分类
                     </Badge>
                   </TableCell>
                   <TableCell v-if="selected.has('channel')">
@@ -469,6 +476,15 @@ function toggleColumn(id: ColumnId) {
                           {{ l.requestId }}
                           <CopyButton :value="l.requestId" label="复制请求 ID" />
                         </dd>
+                        <template v-if="classificationParent(l)">
+                          <dt class="text-muted-foreground">
+                            所属请求
+                          </dt>
+                          <dd class="flex items-center gap-1 font-mono break-all">
+                            {{ classificationParent(l) }}
+                            <CopyButton :value="classificationParent(l)" label="复制所属请求 ID" />
+                          </dd>
+                        </template>
                         <dt class="text-muted-foreground">
                           API Key
                         </dt>
@@ -486,7 +502,8 @@ function toggleColumn(id: ColumnId) {
                           <Badge v-if="!selected.has('status')" variant="outline" :class="statusClass(l.statusCode)">
                             {{ l.statusCode }}
                           </Badge>
-                          <span v-if="l.path" class="font-mono break-all">{{ l.method }} {{ l.path }}</span>
+                          <span v-if="classificationParent(l)">工作流分类 · 独立计费</span>
+                          <span v-else-if="l.path" class="font-mono break-all">{{ l.method }} {{ l.path }}</span>
                           <span v-if="!selected.has('time')">{{ formatDateTime(l.startedAt) }}</span>
                         </dd>
                         <template v-if="l.model">
@@ -495,7 +512,7 @@ function toggleColumn(id: ColumnId) {
                           </dt>
                           <dd class="font-mono break-all">
                             {{ l.model }}
-                            <span v-if="isFallback(l)"> → {{ l.servedModel }}</span>
+                            <span v-if="isRouted(l)"> → {{ l.servedModel }}</span>
                             <span v-if="l.upstreamModel && l.upstreamModel !== (l.servedModel || l.model)"> → {{ l.upstreamModel }}</span>
                           </dd>
                         </template>

@@ -531,8 +531,9 @@ function setScope(v: unknown) {
             <SettingGroup title="告警" data-testid="channel-alerts">
               <SettingRow label="上游余额告警阈值" for="ch-balance-below" :error="errors['alerts.balanceBelow'] ?? errors.alerts">
                 <template #description>
-                  渠道插件 balance 能力返回的余额低于此值时，通知渠道所有者（平台渠道另通知渠道管理员）。按插件返回的币种比较，币种不同时不比较；留空表示不告警。
-                  <span v-if="hasBalanceCapability === false" class="mt-1 block text-amber-700 dark:text-amber-400">当前插件没有 balance 能力，此阈值不会生效。</span>
+                  按插件返回的币种设置。余额低于阈值或预计不足 24 小时时通知渠道所有者和平台渠道管理员。留空不参与告警和弹性周额度检查。
+                  <span class="mt-1 block">已设阈值的全局平台渠道，余额低于阈值、预计不足 6 小时或 2 小时内没有可用读数时，暂停相关套餐新开弹性周额度。原有额度不受影响。</span>
+                  <span v-if="hasBalanceCapability === false" class="mt-1 block text-amber-700 dark:text-amber-400">当前插件不支持查询余额，请留空以免暂停新开。</span>
                 </template>
                 <Input id="ch-balance-below" v-model="form.balanceBelow" inputmode="decimal" placeholder="不告警" class="font-mono tabular-nums" :aria-invalid="!!(errors['alerts.balanceBelow'] ?? errors.alerts)" data-testid="channel-balance-below" />
               </SettingRow>

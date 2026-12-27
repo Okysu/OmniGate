@@ -1046,6 +1046,10 @@ export interface MeterOption {
 export type PlanStatus = 'active' | 'archived'
 
 export interface Plan {
+  allowWeeklyFlex?: boolean
+  /** 100 basis points = 1% of the base weekly limit. */
+  weeklyFlexBps?: number
+  weeklyFlexCooldownDays?: number
   allowFinishDepleted?: boolean
   stock?: number
   hidden?: boolean
@@ -1085,6 +1089,9 @@ export interface CatalogPlan {
 }
 
 export interface PlanInput {
+  allowWeeklyFlex?: boolean
+  weeklyFlexBps?: number
+  weeklyFlexCooldownDays?: number
   allowFinishDepleted?: boolean
   stock?: number
   hidden?: boolean
@@ -1121,7 +1128,30 @@ export interface UsageForecast {
   exhaustsAt?: string
 }
 
+export interface WeeklyFlexTerms {
+  bps: number
+  cooldownDays: number
+}
+
+export interface WeeklyFlexInput extends WeeklyFlexTerms {
+  ruleId: string
+  windowStart: string
+  resetsAt: string
+  limit: string
+}
+
+export interface WeeklyFlex extends WeeklyFlexTerms {
+  status: 'standby' | 'available' | 'paused' | 'cooldown' | 'active' | 'deducted'
+  baseLimit: string
+  cap: string
+  spent: string
+  /** Minimum after a full draw for offers, actual next limit once active. */
+  nextLimit: string
+  availableAt?: string
+}
+
 export interface RuleUsage extends QuotaRule {
+  weeklyFlex?: WeeklyFlex
   forecast?: UsageForecast
   /** Weighted usage in the current window. */
   used: string
@@ -2508,6 +2538,7 @@ export interface SmtpTestResult {
 
 /** `GET /api/alerts/summary` (§5). */
 export interface UpstreamBalance {
+  runwayHours?: number
   channelId: string
   channelName: string
   currency: string

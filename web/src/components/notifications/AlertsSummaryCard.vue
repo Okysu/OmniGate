@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import type { AlertsSummary } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
 import { ArrowRight, BellRing, CircleCheck, CircleX, RefreshCw, TriangleAlert } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useDeadlineClock } from '@/composables/useDeadlineClock'
 import { errorMessage, isApiError } from '@/lib/api'
 import { alertsApi } from '@/lib/endpoints'
 import { formatDateTime, formatRelative } from '@/lib/format'
+import { balanceDeadline, balanceForecast } from '@/lib/notifications'
 import { formatUiValue } from '@/lib/pluginFormat'
 import { isAbortError } from '@/lib/query'
 import NotificationRow from './NotificationRow.vue'
@@ -61,10 +62,7 @@ async function load() {
 onMounted(load)
 onBeforeUnmount(() => controller?.abort())
 
-const now = ref(Date.now())
-useIntervalFn(() => {
-  now.value = Date.now()
-}, 30_000)
+const now = useDeadlineClock(() => summary.value?.balances.map(balanceDeadline) ?? [])
 
 const visible = computed(() => {
   if (unsupported.value)
@@ -79,7 +77,8 @@ const visible = computed(() => {
 
 const lowCount = computed(() => summary.value?.balances.filter(b => b.low).length ?? 0)
 const recent = computed(() => (summary.value?.recent ?? []).slice(0, 5))
-const balances = computed(() => [...(summary.value?.balances ?? [])].sort((a, b) => Number(b.low) - Number(a.low) || a.channelName.localeCompare(b.channelName, 'zh-CN')))
+const sortedBalances = computed(() => [...(summary.value?.balances ?? [])].sort((a, b) => Number(b.low) - Number(a.low) || a.channelName.localeCompare(b.channelName, 'zh-CN')))
+const balances = computed(() => sortedBalances.value.map(b => ({ ...b, forecast: balanceForecast(b, now.value) })))
 
 function money(value: string | null, currency: string) {
   return formatUiValue(value, 'money', { currency })
@@ -171,9 +170,17 @@ const PILLS = [
               :data-low="b.low ? 'true' : undefined"
               data-testid="balance-row"
             >
-              <RouterLink :to="`/console/channels/${encodeURIComponent(b.channelId)}`" class="truncate font-medium hover:underline" :title="b.channelName">
-                {{ b.channelName }}
-              </RouterLink>
+              <div class="min-w-0">
+                <RouterLink :to="`/console/channels/${encodeURIComponent(b.channelId)}`" class="block truncate font-medium hover:underline" :title="b.channelName">
+                  {{ b.channelName }}
+                </RouterLink>
+                <p v-if="b.forecast.hours != null" class="text-xs tabular-nums" :class="b.forecast.hours < 6 ? 'text-destructive' : b.forecast.hours < 24 ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'" title="按近 24 小时的高峰用量估算，已预留 10% 余额">
+                  预计可用 {{ b.forecast.hours.toFixed(1) }} 小时
+                </p>
+                <p v-else-if="b.forecast.needsCheck" class="text-destructive text-xs">
+                  余额待核实
+                </p>
+              </div>
               <span class="flex items-center justify-end gap-1.5 text-right tabular-nums">
                 <template v-if="b.available">
                   <Badge v-if="b.low" variant="destructive" class="h-4 px-1.5 text-[10px]">偏低</Badge>

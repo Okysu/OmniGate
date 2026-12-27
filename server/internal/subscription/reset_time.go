@@ -198,6 +198,18 @@ func (s *Service) AdjustResetTime(ctx context.Context, actor Actor, in AdjustRes
 				}
 				fmt.Fprintf(digest, "%s/%s/%v/%v/%v\n", sub.ID, r.ID, st.windowStart, st.resetsAt, next)
 				updates = append(updates, resetTimeUpdate{sub.ID, r.ID, st.windowStart, next})
+				// An administrator may open an unstarted carry window or move
+				// its end. Bind the deduction even if no request is made.
+				if !dry && st.flexMode == flexDeducted {
+					start := st.windowStart
+					if start == nil {
+						start = ptr(now.Truncate(time.Second))
+					}
+					r.flex.Next, r.flex.NextEnd = start, &next
+					if err := r.flex.save(ctx, tx, sub.ID); err != nil {
+						return err
+					}
+				}
 				if len(res.Changes) < maxBulkListed {
 					res.Changes = append(res.Changes, ResetTimeChange{
 						SubscriptionID: sub.ID, UserName: sub.UserName, PlanName: sub.PlanName,

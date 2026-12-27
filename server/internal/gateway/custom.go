@@ -399,7 +399,11 @@ func (g *Gateway) customStream(ctx context.Context, w http.ResponseWriter, r *ht
 // billingCtx is the BillingCtx custom meters receive (phase9-api.md §3).
 func (st *reqState) billingCtx(served string) subscription.BillingCtx {
 	e := st.entry
-	bc := subscription.BillingCtx{Model: e.Model, ServedModel: served, ChannelTier: e.ChannelTier, Inbound: st.dialect,
+	model := e.Model
+	if st.choice != nil {
+		model = served
+	}
+	bc := subscription.BillingCtx{Model: model, ServedModel: served, ChannelTier: e.ChannelTier, Inbound: st.dialect,
 		ImageCount: e.Usage.Images, AudioSeconds: float64(e.Usage.AudioSeconds)}
 	if e.ChannelID != nil {
 		bc.ChannelID = e.ChannelID.String()

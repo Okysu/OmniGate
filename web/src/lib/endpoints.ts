@@ -16,6 +16,7 @@ import type {
   BulkSubscriptionResult,
   ExtendSubscriptionsInput,
   ResetQuotaInput,
+  WeeklyFlexInput,
   UserBatchInput,
   UserBatchResult,
   AppNotification,
@@ -344,8 +345,10 @@ export const billingApi = {
   redeem: (code: string) => api.post<RedeemResult>('/api/billing/redeem', { code }),
   /** My subscriptions (newest 50, including expired / cancelled) with current usage. */
   subscriptions: (signal?: AbortSignal) => api.get<Paginated<Subscription>>('/api/billing/subscriptions', { query: { forecast: 1 }, signal }),
-  /** The order active subscriptions are used in (first used first); returns my subscriptions. */
+  activateWeeklyFlex: (id: string, window: WeeklyFlexInput) =>
+    api.post<Subscription>(`/api/billing/subscriptions/${enc(id)}/weekly-flex`, window),
   finishDepleted: (id: string) => api.post<Subscription>(`/api/billing/subscriptions/${enc(id)}/finish`),
+  /** The order active subscriptions are used in (first used first); returns my subscriptions. */
   reorderSubscriptions: (ids: string[]) => api.put<Paginated<Subscription>>('/api/billing/subscriptions/order', { ids }),
   /** Account billing preferences (what happens once subscription quota is used up). */
   preferences: (signal?: AbortSignal) => api.get<BillingPreferences>('/api/billing/preferences', { signal }),

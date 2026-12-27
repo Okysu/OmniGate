@@ -207,6 +207,15 @@ func UpgradeCheck(from *Subscription, fromPlan, plan *Plan, subs []*Subscription
 	if fromGroup != plan.Group {
 		return UpgradeQuote{}, NotAnUpgradeError("不同分组的套餐不能互相升级")
 	}
+	if f := from.flex; f != nil && f.spent.Sign() > 0 && (f.NextEnd == nil || now.Before(*f.NextEnd)) {
+		if !weeklyRule(plan.Rules) || plan.Rules[0].ID != f.RuleID {
+			return UpgradeQuote{}, NotAnUpgradeError("本次弹性额度结算完成前，只能升级到沿用同一周窗口的套餐")
+		}
+		limit, err := ParseDec(plan.Rules[0].Limit)
+		if err != nil || limit.Cmp(f.cap) <= 0 {
+			return UpgradeQuote{}, NotAnUpgradeError("目标套餐周额度不足以承接已开启的弹性额度")
+		}
+	}
 	for _, s := range subs {
 		if s.BenefitGroupID == nil && s.PlanID == plan.ID {
 			return UpgradeQuote{}, NotAnUpgradeError("已持有该套餐，请直接续费")

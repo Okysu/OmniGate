@@ -133,6 +133,12 @@ const consoleRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: 'model-routes',
+    name: 'model-routes',
+    component: () => import('@/views/model-routes/ModelRoutesView.vue'),
+    meta: { title: '模型路由', permission: 'keys.own' },
+  },
+  {
     path: 'keys',
     name: 'keys',
     component: () => import('@/views/keys/KeysView.vue'),

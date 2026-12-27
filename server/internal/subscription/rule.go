@@ -118,6 +118,7 @@ func (r *Rule) normalize() {
 // compiledRule is a validated rule ready for window and meter math.
 type compiledRule struct {
 	Rule
+	flex          *flexState
 	initial, rate Dec
 	limit         Dec
 	weights       map[string]Dec

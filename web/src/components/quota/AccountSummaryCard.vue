@@ -2,12 +2,12 @@
 import type { NormalizedLimits } from '@/lib/limits'
 import type { QuotaOverflow, Subscription, Wallet } from '@/lib/types'
 import { computed } from 'vue'
-import { useIntervalFn, useNow } from '@vueuse/core'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useCurrency } from '@/composables/useCurrency'
+import { useDeadlineClock } from '@/composables/useDeadlineClock'
 import { formatDateTime } from '@/lib/format'
-import { isDepletedPack, QUOTA_OVERFLOW_BADGE } from '@/lib/quota'
+import { availableWeeklyFlex, isDepletedPack, QUOTA_OVERFLOW_BADGE, weeklyFlexDeadline } from '@/lib/quota'
 import SubscriptionUsage from './SubscriptionUsage.vue'
 import WalletPanel from './WalletPanel.vue'
 
@@ -22,9 +22,10 @@ const props = defineProps<{
 }>()
 
 const { money } = useCurrency()
-const now = useNow({ scheduler: cb => useIntervalFn(cb, 30_000) })
 const visible = computed(() => props.subscriptions?.filter(s => !isDepletedPack(s)) ?? [])
 const current = computed(() => visible.value[0])
+const now = useDeadlineClock(() => [weeklyFlexDeadline(current.value?.rules[0])])
+const offer = computed(() => availableWeeklyFlex(current.value?.rules[0], now.value))
 const others = computed(() => visible.value.length - 1)
 const details = computed(() => {
   if (props.limits) {
@@ -56,7 +57,12 @@ const details = computed(() => {
           </div>
           <span class="text-muted-foreground text-sm tabular-nums" :title="formatDateTime(current.endsAt)">{{ formatDateTime(current.endsAt).slice(0, 10) }} 到期</span>
         </div>
-        <SubscriptionUsage :rules="current.rules" :now="now.getTime()" :overflow="overflow" />
+        <SubscriptionUsage :rules="current.rules" :now="now" :overflow="overflow" />
+        <Button v-if="offer" variant="link" class="h-auto justify-start p-0 text-left whitespace-normal" as-child>
+          <RouterLink to="/console/billing">
+            本周已用完，可提前使用下周 {{ money(offer.cap) }} 额度 →
+          </RouterLink>
+        </Button>
       </template>
       <div v-else-if="subscriptions" class="flex flex-wrap items-center justify-between gap-3">
         <div class="space-y-1">

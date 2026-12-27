@@ -3,7 +3,6 @@ import type { LedgerEntry, QuotaOverflow, Wallet } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChevronDown, Loader2, Package, ReceiptText, RefreshCw, ShoppingCart, Ticket } from '@lucide/vue'
-import { useIntervalFn, useNow } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 import DataPagination from '@/components/DataPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -19,6 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useCurrency } from '@/composables/useCurrency'
+import { useDeadlineClock } from '@/composables/useDeadlineClock'
 import { useMySubscriptions } from '@/composables/useMySubscriptions'
 import { errorMessage, isApiError } from '@/lib/api'
 import { billingApi } from '@/lib/endpoints'
@@ -27,7 +27,7 @@ import { LEDGER_KIND_LABELS, REF_TYPE_LABELS } from '@/lib/labels'
 import { amountSign } from '@/lib/money'
 import { isAbortError, queryInt } from '@/lib/query'
 import ChoiceCards from '@/components/ChoiceCards.vue'
-import { isQuotaOverflow, PLAN_ERROR_MESSAGES, QUOTA_OVERFLOW_OPTIONS, QUOTA_OVERFLOW_SHORT } from '@/lib/quota'
+import { isQuotaOverflow, PLAN_ERROR_MESSAGES, QUOTA_OVERFLOW_OPTIONS, QUOTA_OVERFLOW_SHORT, weeklyFlexDeadline } from '@/lib/quota'
 import { normalizeRedeemCode, REDEEM_ERROR_MESSAGES } from '@/lib/redeem'
 import ResetCardsSection from './reset-cards/ResetCardsSection.vue'
 import SubscriptionOrder from './SubscriptionOrder.vue'
@@ -89,9 +89,9 @@ watch(page, loadLedger, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
 
 // ---------- subscriptions ----------
-const now = useNow({ scheduler: cb => useIntervalFn(cb, 30_000) })
 const { subscriptions, subsLoading, subsError, loadSubscriptions } = useMySubscriptions()
 const activeSubs = computed(() => (subscriptions.value ?? []).filter(s => s.status === 'active'))
+const now = useDeadlineClock(() => activeSubs.value.map(s => weeklyFlexDeadline(s.rules[0])))
 const pastSubs = computed(() => (subscriptions.value ?? []).filter(s => s.status !== 'active'))
 const pastOpen = ref(false)
 
@@ -310,7 +310,7 @@ function amountClass(v: string): string {
       <template v-else>
         <SubscriptionOrder v-if="activeSubs.length > 1" :subscriptions="activeSubs" @saved="loadSubscriptions" />
         <div v-if="activeSubs.length" class="grid gap-4 lg:grid-cols-2">
-          <SubscriptionCard v-for="s in activeSubs" :key="s.id" :subscription="s" :now="now.getTime()" :overflow="overflow" store-link @finished="refresh" />
+          <SubscriptionCard v-for="s in activeSubs" :key="s.id" :subscription="s" :now="now" :overflow="overflow" store-link @finished="refresh" @quota-changed="loadSubscriptions" />
         </div>
         <EmptyState
           v-else
@@ -328,14 +328,14 @@ function amountClass(v: string): string {
           </CollapsibleTrigger>
           <CollapsibleContent>
             <div class="grid gap-4 pt-2 opacity-80 lg:grid-cols-2">
-              <SubscriptionCard v-for="s in pastSubs" :key="s.id" :subscription="s" :now="now.getTime()" />
+              <SubscriptionCard v-for="s in pastSubs" :key="s.id" :subscription="s" :now="now" />
             </div>
           </CollapsibleContent>
         </Collapsible>
       </template>
     </section>
 
-    <ResetCardsSection ref="cardsSection" :now="now.getTime()" @used="loadSubscriptions" />
+    <ResetCardsSection ref="cardsSection" :now="now" @used="loadSubscriptions" />
 
     <Card>
       <CardHeader>

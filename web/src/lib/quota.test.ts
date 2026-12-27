@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { clearCustomMeters, registerCustomMeters } from './customMeters'
 import {
   audioMinutesNote,
+  availableWeeklyFlex,
   durationError,
   effectiveQuotaOverflow,
   exceededNote,
@@ -32,6 +33,8 @@ import {
   sortSubscriptions,
   usageLevel,
   usageRatio,
+  weeklyFlexConfirmation,
+  weeklyFlexDeadline,
   WINDOW_DURATION_RANGE,
   windowDescription,
   windowShortLabel,
@@ -46,6 +49,37 @@ function rule(p: Partial<QuotaRule>): QuotaRule {
 function usage(p: Partial<RuleUsage>): RuleUsage {
   return { ...rule({}), used: '0', windowStart: null, resetsAt: null, remaining: '1', exceeded: false, ...p }
 }
+
+describe('weekly flex offer on overview and billing', () => {
+  const r = usage({
+    windowStart: '2026-12-24T00:00:00Z',
+    resetsAt: '2026-12-31T00:00:00Z',
+    weeklyFlex: { status: 'available', bps: 2000, cooldownDays: 30, baseLimit: '80', cap: '16', nextLimit: '64', spent: '0' },
+  })
+  const reset = Date.parse('2026-12-31T00:00:00Z')
+  it('confirms only the terms actually offered for this window', () => {
+    const custom = { ...r, limit: '80', weeklyFlex: { ...r.weeklyFlex!, bps: 2027, cooldownDays: 15, cap: '16.216', nextLimit: '63.784' } }
+    expect(weeklyFlexConfirmation(custom, reset - 1)).toEqual({
+      ruleId: 'r', limit: '80', windowStart: r.windowStart, resetsAt: r.resetsAt, bps: 2027, cooldownDays: 15,
+    })
+    expect(weeklyFlexConfirmation(custom, reset)).toBeUndefined()
+    expect(weeklyFlexConfirmation({ ...custom, weeklyFlex: { ...custom.weeklyFlex, status: 'cooldown' } }, reset - 1)).toBeUndefined()
+  })
+  it('expires a cached offer at the exact reset, before the next poll', () => {
+    expect(weeklyFlexDeadline(r)).toBe(reset)
+    expect(availableWeeklyFlex(r, reset - 1)?.cap).toBe('16')
+    expect(availableWeeklyFlex(r, reset)).toBeUndefined()
+    expect(availableWeeklyFlex(r, reset + 1)).toBeUndefined()
+  })
+  it('requires a complete, current window and an explicit offer', () => {
+    const now = reset - 1000
+    expect(availableWeeklyFlex(undefined, now)).toBeUndefined()
+    for (const change of [{ windowStart: null }, { windowStart: r.resetsAt }, { resetsAt: null }, { resetsAt: 'bad' }, { weeklyFlex: undefined }])
+      expect(availableWeeklyFlex({ ...r, ...change }, now)).toBeUndefined()
+    for (const status of ['standby', 'paused', 'cooldown', 'active', 'deducted'] as const)
+      expect(availableWeeklyFlex({ ...r, weeklyFlex: { ...r.weeklyFlex!, status } }, now)).toBeUndefined()
+  })
+})
 
 describe('formatQuotaNumber', () => {
   it('uses 万 / 亿 for large counts', () => {

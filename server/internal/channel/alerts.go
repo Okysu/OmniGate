@@ -3,6 +3,7 @@ package channel
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -16,11 +17,12 @@ import (
 // BalanceReading is a successful result of a plugin capability whose output
 // kind is "balance" (docs/contracts/phase6-api.md §5).
 type BalanceReading struct {
-	ChannelID uuid.UUID
-	Currency  string
-	Total     string
-	Available bool
-	FetchedAt time.Time
+	ChannelID   uuid.UUID
+	Currency    string
+	Total       string
+	Available   bool
+	FetchedAt   time.Time
+	RunwayHours *float64
 }
 
 // balanceOutput is the BalanceOutput of the plugin SDK.
@@ -55,6 +57,11 @@ func (s *Service) afterResult(ctx context.Context, channelID uuid.UUID, l *plugi
 		return
 	}
 	if r, ok := parseBalance(channelID, res); ok {
+		if err := saveBalanceSample(ctx, s.store.pool, l.VersionID, r); err != nil {
+			slog.WarnContext(ctx, "recording channel balance sample", "channel", channelID, "err", err)
+		} else if samples, err := balanceSamples(ctx, s.store.pool, channelID, l.VersionID, r.FetchedAt); err == nil {
+			r.RunwayHours = runwayHours(samples, r.FetchedAt)
+		}
 		s.OnBalance(ctx, r)
 	}
 }
@@ -77,6 +84,7 @@ type UpstreamBalance struct {
 	Threshold   *string   `json:"threshold"`
 	Low         bool      `json:"low"`
 	CheckedAt   time.Time `json:"checkedAt"`
+	RunwayHours *float64  `json:"runwayHours,omitempty"`
 }
 
 // BalanceLow reports whether total is below threshold (both decimal text).
@@ -162,8 +170,13 @@ func (s *Service) Alerts(ctx context.Context, p *authz.Principal) (AlertCounts, 
 			if !ok {
 				continue
 			}
+			now := time.Now().UTC()
+			samples, err := balanceSamples(ctx, s.store.pool, r.id, *r.pv, now)
+			if err != nil {
+				return AlertCounts{}, nil, err
+			}
 			balances = append(balances, UpstreamBalance{ChannelID: r.id, ChannelName: r.name, Currency: b.Currency, Total: b.Total,
-				Available: b.Available, Threshold: r.threshold, Low: BalanceLow(b.Total, r.threshold), CheckedAt: b.FetchedAt})
+				Available: b.Available, Threshold: r.threshold, Low: BalanceLow(b.Total, r.threshold), CheckedAt: b.FetchedAt, RunwayHours: runwayHours(samples, now)})
 			break
 		}
 	}

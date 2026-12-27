@@ -35,6 +35,7 @@ const (
 	ActionGrant      = "subscription.grant"
 	ActionRenew      = "subscription.renew"
 	ActionCancel     = "subscription.cancel"
+	ActionWeeklyFlex = "subscription.weekly_flex"
 	ActionPrefs      = "billing.preferences"
 )
 
@@ -79,6 +80,10 @@ type Service struct {
 	// CustomMeters evaluates billing-plugin meters (nil: custom meters are
 	// rejected on save and count 0).
 	CustomMeters CustomMeters
+	// PaidThrough returns the end of the contiguous paid term containing now.
+	PaidThrough func(context.Context, db.Querier, uuid.UUID, time.Time) (time.Time, error)
+	// CheckFlexSupply only gates new activations, never ordinary requests.
+	CheckFlexSupply func(context.Context, db.Querier, []string, time.Time) (bool, error)
 }
 
 // QuotaState is a rule's usage in its current window after a Record.
@@ -134,17 +139,20 @@ func dbTime(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
 
 // Plan is a sellable set of quota rules.
 type Plan struct {
-	Stock               int64
-	Hidden              bool
-	ID                  uuid.UUID
-	Name                string
-	Description         string
-	ListPrice           *money.Amount
-	Duration            string
-	Models              []string
-	Rules               []Rule
-	AllowFinishDepleted bool
-	Stackable           bool
+	Stock                  int64
+	Hidden                 bool
+	ID                     uuid.UUID
+	Name                   string
+	Description            string
+	ListPrice              *money.Amount
+	Duration               string
+	Models                 []string
+	Rules                  []Rule
+	AllowWeeklyFlex        bool
+	WeeklyFlexBPS          int
+	WeeklyFlexCooldownDays int
+	AllowFinishDepleted    bool
+	Stackable              bool
 	// Group: plans of one group can be upgraded into each other (e.g. "GPT",
 	// "国模"); "" is its own group (phase17-api.md).
 	Group       string
@@ -157,37 +165,43 @@ type Plan struct {
 
 // PlanInput is the full editable state of a plan.
 type PlanInput struct {
-	Stock               *int64
-	Hidden              bool
-	Name                string
-	Description         string
-	ListPrice           *money.Amount
-	Duration            string
-	Models              []string
-	Rules               []Rule
-	AllowFinishDepleted bool
-	Stackable           bool
-	Group               string
-	Status              string // "" → active
+	Stock                  *int64
+	Hidden                 bool
+	Name                   string
+	Description            string
+	ListPrice              *money.Amount
+	Duration               string
+	Models                 []string
+	Rules                  []Rule
+	AllowWeeklyFlex        bool
+	WeeklyFlexBPS          *int
+	WeeklyFlexCooldownDays *int
+	AllowFinishDepleted    bool
+	Stackable              bool
+	Group                  string
+	Status                 string // "" → active
 }
 
 // PlanPatch changes selected fields; nil fields are kept. ListPrice is applied
 // when SetListPrice is true (nil clears it).
 type PlanPatch struct {
-	Stock               *int64
-	Hidden              *bool
-	Name                *string
-	Description         *string
-	SetListPrice        bool
-	ListPrice           *money.Amount
-	Duration            *string
-	Models              *[]string
-	Rules               *[]Rule
-	AllowFinishDepleted *bool
-	Stackable           *bool
-	Group               *string
-	Status              *string
-	Version             int
+	Stock                  *int64
+	Hidden                 *bool
+	Name                   *string
+	Description            *string
+	SetListPrice           bool
+	ListPrice              *money.Amount
+	Duration               *string
+	Models                 *[]string
+	Rules                  *[]Rule
+	AllowWeeklyFlex        *bool
+	WeeklyFlexBPS          *int
+	WeeklyFlexCooldownDays *int
+	AllowFinishDepleted    *bool
+	Stackable              *bool
+	Group                  *string
+	Status                 *string
+	Version                int
 	// SyncSubscriptionModels also writes the (new) model list to the plan's
 	// active subscriptions; their rules stay as granted.
 	SyncSubscriptionModels bool
@@ -233,6 +247,19 @@ func validatePlan(in *PlanInput) error {
 		details["models"] = msg
 	}
 	validateRules(in.Rules, details)
+	if in.AllowWeeklyFlex && (in.Stackable || in.Hidden || !weeklyRule(in.Rules)) {
+		details["allowWeeklyFlex"] = "弹性周额度限非叠加、非活动套餐，须有一条全模型共享的 7 天会话金额规则"
+	}
+	if in.WeeklyFlexBPS == nil {
+		in.WeeklyFlexBPS = ptr(defaultFlexBPS)
+	} else if *in.WeeklyFlexBPS < 1 || *in.WeeklyFlexBPS > 9999 {
+		details["weeklyFlexBps"] = "提前使用比例须在 0.01% 到 99.99% 之间"
+	}
+	if in.WeeklyFlexCooldownDays == nil {
+		in.WeeklyFlexCooldownDays = ptr(defaultFlexCooldownDays)
+	} else if *in.WeeklyFlexCooldownDays < 1 || *in.WeeklyFlexCooldownDays > 366 {
+		details["weeklyFlexCooldownDays"] = "冷却时间须为 1 到 366 天的整数"
+	}
 	if in.Status != PlanActive && in.Status != PlanArchived {
 		details["status"] = "必须为 active 或 archived"
 	}
@@ -249,13 +276,15 @@ func validatePlan(in *PlanInput) error {
 // planCols needs $1 = now (for the live subscriber count).
 const planCols = `p.id, p.name, p.description, p.list_price_nano, p.duration, p.models, p.rules, p.stackable, p.status,
 	(SELECT count(*) FROM subscriptions s WHERE s.plan_id = p.id AND s.status = 'active' AND s.ends_at > $1),
-	p.version, p.created_at, p.updated_at, p.plan_group, p.stock, p.hidden, p.allow_finish_depleted`
+	p.version, p.created_at, p.updated_at, p.plan_group, p.stock, p.hidden, p.allow_finish_depleted,
+	p.allow_weekly_flex, p.weekly_flex_bps, p.weekly_flex_cooldown_days`
 
 func scanPlan(row db.Row) (*Plan, error) {
 	var p Plan
 	var price *int64
 	if err := row.Scan(&p.ID, &p.Name, &p.Description, &price, &p.Duration, &p.Models, &p.Rules, &p.Stackable,
-		&p.Status, &p.Subscribers, &p.Version, &p.CreatedAt, &p.UpdatedAt, &p.Group, &p.Stock, &p.Hidden, &p.AllowFinishDepleted); err != nil {
+		&p.Status, &p.Subscribers, &p.Version, &p.CreatedAt, &p.UpdatedAt, &p.Group, &p.Stock, &p.Hidden, &p.AllowFinishDepleted,
+		&p.AllowWeeklyFlex, &p.WeeklyFlexBPS, &p.WeeklyFlexCooldownDays); err != nil {
 		return nil, err
 	}
 	if price != nil {
@@ -285,7 +314,9 @@ func planAudit(p *Plan) map[string]any {
 		price = ptr(p.ListPrice.String())
 	}
 	return map[string]any{"name": p.Name, "description": p.Description, "listPrice": price, "duration": p.Duration,
-		"models": p.Models, "rules": p.Rules, "allowFinishDepleted": p.AllowFinishDepleted, "stackable": p.Stackable, "group": p.Group, "status": p.Status, "stock": p.Stock, "hidden": p.Hidden}
+		"models": p.Models, "rules": p.Rules, "allowWeeklyFlex": p.AllowWeeklyFlex,
+		"weeklyFlexBps": p.WeeklyFlexBPS, "weeklyFlexCooldownDays": p.WeeklyFlexCooldownDays,
+		"allowFinishDepleted": p.AllowFinishDepleted, "stackable": p.Stackable, "group": p.Group, "status": p.Status, "stock": p.Stock, "hidden": p.Hidden}
 }
 
 // GetPlan returns a plan by id.
@@ -368,10 +399,12 @@ func (s *Service) CreatePlan(ctx context.Context, actor Actor, in PlanInput, met
 	var p *Plan
 	err = db.InTx(ctx, s.pool, func(tx db.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO plans (id, name, description, list_price_nano, duration, models, rules,
-				stackable, status, created_by, created_at, updated_at, plan_group, stock, hidden, allow_finish_depleted)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15)`,
+				stackable, status, created_by, created_at, updated_at, plan_group, stock, hidden, allow_finish_depleted,
+				allow_weekly_flex, weekly_flex_bps, weekly_flex_cooldown_days)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16, $17, $18)`,
 			id, in.Name, in.Description, priceNano(in.ListPrice), in.Duration, models, rules, in.Stackable, in.Status,
-			createdBy, now, in.Group, stockValue(in.Stock), in.Hidden, in.AllowFinishDepleted); err != nil {
+			createdBy, now, in.Group, stockValue(in.Stock), in.Hidden, in.AllowFinishDepleted,
+			in.AllowWeeklyFlex, *in.WeeklyFlexBPS, *in.WeeklyFlexCooldownDays); err != nil {
 			return err
 		}
 		var err error
@@ -403,7 +436,8 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 			return apperr.VersionConflict()
 		}
 		in := PlanInput{Name: cur.Name, Description: cur.Description, ListPrice: cur.ListPrice, Duration: cur.Duration,
-			Models: cur.Models, Rules: cur.Rules, Stackable: cur.Stackable, Group: cur.Group, Status: cur.Status, Stock: &cur.Stock, Hidden: cur.Hidden, AllowFinishDepleted: cur.AllowFinishDepleted}
+			Models: cur.Models, Rules: cur.Rules, Stackable: cur.Stackable, Group: cur.Group, Status: cur.Status, Stock: &cur.Stock, Hidden: cur.Hidden, AllowFinishDepleted: cur.AllowFinishDepleted,
+			AllowWeeklyFlex: cur.AllowWeeklyFlex, WeeklyFlexBPS: &cur.WeeklyFlexBPS, WeeklyFlexCooldownDays: &cur.WeeklyFlexCooldownDays}
 		if patch.Stock != nil {
 			in.Stock = patch.Stock
 		}
@@ -427,6 +461,15 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 		}
 		if patch.Rules != nil {
 			in.Rules = *patch.Rules
+		}
+		if patch.AllowWeeklyFlex != nil {
+			in.AllowWeeklyFlex = *patch.AllowWeeklyFlex
+		}
+		if patch.WeeklyFlexBPS != nil {
+			in.WeeklyFlexBPS = patch.WeeklyFlexBPS
+		}
+		if patch.WeeklyFlexCooldownDays != nil {
+			in.WeeklyFlexCooldownDays = patch.WeeklyFlexCooldownDays
 		}
 		if patch.AllowFinishDepleted != nil {
 			in.AllowFinishDepleted = *patch.AllowFinishDepleted
@@ -457,9 +500,11 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 		models, _ := json.Marshal(in.Models)
 		rules, _ := json.Marshal(in.Rules)
 		if _, err := tx.Exec(ctx, `UPDATE plans SET name = $2, description = $3, list_price_nano = $4, duration = $5,
-				models = $6, rules = $7, stackable = $8, status = $9, version = version + 1, updated_at = $10, plan_group = $11, stock = $12, hidden = $13, allow_finish_depleted = $14
+				models = $6, rules = $7, stackable = $8, status = $9, version = version + 1, updated_at = $10, plan_group = $11, stock = $12, hidden = $13, allow_finish_depleted = $14,
+				allow_weekly_flex = $15, weekly_flex_bps = $16, weekly_flex_cooldown_days = $17
 			WHERE id = $1`, id, in.Name, in.Description, priceNano(in.ListPrice), in.Duration, models, rules,
-			in.Stackable, in.Status, now, in.Group, stockValue(in.Stock), in.Hidden, in.AllowFinishDepleted); err != nil {
+			in.Stackable, in.Status, now, in.Group, stockValue(in.Stock), in.Hidden, in.AllowFinishDepleted,
+			in.AllowWeeklyFlex, *in.WeeklyFlexBPS, *in.WeeklyFlexCooldownDays); err != nil {
 			return err
 		}
 		if p, err = scanPlan(tx.QueryRow(ctx, `SELECT `+planCols+` FROM plans p WHERE p.id = $2`, now, id)); err != nil {
@@ -503,6 +548,9 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 
 // Subscription is a user's plan instance with snapshotted models and rules.
 type Subscription struct {
+	flex                *flexState
+	flexTerms           WeeklyFlexTerms
+	AllowWeeklyFlex     bool
 	AllowFinishDepleted bool
 	BenefitGroupID      *uuid.UUID
 	ID                  uuid.UUID
@@ -539,19 +587,28 @@ func (s *Subscription) StatusAt(now time.Time) string {
 }
 
 const subCols = `s.id, s.user_id, u.display_name, s.plan_id, s.plan_name, s.models, s.rules, s.starts_at, s.ends_at,
-	s.status, s.source, s.source_ref, s.cancelled_at, s.cancel_note, s.created_at, s.version, s.use_order, s.benefit_group_id, (SELECT allow_finish_depleted FROM plans WHERE id=s.plan_id)`
+	s.status, s.source, s.source_ref, s.cancelled_at, s.cancel_note, s.created_at, s.version, s.use_order, s.benefit_group_id,
+	sp.allow_finish_depleted, sp.allow_weekly_flex, sp.weekly_flex_bps, sp.weekly_flex_cooldown_days, s.flex_state`
 
 // liveOrder is the order subscriptions are used in: the user's chosen order
 // first, then soonest to expire first.
 const liveOrder = ` ORDER BY s.use_order IS NULL, s.use_order, s.ends_at, s.id`
 
-const subFrom = ` FROM subscriptions s JOIN users u ON u.id = s.user_id`
+const subFrom = ` FROM subscriptions s JOIN users u ON u.id = s.user_id JOIN plans sp ON sp.id = s.plan_id`
 
 func scanSub(row db.Row) (*Subscription, error) {
 	var s Subscription
+	var raw *string
 	if err := row.Scan(&s.ID, &s.UserID, &s.UserName, &s.PlanID, &s.PlanName, &s.Models, &s.Rules, &s.StartsAt,
-		&s.EndsAt, &s.State, &s.Source, &s.SourceRef, &s.CancelledAt, &s.CancelNote, &s.CreatedAt, &s.Version, &s.UseOrder, &s.BenefitGroupID, &s.AllowFinishDepleted); err != nil {
+		&s.EndsAt, &s.State, &s.Source, &s.SourceRef, &s.CancelledAt, &s.CancelNote, &s.CreatedAt, &s.Version, &s.UseOrder, &s.BenefitGroupID,
+		&s.AllowFinishDepleted, &s.AllowWeeklyFlex, &s.flexTerms.BPS, &s.flexTerms.CooldownDays, &raw); err != nil {
 		return nil, err
+	}
+	if raw != nil {
+		s.flex = new(flexState)
+		if err := s.flex.decode(*raw); err != nil {
+			return nil, fmt.Errorf("subscription: invalid weekly flex: %w", err)
+		}
 	}
 	if s.Models == nil {
 		s.Models = []string{}
@@ -789,7 +846,11 @@ func (s *Service) ListMine(ctx context.Context, userID uuid.UUID) ([]*Subscripti
 	if err := s.ensureGroupCycle(ctx, userID, s.now()); err != nil {
 		return nil, err
 	}
-	return s.Recent(ctx, userID, mySubsLimit)
+	views, err := s.Recent(ctx, userID, mySubsLimit)
+	if err == nil {
+		s.addFlexOffers(ctx, userID, views)
+	}
+	return views, err
 }
 
 // ActiveViews returns the user's subscriptions valid at now, with current

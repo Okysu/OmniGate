@@ -7,11 +7,27 @@ import type {
   NotificationEventType,
   NotificationPreferences,
   NotificationSeverity,
+  UpstreamBalance,
   WebhookFormat,
 } from './types'
 import { isApiError } from './api'
 import { fromNano, isValidAmount, toNano } from './money'
 import { safeRedirect } from './paths'
+
+// server/internal/channel/runway.go accepts readings up to and including 2h old.
+const BALANCE_MAX_AGE = 2 * 60 * 60 * 1000
+export function balanceDeadline(balance: Pick<UpstreamBalance, 'checkedAt'>) {
+  return Date.parse(balance.checkedAt) + BALANCE_MAX_AGE + 1
+}
+
+export function balanceForecast(balance: Pick<UpstreamBalance, 'available' | 'threshold' | 'checkedAt' | 'runwayHours'>, now: number) {
+  const checked = Date.parse(balance.checkedAt)
+  const fresh = balance.available && checked <= now && now < balanceDeadline(balance)
+  return {
+    hours: fresh ? balance.runwayHours : undefined,
+    needsCheck: !fresh && balance.threshold != null,
+  }
+}
 
 export type NotificationCategory = 'account' | 'wallet' | 'plan' | 'limit' | 'model' | 'key' | 'channel' | 'share' | 'plugin'
 

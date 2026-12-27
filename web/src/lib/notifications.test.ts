@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { ApiError } from './api'
 import {
   applyLocks,
+  balanceDeadline,
+  balanceForecast,
   buildPreferencesBody,
   CATEGORIES,
   CATEGORY_LABELS,
@@ -43,6 +45,23 @@ function prefs(over: Partial<NotificationPreferences> = {}): NotificationPrefere
     ...over,
   }
 }
+
+describe('upstream balance freshness', () => {
+  const b = { available: true, threshold: '20', checkedAt: '2026-12-24T08:00:00Z', runwayHours: 4.3 }
+  const now = Date.parse('2026-12-24T10:00:00Z')
+  it('keeps a reading at exactly 2h, then suppresses even a cached positive forecast', () => {
+    expect(balanceDeadline(b)).toBe(now + 1)
+    expect(balanceForecast(b, now)).toEqual({ hours: 4.3, needsCheck: false })
+    expect(balanceForecast(b, now + 1)).toEqual({ hours: undefined, needsCheck: true })
+    expect(balanceForecast({ ...b, threshold: null }, now + 1)).toEqual({ hours: undefined, needsCheck: false })
+  })
+  it('distinguishes no forecast from unavailable, invalid or future readings', () => {
+    for (const change of [{ available: false }, { checkedAt: 'bad' }, { checkedAt: new Date(now + 1).toISOString() }])
+      expect(balanceForecast({ ...b, ...change }, now)).toEqual({ hours: undefined, needsCheck: true })
+    expect(balanceForecast({ ...b, runwayHours: undefined }, now)).toEqual({ hours: undefined, needsCheck: false })
+    expect(balanceForecast({ ...b, runwayHours: 0 }, now).hours).toBe(0)
+  })
+})
 
 describe('event catalog', () => {
   it('covers every contract event once with categories', () => {

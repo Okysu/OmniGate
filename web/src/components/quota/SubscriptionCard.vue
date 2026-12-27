@@ -13,6 +13,7 @@ import { formatDateTime } from '@/lib/format'
 import { formatRemaining, isDepletedPack, modelsSummary, QUOTA_OVERFLOW_BADGE, SUBSCRIPTION_SOURCE_LABELS } from '@/lib/quota'
 import RuleUsageItem from './RuleUsageItem.vue'
 import SubscriptionUsage from './SubscriptionUsage.vue'
+import WeeklyFlexNotice from './WeeklyFlexNotice.vue'
 import SubscriptionStatusBadge from './SubscriptionStatusBadge.vue'
 
 const props = defineProps<{
@@ -24,7 +25,7 @@ const props = defineProps<{
   storeLink?: boolean
 }>()
 
-const emit = defineEmits<{ finished: [] }>()
+const emit = defineEmits<{ finished: [], quotaChanged: [] }>()
 const router = useRouter()
 const confirming = ref(false)
 const finishing = ref(false)
@@ -82,6 +83,10 @@ const exceeded = computed(() => live.value && props.subscription.rules.some(r =>
     <div v-else class="grid gap-x-8 gap-y-5" :class="subscription.rules.length > 1 ? '@md:grid-cols-2' : ''">
       <RuleUsageItem v-for="r in subscription.rules" :key="r.id" :rule="r" :now="now" :live="live && !depleted" :overflow="overflow" />
     </div>
+    <WeeklyFlexNotice
+      v-if="live && storeLink && subscription.rules[0]?.weeklyFlex"
+      :subscription="subscription" :now="now" @refresh="emit('quotaChanged')"
+    />
     <footer class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 border-t pt-3 text-xs">
       <span>适用模型：{{ modelsSummary(subscription.models, 3) }}</span>
       <span>来源：{{ subscription.benefitGroupId ? '用户组福利' : SUBSCRIPTION_SOURCE_LABELS[subscription.source] ?? subscription.source }}</span>

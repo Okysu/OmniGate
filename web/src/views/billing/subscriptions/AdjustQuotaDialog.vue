@@ -105,6 +105,9 @@ async function submit() {
         </FormField>
         <p v-if="currentRule" class="text-muted-foreground text-sm">
           当前上限 {{ currentRule.limit }}，当前余量 {{ currentRule.remaining }}。
+          <template v-if="currentRule.weeklyFlex">
+            本期已提前使用 {{ currentRule.weeklyFlex.spent }}，调整上限时填写基础周额度（当前 {{ currentRule.weeklyFlex.baseLimit }}）。提前使用的部分不会被清除。
+          </template>
         </p>
         <div class="grid gap-4 sm:grid-cols-2">
           <FormField label="新上限（可选）" for="adjust-limit" :error="errors.limit" hint="只改上限时保留已用量">

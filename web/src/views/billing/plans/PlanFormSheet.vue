@@ -147,7 +147,10 @@ function applyPreset(key: PlanPresetKey) {
 }
 
 // ---------- errors ----------
-const KNOWN = new Set(['name', 'description', 'listPrice', 'duration', 'models', 'rules', 'stackable', 'allowFinishDepleted', 'group', 'stock', 'hidden'])
+const KNOWN = new Set([
+  'name', 'description', 'listPrice', 'duration', 'models', 'rules', 'stackable', 'allowFinishDepleted', 'group', 'stock', 'hidden',
+  'allowWeeklyFlex', 'weeklyFlexBps', 'weeklyFlexCooldownDays',
+])
 const otherErrors = computed(() => Object.entries(errors.value).filter(([k]) => {
   if (KNOWN.has(k))
     return false
@@ -305,6 +308,17 @@ async function reloadLatest() {
               <SettingRow label="剩余库存" for="plan-stock" :error="errors.stock" description="-1 表示不限量；0 为售罄。购买或活动领取成功后扣减库存。">
                 <UnitInput id="plan-stock" v-model="form.stock" type="number" min="-1" step="1" suffix="份" :aria-invalid="!!errors.stock" />
               </SettingRow>
+              <SettingRow v-if="!props.activity" layout="switch" label="弹性周额度" for="plan-weekly-flex" :error="errors.allowWeeklyFlex" description="仅限一条共享的 7 天会话金额规则。周额度用完且付费期覆盖下次刷新时，可提前使用下周额度。修改或关闭只影响后续开启。">
+                <Switch id="plan-weekly-flex" v-model="form.allowWeeklyFlex" />
+              </SettingRow>
+              <template v-if="!props.activity && form.allowWeeklyFlex">
+                <SettingRow label="最多提前使用" for="plan-flex-percent" :error="errors.weeklyFlexBps" description="按基础周额度计算，下周只扣除实际提前使用的额度。可填 0.01% 至 99.99%。">
+                  <UnitInput id="plan-flex-percent" v-model="form.weeklyFlexPercent" inputmode="decimal" suffix="%" :aria-invalid="!!errors.weeklyFlexBps" />
+                </SettingRow>
+                <SettingRow label="冷却时间" for="plan-flex-cooldown" :error="errors.weeklyFlexCooldownDays" description="同一账号的所有套餐共用冷却。按本次开启的套餐计时，冷却结束后仍需满足窗口条件。">
+                  <UnitInput id="plan-flex-cooldown" v-model="form.weeklyFlexCooldownDays" type="number" min="1" max="366" step="1" suffix="天" :aria-invalid="!!errors.weeklyFlexCooldownDays" />
+                </SettingRow>
+              </template>
               <SettingRow layout="switch" label="用尽后允许结束订阅" for="plan-finish" description="对现有和新订阅生效。仅当所有适用模型都已无法使用且到期前不会恢复时，用户可主动结束订阅，再按新购办理。用户组福利除外。">
                 <Switch id="plan-finish" v-model="form.allowFinishDepleted" />
               </SettingRow>

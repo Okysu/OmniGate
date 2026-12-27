@@ -429,6 +429,12 @@ func (s *Store) Update(ctx context.Context, c *Channel, expectVersion int, apiKe
 			return apperr.VersionConflict()
 		}
 		c.Version, c.UpdatedAt = expectVersion+1, now
+		if apiKey != nil || len(secrets) > 0 {
+			// Replacing credentials can change the account behind this channel.
+			if _, err := tx.Exec(ctx, "DELETE FROM channel_balance_samples WHERE channel_id=$1", c.ID); err != nil {
+				return err
+			}
+		}
 		if err := s.writeChildren(ctx, tx, c, apiKey, secrets); err != nil {
 			return err
 		}

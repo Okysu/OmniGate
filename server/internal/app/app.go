@@ -179,6 +179,8 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 	prices := pricing.NewService(pool, rec)
 	bill := billing.NewService(pool, rec, log)
 	subs := subscription.NewService(pool, rec, log)
+	subs.PaidThrough = billing.PaidThrough
+	subs.CheckFlexSupply = channel.WeeklyFlexSupply
 	subs.CustomMeters = pluginMeters{plugins} // round9.go
 	logs := requestlog.NewWriter(pool, log)
 	admin := adminapi.New(users, rec)
@@ -406,6 +408,7 @@ func (a *App) Handler() http.Handler {
 			a.workspaceRoutes(r)
 			a.channelH.Routes(r)
 			a.keysH.Routes(r)
+			a.r5.routesH.ModelRoutes(r)
 			r.Get("/personal-edge-options", a.edges.PersonalOptions)
 			r.Get("/api-bases", a.edges.Directory(a.cfg.PublicURL.String()))
 			a.pricingH.Routes(r)

@@ -22,6 +22,8 @@ func (r usageRow) expires(d time.Duration) time.Time {
 
 // ruleState is the current window of one rule of one subscription.
 type ruleState struct {
+	limit       Dec // effective limit, including this window’s transfer
+	flexMode    string
 	used        Dec
 	windowStart *time.Time // nil: session window not started
 	resetsAt    *time.Time // nil: never resets (lifetime) or nothing to reset
@@ -85,7 +87,7 @@ func (c *compiledRule) usageSince(startsAt, now time.Time) time.Time {
 
 // state computes the rule's current window from its usage rows (any order).
 func (c *compiledRule) state(startsAt, now time.Time, rows []usageRow) ruleState {
-	var st ruleState
+	st := ruleState{limit: c.limit}
 	switch c.Window.Kind {
 	case WindowFlow:
 		return c.flowState(startsAt, now, rows)
@@ -139,8 +141,11 @@ func (c *compiledRule) state(startsAt, now time.Time, rows []usageRow) ruleState
 			st.resetsAt = ptr(r.expires(c.dur))
 			st.retryAt = st.resetsAt
 		}
+		if c.flex != nil {
+			c.flex.apply(&st, now)
+		}
 	}
-	st.exceeded = st.used.Cmp(c.limit) >= 0
+	st.exceeded = st.used.Cmp(st.limit) >= 0
 	if !st.exceeded {
 		st.retryAt = nil
 	}

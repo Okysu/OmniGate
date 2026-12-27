@@ -107,6 +107,9 @@ func (s *Service) syncPlanRuleFields(ctx context.Context, q db.Querier, plan *Pl
 				changed = true
 			}
 			if patch.SyncSubscriptionLimits && old.Limit != next.Limit {
+				if err := sub.checkFlexLimit(old.ID, next.Limit, now); err != nil {
+					return 0, err
+				}
 				sub.Rules[i].Limit = next.Limit
 				changed = true
 			}
@@ -217,6 +220,9 @@ func (s *Service) AdjustQuota(ctx context.Context, actor Actor, in AdjustQuotaIn
 			}
 			before := sub.Rules[idx]
 			if in.Limit != nil {
+				if err := sub.checkFlexLimit(in.RuleID, *in.Limit, now); err != nil {
+					return err
+				}
 				sub.Rules[idx].Limit = *in.Limit
 			}
 			compiled, err := compileRules(sub.Rules)
@@ -233,6 +239,21 @@ func (s *Service) AdjustQuota(ctx context.Context, actor Actor, in AdjustQuotaIn
 			used := st.used
 			if in.Remaining != nil {
 				remaining, _ := ParseDec(*in.Remaining)
+				// The admin form displays the effective balance. Only mutate
+				// ordinary usage, not the amount advanced by real requests.
+				if f := sub.flex; f != nil && f.RuleID == r.ID && weeklyRule([]Rule{r.Rule}) {
+					effective := st
+					f.apply(&effective, now)
+					switch effective.flexMode {
+					case flexActive:
+						remaining = remaining.Sub(f.cap.Sub(f.spent))
+					case flexDeducted:
+						remaining = remaining.Add(f.spent)
+					}
+					if remaining.Sign() < 0 || remaining.Cmp(r.limit) > 0 {
+						return invalid(map[string]any{"remaining": "余量须保留未使用的弹性额度，且不能补回已提前使用的额度"})
+					}
+				}
 				if remaining.Cmp(r.limit) > 0 || (r.Meter != MeterCharge && !isCustomMeter(r.Meter) && !remaining.IsInt()) {
 					return invalid(map[string]any{"remaining": "余量不能超过上限，次数和 Token 等计量必须为整数"})
 				}

@@ -1,11 +1,32 @@
 // Display helpers for plans, quota rules and subscription usage (contract
 // phase3-api.md §1–§2). Pure functions: money formatting is injected so the
 // caller can pass `useCurrency().money` (3-decimal display amounts).
-import type { KeyQuotaOverflow, QuotaMeter, QuotaOverflow, QuotaRule, QuotaWindow, RuleUsage, Subscription } from './types'
+import type { KeyQuotaOverflow, QuotaMeter, QuotaOverflow, QuotaRule, QuotaWindow, RuleUsage, Subscription, WeeklyFlexInput } from './types'
 import { customMeterInfo, isCustomMeter } from './customMeters'
 import { formatDateTime } from './format'
 
 export type MoneyFormatter = (value: string) => string
+
+/** Only the server can offer an advance. A cached offer ends with its window. */
+export function weeklyFlexDeadline(rule?: RuleUsage): number {
+  return rule?.weeklyFlex?.status === 'available' && rule.resetsAt ? Date.parse(rule.resetsAt) : NaN
+}
+
+export function availableWeeklyFlex(rule: RuleUsage | undefined, now: number) {
+  if (rule?.windowStart && Date.parse(rule.windowStart) <= now && now < weeklyFlexDeadline(rule))
+    return rule.weeklyFlex
+}
+
+/** Echo the displayed terms so a plan edit cannot silently change the offer. */
+export function weeklyFlexConfirmation(rule: RuleUsage | undefined, now: number): WeeklyFlexInput | undefined {
+  const offer = availableWeeklyFlex(rule, now)
+  if (offer && rule?.windowStart && rule.resetsAt) {
+    return {
+      ruleId: rule.id, windowStart: rule.windowStart, resetsAt: rule.resetsAt, limit: rule.limit,
+      bps: offer.bps, cooldownDays: offer.cooldownDays,
+    }
+  }
+}
 
 export type DurationUnit = 'm' | 'h' | 'd'
 

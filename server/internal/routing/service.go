@@ -56,8 +56,10 @@ type Service struct {
 	// Refresh is the snapshot reload interval of Run.
 	Refresh time.Duration
 
-	mu    sync.RWMutex
-	rules []*Rule // all rules, by position
+	reloadMu sync.Mutex
+	aliases  map[string]ModelRoutes
+	mu       sync.RWMutex
+	rules    []*Rule // all rules, by position
 
 	rrMu sync.Mutex
 	rr   map[uuid.UUID]*atomic.Uint64
@@ -104,11 +106,18 @@ func (s *Service) load(ctx context.Context, q db.Querier) ([]*Rule, error) {
 
 // Reload refreshes the snapshot from the database.
 func (s *Service) Reload(ctx context.Context) error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
 	rules, err := s.load(ctx, s.pool)
 	if err != nil {
 		return err
 	}
+	aliases, err := s.loadModelRoutes(ctx)
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
+	s.aliases = aliases
 	s.rules = rules
 	s.mu.Unlock()
 	return nil

@@ -839,9 +839,9 @@ func (s *Service) PreviewCard(ctx context.Context, userID, id uuid.UUID) (*CardP
 		t := CardTargetSub{ID: ls.ID, Plan: IDName{ID: ls.PlanID, Name: ls.PlanName}, EndsAt: ls.EndsAt}
 		for _, r := range ls.rules {
 			st := r.state(ls.StartsAt, now, usage[usageKey{ls.ID, r.ID}])
-			t.Rules = append(t.Rules, RuleUsage{Rule: r.Rule, Used: st.used.String(), WindowStart: st.windowStart,
-				ResetsAt: st.resetsAt, Remaining: maxDec(r.limit.Sub(st.used), Dec{}).String(), Exceeded: st.exceeded})
-			t.HasUsage = t.HasUsage || st.used.Sign() > 0
+			t.Rules = append(t.Rules, r.viewUsage(st))
+			// A card resets the ordinary counter only, not already transferred units.
+			t.HasUsage = t.HasUsage || st.used.Sign() > 0 && (st.flexMode != flexActive || st.used.Cmp(r.flex.spent) > 0)
 		}
 		out.Subscriptions = append(out.Subscriptions, t)
 	}

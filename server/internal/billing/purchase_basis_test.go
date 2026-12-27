@@ -108,6 +108,18 @@ func TestPurchaseBasisIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	renew := buy(starter, nil, "18")
+	// The legacy paid order ends after 30 days. The following gifted month
+	// cannot be used as a bridge to the paid renewal for weekly advances.
+	if until, e := PaidThrough(f.ctx, f.pool, id, now); e != nil || !until.Equal(now.Add(15*24*time.Hour)) {
+		t.Fatalf("legacy paid through %v: %v", until, e)
+	}
+	gap := now.Add(16 * 24 * time.Hour)
+	if until, e := PaidThrough(f.ctx, f.pool, id, gap); e != nil || !until.Equal(gap) {
+		t.Fatalf("gift counted as paid: %v: %v", until, e)
+	}
+	if until, e := PaidThrough(f.ctx, f.pool, id, now.Add(46*24*time.Hour)); e != nil || !until.Equal(renew.Subscription.EndsAt) {
+		t.Fatalf("renewal paid through %v: %v", until, e)
+	}
 	check(mid, id, "27.50", "18", true)
 	upgraded := buy(mid, &id, "18")
 	check(top, id, "45.50", "43.60", true)

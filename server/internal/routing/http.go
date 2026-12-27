@@ -56,6 +56,7 @@ type Preview struct {
 // Previewer computes a preview (implemented by the gateway, which owns the
 // candidate selection logic).
 type Previewer interface {
+	ModelRouteModels(userID uuid.UUID) []string
 	Preview(ctx context.Context, userID uuid.UUID, role identity.Role, model, inbound string) (*Preview, error)
 }
 
@@ -78,6 +79,7 @@ func NewHandler(svc *Service, users UserLookup, preview Previewer) *Handler {
 // AdminRoutes registers the endpoints; mount on the /api/admin router.
 func (h *Handler) AdminRoutes(r chi.Router) {
 	m := r.With(auth.Require(authz.RoutesManage))
+	m.Put("/model-routes", h.saveModelRoutes(true))
 	m.Get("/routes", h.list)
 	m.Post("/routes", h.create)
 	m.Put("/routes/order", h.reorder)

@@ -125,6 +125,13 @@ func compileSub(s *Subscription) (*loadedSub, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.flex != nil {
+		for _, r := range rules {
+			if r.ID == s.flex.RuleID && weeklyRule([]Rule{r.Rule}) {
+				r.flex = s.flex
+			}
+		}
+	}
 	return &loadedSub{Subscription: s, rules: rules}, nil
 }
 
@@ -361,7 +368,15 @@ func (s *Service) RecordUsage(ctx context.Context, in RecordInput) error {
 				}
 				continue
 			}
-			ws := a.rule.recordWindow(sub.StartsAt, at, existing[usageKey{sub.ID, a.rule.ID}])
+			rows := existing[usageKey{sub.ID, a.rule.ID}]
+			ws := a.rule.recordWindow(sub.StartsAt, at, rows)
+			if f := a.rule.flex; f != nil {
+				ordinary, err := f.settle(ctx, tx, sub.ID, a.rule, ws, at, rows, a.units)
+				if err != nil {
+					return err
+				}
+				a.units = ordinary
+			}
 			if err := addUsage(ctx, tx, sub.ID, a.rule.ID, ws, a.units, at); err != nil {
 				return err
 			}
@@ -399,7 +414,7 @@ func quotaStates(ctx context.Context, q db.Querier, sub *Subscription, rules []*
 	var out []QuotaState
 	for _, r := range rules {
 		st := r.state(sub.StartsAt, at, usage[usageKey{sub.ID, r.ID}])
-		if r.limit.Sign() <= 0 || st.used.Mul(DecInt(5)).Cmp(r.limit.Mul(DecInt(4))) < 0 {
+		if st.limit.Sign() <= 0 || st.used.Mul(DecInt(5)).Cmp(st.limit.Mul(DecInt(4))) < 0 {
 			continue
 		}
 		key := ""
@@ -410,7 +425,7 @@ func quotaStates(ctx context.Context, q db.Querier, sub *Subscription, rules []*
 			key = st.windowStart.UTC().Format(time.RFC3339)
 		}
 		out = append(out, QuotaState{UserID: sub.UserID, SubscriptionID: sub.ID, PlanName: sub.PlanName, RuleID: r.ID,
-			RuleLabel: r.DisplayName(), Used: st.used.String(), Limit: r.limit.String(), Exhausted: st.exceeded,
+			RuleLabel: r.DisplayName(), Used: st.used.String(), Limit: st.limit.String(), Exhausted: st.exceeded,
 			WindowKey: key, ResetsAt: st.resetsAt})
 	}
 	return out, nil
@@ -456,12 +471,13 @@ func addUsage(ctx context.Context, tx db.Tx, sub uuid.UUID, rule string, window 
 // RuleUsage is a snapshotted rule with its current window (contract §2).
 type RuleUsage struct {
 	Rule
-	Forecast    *UsageForecast `json:"forecast,omitempty"`
-	Used        string         `json:"used"`
-	WindowStart *time.Time     `json:"windowStart"`
-	ResetsAt    *time.Time     `json:"resetsAt"`
-	Remaining   string         `json:"remaining"`
-	Exceeded    bool           `json:"exceeded"`
+	WeeklyFlex  *WeeklyFlexView `json:"weeklyFlex,omitempty"`
+	Forecast    *UsageForecast  `json:"forecast,omitempty"`
+	Used        string          `json:"used"`
+	WindowStart *time.Time      `json:"windowStart"`
+	ResetsAt    *time.Time      `json:"resetsAt"`
+	Remaining   string          `json:"remaining"`
+	Exceeded    bool            `json:"exceeded"`
 }
 
 // IDName is a reference with a display name.
@@ -478,6 +494,8 @@ type UserRef struct {
 
 // SubscriptionView is the API form of a subscription (contract §2).
 type SubscriptionView struct {
+	flexEnabled       bool
+	flexTerms         WeeklyFlexTerms
 	CanFinishDepleted bool        `json:"canFinishDepleted"`
 	BenefitGroupID    *uuid.UUID  `json:"benefitGroupId,omitempty"`
 	ID                uuid.UUID   `json:"id"`
@@ -536,6 +554,7 @@ func describe(ctx context.Context, q db.Querier, subs []*Subscription, now time.
 	out := make([]*SubscriptionView, len(loaded))
 	for i, ls := range loaded {
 		v := &SubscriptionView{
+			flexEnabled: ls.AllowWeeklyFlex && weeklyRule(ls.Rules), flexTerms: ls.flexTerms,
 			BenefitGroupID: ls.BenefitGroupID, ID: ls.ID, User: UserRef{ID: ls.UserID, DisplayName: ls.UserName}, Plan: IDName{ID: ls.PlanID, Name: ls.PlanName},
 			Status: ls.StatusAt(now), StartsAt: ls.StartsAt, EndsAt: ls.EndsAt, Source: ls.Source, Models: ls.Models,
 			Rules: make([]RuleUsage, len(ls.rules)), CreatedAt: ls.CreatedAt, UseOrder: ls.UseOrder,
@@ -561,8 +580,7 @@ func describe(ctx context.Context, q db.Querier, subs []*Subscription, now time.
 			if r.Window.Kind == WindowFlow && !st.resetsAt.Before(ls.EndsAt) {
 				st.resetsAt = nil
 			}
-			v.Rules[j] = RuleUsage{Rule: r.Rule, Used: st.used.String(), WindowStart: st.windowStart,
-				ResetsAt: st.resetsAt, Remaining: maxDec(r.limit.Sub(st.used), Dec{}).String(), Exceeded: st.exceeded}
+			v.Rules[j] = r.viewUsage(st)
 		}
 		v.CanFinishDepleted = ls.AllowFinishDepleted && v.BenefitGroupID == nil && v.Status == StatusActive && !now.Before(v.StartsAt) && (allBlocked || allModelsBlocked(ls.Models, unavailable))
 		out[i] = v

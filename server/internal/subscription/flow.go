@@ -33,7 +33,7 @@ func (c *compiledRule) flowState(start, now time.Time, rows []usageRow) ruleStat
 	if now.After(last) {
 		used = maxDec(Dec{}, used.Sub(c.accrued(now.Sub(ws)).Sub(c.accrued(last.Sub(ws)))))
 	}
-	st := ruleState{used: used, windowStart: &ws, resetsAt: &end, exceeded: used.Cmp(c.limit) >= 0}
+	st := ruleState{limit: c.limit, used: used, windowStart: &ws, resetsAt: &end, exceeded: used.Cmp(c.limit) >= 0}
 	if st.exceeded {
 		// Earliest time at which at least one nanounit is available.
 		target := used.Sub(c.limit).Add(DecNano(1)).Add(c.accrued(max(last.Sub(ws), now.Sub(ws))))

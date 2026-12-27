@@ -4,7 +4,7 @@ import type { DurationUnit } from './quota'
 import type { CalendarUnit, Plan, PlanInput, QuotaMeter, QuotaRule, QuotaWindow, WindowKind } from './types'
 import { isCustomMeter, parseCustomMeter } from './customMeters'
 import { amountSign, isValidAmount, toNano } from './money'
-import { durationError, parseDuration, PERIOD_RANGE, WINDOW_DURATION_RANGE } from './quota'
+import { durationError, durationMinutes, parseDuration, PERIOD_RANGE, WINDOW_DURATION_RANGE } from './quota'
 
 export const RULE_ID_RE = /^[a-z0-9_-]{1,32}$/
 export const MAX_RULES = 10
@@ -12,6 +12,8 @@ const MAX_NAME = 100
 const MAX_DESC = 2000
 const MAX_LABEL = 64
 const MAX_MODELS = 200
+const DEFAULT_FLEX_BPS = 2000
+const DEFAULT_FLEX_COOLDOWN_DAYS = 30
 
 export interface WeightRow {
   model: string
@@ -52,6 +54,9 @@ export interface PlanFormState {
   listPrice: string
   durationN: number | string
   durationUnit: DurationUnit
+  allowWeeklyFlex: boolean
+  weeklyFlexPercent: number | string
+  weeklyFlexCooldownDays: number | string
   allowFinishDepleted: boolean
   stackable: boolean
   /** Upgrade group ("" = ungrouped). */
@@ -237,6 +242,9 @@ export function emptyPlanForm(): PlanFormState {
     hidden: false,
     durationN: 30,
     durationUnit: 'd',
+    allowWeeklyFlex: false,
+    weeklyFlexPercent: DEFAULT_FLEX_BPS / 100,
+    weeklyFlexCooldownDays: DEFAULT_FLEX_COOLDOWN_DAYS,
     allowFinishDepleted: true,
     stackable: false,
     group: '',
@@ -255,6 +263,9 @@ export function formFromPlan(p: Plan): PlanFormState {
     hidden: p.hidden ?? false,
     durationN: d.n,
     durationUnit: d.unit,
+    allowWeeklyFlex: p.allowWeeklyFlex ?? false,
+    weeklyFlexPercent: (p.weeklyFlexBps ?? DEFAULT_FLEX_BPS) / 100,
+    weeklyFlexCooldownDays: p.weeklyFlexCooldownDays ?? DEFAULT_FLEX_COOLDOWN_DAYS,
     allowFinishDepleted: p.allowFinishDepleted ?? true,
     stackable: p.stackable,
     group: p.group ?? '',
@@ -275,6 +286,12 @@ export function buildPlanPayload(f: PlanFormState): PlanInput {
     duration: joinDuration(f.durationN, f.durationUnit),
     models: [...new Set(f.models.map(m => m.trim()).filter(Boolean))],
     rules: f.rules.map(ruleFromForm),
+    allowWeeklyFlex: f.allowWeeklyFlex,
+    // Omit hidden inputs so disabling a plan keeps its saved terms.
+    ...(f.allowWeeklyFlex && {
+      weeklyFlexBps: Math.round(Number(f.weeklyFlexPercent) * 100),
+      weeklyFlexCooldownDays: Number(f.weeklyFlexCooldownDays),
+    }),
     allowFinishDepleted: f.allowFinishDepleted,
     stackable: f.stackable,
     group: f.group.trim(),
@@ -377,6 +394,18 @@ export function validatePlanForm(f: PlanFormState): Record<string, string> {
     e.rules = `必须有 1 到 ${MAX_RULES} 条规则`
   const seen = new Set<string>()
   f.rules.forEach((r, i) => validateRule(r, i, e, seen))
+  if (f.allowWeeklyFlex) {
+    const percent = String(f.weeklyFlexPercent).trim()
+    if (!/^\d+(\.\d{1,2})?$/.test(percent) || Number(percent) < 0.01 || Number(percent) > 99.99)
+      e.weeklyFlexBps = '请输入 0.01 到 99.99 之间的数值，最多两位小数'
+    const cooldown = Number(f.weeklyFlexCooldownDays)
+    if (!Number.isInteger(cooldown) || cooldown < 1 || cooldown > 366)
+      e.weeklyFlexCooldownDays = '冷却时间须为 1 到 366 天的整数'
+    const rule = f.rules[0]
+    if (f.hidden || f.stackable || f.rules.length !== 1 || !rule || rule.meter !== 'charge' || rule.models.length
+      || rule.windowKind !== 'session' || durationMinutes(joinDuration(rule.durationN, rule.durationUnit)) !== 7 * 1440)
+      e.allowWeeklyFlex = '请选择非叠加的公开套餐，并只设置一条全模型共享的 7 天会话金额规则'
+  }
   return e
 }
 

@@ -147,6 +147,22 @@ func paidTerms(ctx context.Context, q db.Querier, id uuid.UUID) ([]paidTerm, err
 	return terms, nil
 }
 
+// PaidThrough uses the same payment evidence as upgrade credit, including
+// pre-segment orders. A free extension between paid periods breaks continuity.
+func PaidThrough(ctx context.Context, q db.Querier, id uuid.UUID, now time.Time) (time.Time, error) {
+	terms, err := paidTerms(ctx, q, id)
+	if err != nil {
+		return time.Time{}, err
+	}
+	end := now
+	for _, term := range terms {
+		if term.value > 0 && !term.start.After(end) && term.end.After(end) {
+			end = term.end
+		}
+	}
+	return end, nil
+}
+
 // Compare final amounts after the campaign cap and member rounding. On a tie
 // the member already has the same price, so leave limited stock for others.
 func purchasePrice(p *subscription.Plan, level MemberLevel, action string, offer *Campaign) (money.Amount, bool) {

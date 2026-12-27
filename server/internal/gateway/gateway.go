@@ -119,6 +119,8 @@ type Gateway struct {
 	opts        Options
 	wg          sync.WaitGroup
 	performance routing.Performance
+	modelPins   *affinity.Store
+	pinMu       sync.Mutex
 	latency     *routing.Latency
 	closing     chan struct{} // closed by StopDraining
 	closeOnce   sync.Once
@@ -140,7 +142,7 @@ func New(k *keys.Service, reg *channel.Registry, prices *pricing.Service, b Bill
 	if o.MaxImageBodyBytes == 0 {
 		o.MaxImageBodyBytes = defaultImageBodyBytes
 	}
-	g := &Gateway{keys: k, reg: reg, prices: prices, billing: b, quota: q, logs: logs, log: log, opts: o, latency: routing.NewLatency(), closing: make(chan struct{})}
+	g := &Gateway{modelPins: affinity.NewStore(nil), keys: k, reg: reg, prices: prices, billing: b, quota: q, logs: logs, log: log, opts: o, latency: routing.NewLatency(), closing: make(chan struct{})}
 	if o.Routes != nil {
 		g.latency = o.Routes.Latency
 	}
@@ -294,11 +296,13 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var names []string
-	for m := range g.reg.Models(a.UserID, a.Key.Policy.AllowedChannels) {
+	visible := g.reg.Models(a.UserID, a.Key.Policy.AllowedChannels)
+	for m := range visible {
 		if a.Key.Policy.AllowsModel(m) {
 			names = append(names, m)
 		}
 	}
+	names = g.appendModelAliases(names, a, visible)
 	slices.Sort(names)
 	now := time.Now().UTC()
 	var body map[string]any
@@ -356,6 +360,12 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, protocol.Anthropic, protocol.NewError(protocol.ErrInvalidRequest, "missing model"))
 		return
 	}
+	probe := &reqState{auth: a, start: time.Now(), dialect: protocol.Anthropic, client: clientdetect.Detect(r.Header), body: body, info: protocol.RequestInfo{Model: req.Model, BodyBytes: len(body)}}
+	if err := g.resolveModelRoute(w, r, probe); err != nil {
+		writeError(w, r, protocol.Anthropic, err)
+		return
+	}
+	req.Model, body = probe.info.Model, probe.body
 	if !a.Key.Policy.AllowsModel(req.Model) {
 		writeError(w, r, protocol.Anthropic, protocol.NewError(protocol.ErrPermission, "model not allowed for this key"))
 		return
@@ -363,7 +373,7 @@ func (g *Gateway) countTokens(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	rule := g.match(req.Model, a.UserRole, now)
 	cands, _ := g.candidates(a.UserID, a.Key.Policy.AllowedChannels, req.Model, protocol.Anthropic, rule)
-	if len(cands) == 0 && rule != nil {
+	if len(cands) == 0 && rule != nil && probe.choice == nil {
 		for _, fallback := range rule.FallbackModels {
 			if fallback == req.Model || !a.Key.Policy.AllowsModel(fallback) {
 				continue
@@ -655,6 +665,9 @@ type reqState struct {
 	abort bool
 	// affinity is the request's session affinity state (nil = no rule applied).
 	affinity *affinity.Session
+	choice   *modelChoice
+	// Each classification must settle before the next node checks spend and quota.
+	classifier, settlementPending bool
 	// client is the client detected from the request headers (once per
 	// request; affinity client_include and the log entry use it).
 	client clientdetect.Client
@@ -785,6 +798,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) *p
 	}
 	info := st.info
 	st.entry.Model, st.entry.Stream = info.Model, info.Stream
+	if st.raw == nil && (openAIText(st.dialect) || st.dialect == protocol.Anthropic) {
+		if err := g.resolveModelRoute(w, r, st); err != nil {
+			return err
+		}
+		info = st.info
+	}
 	if !a.Key.Policy.AllowsModel(info.Model) {
 		return protocol.NewError(protocol.ErrPermission, fmt.Sprintf("this API key is not allowed to use model %q", info.Model))
 	}
@@ -876,13 +895,21 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 	models := []string{info.Model}
 	if rule != nil {
 		retry = rule.Retry
-		if st.raw == nil || st.raw.entry.Route.FixedModel() == "" { // a fixed-model address serves nothing else
+		// Personal routes opt into specific models and prices. Keep channel
+		// retries but never append unrelated cross-model fallbacks.
+		if st.choice == nil && (st.raw == nil || st.raw.entry.Route.FixedModel() == "") {
 			models = append(models, rule.FallbackModels...)
 		}
 	}
 	var anchor *string
 	if st.edge != nil {
 		anchor = &st.edge.meta.Anchor
+	}
+	// Carry the same conversation into the anchor-based channel policy
+	// without passing a client session id upstream or re-hashing a large prompt.
+	if st.choice != nil && st.choice.pinned {
+		v := fmt.Sprintf("model-route-%x", st.choice.key)
+		anchor = &v
 	}
 	affinityReq := affinity.Request{PrecomputedAnchor: anchor, UserID: a.UserID, GroupID: a.GroupID, Model: info.Model,
 		Path: r.URL.Path, Dialect: st.dialect, UserAgent: r.UserAgent(), Client: st.client.ID, Header: r.Header, Body: st.body}
@@ -1101,6 +1128,9 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request, st *reqState) *p
 				if gerr == nil {
 					st.pending = nil // recovered within the request
 					st.affinity.Served(c.rt.ID, i == 0)
+					if st.choice != nil && st.entry.ErrorClass == nil && st.entry.StatusCode >= 200 && st.entry.StatusCode < 300 {
+						g.commitModelChoice(st.choice)
+					}
 					return nil
 				}
 				if !canRetry {
@@ -1911,6 +1941,7 @@ func (g *Gateway) unary(w http.ResponseWriter, st *reqState, rt *channel.Runtime
 		return fail(protocol.NewError(protocol.ErrUpstreamInvalid, "upstream returned a malformed response"), routing.RetryServerError, true)
 	}
 	out = st.tools.Restore(out)
+	st.noteRouteResponse(out, false)
 	g.reg.Breaker.Success(channel.Target{Channel: rt.ID, Model: st.info.Model})
 	g.writeHeaders(w, st, "application/json")
 	if _, writeErr := w.Write(out); writeErr == nil && st.controlResponse != nil {
@@ -1965,6 +1996,7 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, st *reqState, r
 		if len(b) == 0 || gone {
 			return true
 		}
+		st.noteRouteResponse(b, true)
 		if !st.written {
 			g.writeHeaders(w, st, "text/event-stream; charset=utf-8")
 			t := st.markFirstByte()
@@ -2250,14 +2282,17 @@ func (g *Gateway) settle(st *reqState, charge money.Amount, wallet bool, quota *
 	if rec != nil {
 		s.Increments = rec.Increments()
 	}
-	if st.edge != nil && st.edge.receipt {
+	if st.classifier || st.edge != nil && st.edge.receipt {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := g.applySettlement(ctx, s, rec); err == nil {
-			st.edge.acked = true
+			if st.edge != nil {
+				st.edge.acked = true
+			}
 			return
 		} else {
-			g.log.Warn("edge settlement pending", "request_id", s.RequestID, "err", err)
+			st.settlementPending = true
+			g.log.Warn("synchronous settlement pending", "request_id", s.RequestID, "err", err)
 		}
 	}
 	g.wg.Add(1)

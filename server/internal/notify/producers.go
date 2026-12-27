@@ -363,6 +363,9 @@ func (s *Service) BalanceRead(_ context.Context, r channel.BalanceReading) {
 			return
 		}
 		mark := "upstream_low:" + c.ID.String()
+		if c.Threshold != nil && r.RunwayHours != nil {
+			s.notifyRunway(ctx, c, r)
+		}
 		if !channel.BalanceLow(r.Total, c.Threshold) {
 			if err := s.clearMark(ctx, mark); err != nil {
 				s.log.Error("upstream balance re-arm", "err", err)
@@ -379,6 +382,46 @@ func (s *Service) BalanceRead(_ context.Context, r channel.BalanceReading) {
 				Body:  fmt.Sprintf("渠道「%s」的上游余额为 %s %s，已低于告警阈值 %s %s。", c.Name, r.Total, r.Currency, *c.Threshold, r.Currency),
 				Data:  map[string]any{"total": r.Total, "currency": r.Currency, "threshold": *c.Threshold, "available": r.Available}}
 		})
+	})
+}
+
+// Alert once per crossed threshold. A single large drop produces only the
+// most urgent message. Recharge re-arms each recovered band.
+func (s *Service) notifyRunway(ctx context.Context, c *channelInfo, r channel.BalanceReading) {
+	hours := *r.RunwayHours
+	emit := false
+	for _, threshold := range []int{3, 6, 12, 24} {
+		key := fmt.Sprintf("upstream_hours:%s:%d", c.ID, threshold)
+		if hours >= float64(threshold) {
+			if err := s.clearMark(ctx, key); err != nil {
+				s.log.Warn("re-arm upstream forecast", "err", err)
+			}
+			continue
+		}
+		fresh, err := s.setMark(ctx, key, hours)
+		if err != nil {
+			s.log.Warn("record upstream forecast", "err", err)
+			return
+		}
+		emit = emit || fresh
+	}
+	if !emit {
+		return
+	}
+	hint := "请留意上游余额。"
+	switch {
+	case hours < 3:
+		hint = "请立即补充余额或检查备用渠道。"
+	case hours < 6:
+		hint = "请尽快补充余额，相关平台渠道暂停新开弹性周额度。"
+	case hours < 12:
+		hint = "请尽快安排充值。"
+	}
+	s.emitChannel(ctx, c.ID, func(c *channelInfo) Event {
+		return Event{Type: TypeUpstreamBalanceLow, Key: "upstream.runway:" + c.ID.String() + ":" + strconv.FormatInt(r.FetchedAt.UnixNano(), 10),
+			Title: "渠道「" + c.Name + "」上游余额预警",
+			Body:  fmt.Sprintf("按近 24 小时高峰用量并预留 10%%，预计还能使用 %.1f 小时。%s", hours, hint),
+			Data:  map[string]any{"runwayHours": hours, "total": r.Total, "currency": r.Currency}}
 	})
 }
 

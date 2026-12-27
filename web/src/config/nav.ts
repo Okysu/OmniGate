@@ -10,6 +10,7 @@ import {
   Gift,
   Orbit,
   Award,
+  GitFork,
   KeyRound,
   LayoutDashboard,
   Network,
@@ -101,6 +102,12 @@ export const NAV_GROUPS: NavGroup[] = [
         to: '/console/models',
         icon: SlidersHorizontal,
         permission: 'models.manage',
+      },
+      {
+        title: '模型路由',
+        to: '/console/model-routes',
+        icon: GitFork,
+        permission: 'keys.own',
       },
       {
         title: 'API Keys',
