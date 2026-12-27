@@ -151,6 +151,7 @@ type Plan struct {
 	AllowWeeklyFlex        bool
 	WeeklyFlexBPS          int
 	WeeklyFlexCooldownDays int
+	WeeklyFlexTriggerBPS   int
 	AllowFinishDepleted    bool
 	Stackable              bool
 	// Group: plans of one group can be upgraded into each other (e.g. "GPT",
@@ -176,6 +177,7 @@ type PlanInput struct {
 	AllowWeeklyFlex        bool
 	WeeklyFlexBPS          *int
 	WeeklyFlexCooldownDays *int
+	WeeklyFlexTriggerBPS   *int
 	AllowFinishDepleted    bool
 	Stackable              bool
 	Group                  string
@@ -197,6 +199,7 @@ type PlanPatch struct {
 	AllowWeeklyFlex        *bool
 	WeeklyFlexBPS          *int
 	WeeklyFlexCooldownDays *int
+	WeeklyFlexTriggerBPS   *int
 	AllowFinishDepleted    *bool
 	Stackable              *bool
 	Group                  *string
@@ -260,6 +263,11 @@ func validatePlan(in *PlanInput) error {
 	} else if *in.WeeklyFlexCooldownDays < 1 || *in.WeeklyFlexCooldownDays > 366 {
 		details["weeklyFlexCooldownDays"] = "冷却时间须为 1 到 366 天的整数"
 	}
+	if in.WeeklyFlexTriggerBPS == nil {
+		in.WeeklyFlexTriggerBPS = ptr(defaultFlexTriggerBPS)
+	} else if *in.WeeklyFlexTriggerBPS < 1 || *in.WeeklyFlexTriggerBPS > 10000 {
+		details["weeklyFlexTriggerBps"] = "开启门槛须在 0.01% 到 100% 之间"
+	}
 	if in.Status != PlanActive && in.Status != PlanArchived {
 		details["status"] = "必须为 active 或 archived"
 	}
@@ -277,14 +285,14 @@ func validatePlan(in *PlanInput) error {
 const planCols = `p.id, p.name, p.description, p.list_price_nano, p.duration, p.models, p.rules, p.stackable, p.status,
 	(SELECT count(*) FROM subscriptions s WHERE s.plan_id = p.id AND s.status = 'active' AND s.ends_at > $1),
 	p.version, p.created_at, p.updated_at, p.plan_group, p.stock, p.hidden, p.allow_finish_depleted,
-	p.allow_weekly_flex, p.weekly_flex_bps, p.weekly_flex_cooldown_days`
+	p.allow_weekly_flex, p.weekly_flex_bps, p.weekly_flex_cooldown_days, p.weekly_flex_trigger_bps`
 
 func scanPlan(row db.Row) (*Plan, error) {
 	var p Plan
 	var price *int64
 	if err := row.Scan(&p.ID, &p.Name, &p.Description, &price, &p.Duration, &p.Models, &p.Rules, &p.Stackable,
 		&p.Status, &p.Subscribers, &p.Version, &p.CreatedAt, &p.UpdatedAt, &p.Group, &p.Stock, &p.Hidden, &p.AllowFinishDepleted,
-		&p.AllowWeeklyFlex, &p.WeeklyFlexBPS, &p.WeeklyFlexCooldownDays); err != nil {
+		&p.AllowWeeklyFlex, &p.WeeklyFlexBPS, &p.WeeklyFlexCooldownDays, &p.WeeklyFlexTriggerBPS); err != nil {
 		return nil, err
 	}
 	if price != nil {
@@ -315,7 +323,7 @@ func planAudit(p *Plan) map[string]any {
 	}
 	return map[string]any{"name": p.Name, "description": p.Description, "listPrice": price, "duration": p.Duration,
 		"models": p.Models, "rules": p.Rules, "allowWeeklyFlex": p.AllowWeeklyFlex,
-		"weeklyFlexBps": p.WeeklyFlexBPS, "weeklyFlexCooldownDays": p.WeeklyFlexCooldownDays,
+		"weeklyFlexBps": p.WeeklyFlexBPS, "weeklyFlexCooldownDays": p.WeeklyFlexCooldownDays, "weeklyFlexTriggerBps": p.WeeklyFlexTriggerBPS,
 		"allowFinishDepleted": p.AllowFinishDepleted, "stackable": p.Stackable, "group": p.Group, "status": p.Status, "stock": p.Stock, "hidden": p.Hidden}
 }
 
@@ -400,11 +408,11 @@ func (s *Service) CreatePlan(ctx context.Context, actor Actor, in PlanInput, met
 	err = db.InTx(ctx, s.pool, func(tx db.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO plans (id, name, description, list_price_nano, duration, models, rules,
 				stackable, status, created_by, created_at, updated_at, plan_group, stock, hidden, allow_finish_depleted,
-				allow_weekly_flex, weekly_flex_bps, weekly_flex_cooldown_days)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16, $17, $18)`,
+				allow_weekly_flex, weekly_flex_bps, weekly_flex_cooldown_days, weekly_flex_trigger_bps)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 			id, in.Name, in.Description, priceNano(in.ListPrice), in.Duration, models, rules, in.Stackable, in.Status,
 			createdBy, now, in.Group, stockValue(in.Stock), in.Hidden, in.AllowFinishDepleted,
-			in.AllowWeeklyFlex, *in.WeeklyFlexBPS, *in.WeeklyFlexCooldownDays); err != nil {
+			in.AllowWeeklyFlex, *in.WeeklyFlexBPS, *in.WeeklyFlexCooldownDays, *in.WeeklyFlexTriggerBPS); err != nil {
 			return err
 		}
 		var err error
@@ -437,7 +445,8 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 		}
 		in := PlanInput{Name: cur.Name, Description: cur.Description, ListPrice: cur.ListPrice, Duration: cur.Duration,
 			Models: cur.Models, Rules: cur.Rules, Stackable: cur.Stackable, Group: cur.Group, Status: cur.Status, Stock: &cur.Stock, Hidden: cur.Hidden, AllowFinishDepleted: cur.AllowFinishDepleted,
-			AllowWeeklyFlex: cur.AllowWeeklyFlex, WeeklyFlexBPS: &cur.WeeklyFlexBPS, WeeklyFlexCooldownDays: &cur.WeeklyFlexCooldownDays}
+			AllowWeeklyFlex: cur.AllowWeeklyFlex, WeeklyFlexBPS: &cur.WeeklyFlexBPS,
+			WeeklyFlexCooldownDays: &cur.WeeklyFlexCooldownDays, WeeklyFlexTriggerBPS: &cur.WeeklyFlexTriggerBPS}
 		if patch.Stock != nil {
 			in.Stock = patch.Stock
 		}
@@ -471,6 +480,9 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 		if patch.WeeklyFlexCooldownDays != nil {
 			in.WeeklyFlexCooldownDays = patch.WeeklyFlexCooldownDays
 		}
+		if patch.WeeklyFlexTriggerBPS != nil {
+			in.WeeklyFlexTriggerBPS = patch.WeeklyFlexTriggerBPS
+		}
 		if patch.AllowFinishDepleted != nil {
 			in.AllowFinishDepleted = *patch.AllowFinishDepleted
 		}
@@ -501,10 +513,10 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 		rules, _ := json.Marshal(in.Rules)
 		if _, err := tx.Exec(ctx, `UPDATE plans SET name = $2, description = $3, list_price_nano = $4, duration = $5,
 				models = $6, rules = $7, stackable = $8, status = $9, version = version + 1, updated_at = $10, plan_group = $11, stock = $12, hidden = $13, allow_finish_depleted = $14,
-				allow_weekly_flex = $15, weekly_flex_bps = $16, weekly_flex_cooldown_days = $17
+				allow_weekly_flex = $15, weekly_flex_bps = $16, weekly_flex_cooldown_days = $17, weekly_flex_trigger_bps = $18
 			WHERE id = $1`, id, in.Name, in.Description, priceNano(in.ListPrice), in.Duration, models, rules,
 			in.Stackable, in.Status, now, in.Group, stockValue(in.Stock), in.Hidden, in.AllowFinishDepleted,
-			in.AllowWeeklyFlex, *in.WeeklyFlexBPS, *in.WeeklyFlexCooldownDays); err != nil {
+			in.AllowWeeklyFlex, *in.WeeklyFlexBPS, *in.WeeklyFlexCooldownDays, *in.WeeklyFlexTriggerBPS); err != nil {
 			return err
 		}
 		if p, err = scanPlan(tx.QueryRow(ctx, `SELECT `+planCols+` FROM plans p WHERE p.id = $2`, now, id)); err != nil {
@@ -588,7 +600,7 @@ func (s *Subscription) StatusAt(now time.Time) string {
 
 const subCols = `s.id, s.user_id, u.display_name, s.plan_id, s.plan_name, s.models, s.rules, s.starts_at, s.ends_at,
 	s.status, s.source, s.source_ref, s.cancelled_at, s.cancel_note, s.created_at, s.version, s.use_order, s.benefit_group_id,
-	sp.allow_finish_depleted, sp.allow_weekly_flex, sp.weekly_flex_bps, sp.weekly_flex_cooldown_days, s.flex_state`
+	sp.allow_finish_depleted, sp.allow_weekly_flex, sp.weekly_flex_bps, sp.weekly_flex_cooldown_days, sp.weekly_flex_trigger_bps, s.flex_state`
 
 // liveOrder is the order subscriptions are used in: the user's chosen order
 // first, then soonest to expire first.
@@ -601,7 +613,7 @@ func scanSub(row db.Row) (*Subscription, error) {
 	var raw *string
 	if err := row.Scan(&s.ID, &s.UserID, &s.UserName, &s.PlanID, &s.PlanName, &s.Models, &s.Rules, &s.StartsAt,
 		&s.EndsAt, &s.State, &s.Source, &s.SourceRef, &s.CancelledAt, &s.CancelNote, &s.CreatedAt, &s.Version, &s.UseOrder, &s.BenefitGroupID,
-		&s.AllowFinishDepleted, &s.AllowWeeklyFlex, &s.flexTerms.BPS, &s.flexTerms.CooldownDays, &raw); err != nil {
+		&s.AllowFinishDepleted, &s.AllowWeeklyFlex, &s.flexTerms.BPS, &s.flexTerms.CooldownDays, &s.flexTerms.TriggerBPS, &raw); err != nil {
 		return nil, err
 	}
 	if raw != nil {

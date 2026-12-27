@@ -22,14 +22,103 @@ func flexPlan() PlanInput {
 
 func newFlexFixture(t *testing.T) (*fixture, Actor, uuid.UUID, WeeklyFlexInput) {
 	t.Helper()
+	return flexFixtureWithUsage(t, "80.01")
+}
+
+func flexFixtureWithUsage(t *testing.T, charge string) (*fixture, Actor, uuid.UUID, WeeklyFlexInput) {
+	t.Helper()
 	f := newFixture(t)
 	u := f.user(identity.RoleUser)
 	v, _ := f.grant(u.ID, f.plan(flexPlan()).ID, 2)
 	f.svc.PaidThrough = func(context.Context, db.Querier, uuid.UUID, time.Time) (time.Time, error) { return v.EndsAt, nil }
-	in := WeeklyFlexInput{RuleID: "week", Start: f.now, Reset: f.now.Add(7 * day), Limit: "80"}
-	f.record(v.ID, "m", protocol.Usage{}, "80.01", f.now)
+	in := WeeklyFlexInput{WeeklyFlexTerms: WeeklyFlexTerms{BPS: 2000, CooldownDays: 30, TriggerBPS: 8000},
+		RuleID: "week", Start: f.now, Reset: f.now.Add(7 * day), Limit: "80"}
+	f.record(v.ID, "m", protocol.Usage{}, charge, f.now)
 	f.now = f.now.Add(time.Minute)
 	return f, u, v.ID, in
+}
+
+func TestWeeklyFlexEarlyActivation(t *testing.T) {
+	f, u, id, in := flexFixtureWithUsage(t, "63.999999999")
+	h := newHTTP(t, f)
+	activate := func(body WeeklyFlexInput, want int) {
+		t.Helper()
+		path := "/api/billing/subscriptions/" + id.String() + "/weekly-flex"
+		if st, res := h.do(u, identity.RoleUser, "POST", path, body); st != want {
+			t.Fatalf("activation: got %d want %d: %v", st, want, res)
+		}
+	}
+	rule := func() RuleUsage { return f.mine(u.ID)[0].Rules[0] }
+	if w := rule().WeeklyFlex; w == nil || w.Status != "standby" || w.TriggerBPS != 8000 {
+		t.Fatalf("below threshold: %+v", w)
+	}
+	activate(in, 409)
+	f.record(id, "m", protocol.Usage{}, "0.000000001", f.now)
+	if r := rule(); r.Exceeded || r.Remaining != "16" || r.WeeklyFlex == nil || r.WeeklyFlex.Status != "available" {
+		t.Fatalf("at threshold: %+v", r)
+	}
+	admitted(t, f.decide(u.ID, "m", f.now), id)
+	other := in
+	other.TriggerBPS = 0
+	activate(other, 409)
+	activate(in, 200)
+	check := func(used, left, spent, next string) {
+		t.Helper()
+		r := rule()
+		w := r.WeeklyFlex
+		if r.Exceeded || r.Limit != "96" || r.Used != used || r.Remaining != left || !r.ResetsAt.Equal(in.Reset) ||
+			w == nil || w.Status != "active" || w.Spent != spent || w.NextLimit != next {
+			t.Fatalf("unexpected settlement: %+v %+v", r, w)
+		}
+	}
+	check("64", "32", "0", "80")
+	f.record(id, "m", protocol.Usage{}, "10", f.now)
+	check("74", "22", "0", "80")
+	// A single request spans the last 6 ordinary units and 5 advanced units.
+	f.record(id, "m", protocol.Usage{}, "11", f.now)
+	check("85", "11", "5", "75")
+	f.now = in.Reset
+	if r := rule(); r.Limit != "75" || r.Remaining != "75" || r.WeeklyFlex.Status != "deducted" {
+		t.Fatalf("next window: %+v", r)
+	}
+}
+
+func TestWeeklyFlexRechecksTriggerBeforeActivation(t *testing.T) {
+	f, u, id, in := flexFixtureWithUsage(t, "64")
+	admin := f.user(identity.RoleSystemAdmin)
+	planID := f.mine(u.ID)[0].Plan.ID
+	edit := func(version, trigger int, status string) {
+		t.Helper()
+		if _, err := f.svc.UpdatePlan(f.ctx, admin, planID, PlanPatch{Version: version, WeeklyFlexTriggerBPS: &trigger}, RequestMeta{}); err != nil {
+			t.Fatal(err)
+		}
+		if w := f.mine(u.ID)[0].Rules[0].WeeklyFlex; w == nil || w.TriggerBPS != trigger || w.Status != status {
+			t.Fatalf("edited threshold: %+v", w)
+		}
+	}
+	reject := func() {
+		t.Helper()
+		if _, err := f.svc.ActivateWeeklyFlex(f.ctx, u, id, in, RequestMeta{}); errCode(err) != "weekly_flex_unavailable" {
+			t.Fatalf("stale activation: %v", err)
+		}
+	}
+	edit(1, 10000, "standby")
+	in.TriggerBPS = 10000
+	reject()
+	edit(2, 7525, "available")
+	in.TriggerBPS = 8000 // Usage meets both thresholds, but the dialog is stale.
+	reject()
+	in.TriggerBPS = 7525
+	remaining := "20" // Now at 75%, just below the new threshold.
+	_, err := f.svc.AdjustQuota(f.ctx, admin, AdjustQuotaInput{Target: Target{IDs: []uuid.UUID{id}}, RuleID: "week", Remaining: &remaining}, false, RequestMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	f.record(id, "m", protocol.Usage{}, "0.2", f.now)
+	if _, err := f.svc.ActivateWeeklyFlex(f.ctx, u, id, in, RequestMeta{}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestWeeklyFlexAdmissionAndSettlement(t *testing.T) {
@@ -311,20 +400,20 @@ func TestWeeklyFlexPlanTermsHTTP(t *testing.T) {
 		t.Helper()
 		p := flexPlan()
 		body := map[string]any{"name": name, "duration": p.Duration, "models": p.Models, "rules": p.Rules, "allowWeeklyFlex": true}
-		bps, days := 2000, 30
+		bps, days, trigger := 2000, 30, 8000
 		if custom {
-			bps, days = 2027, 15
-			body["weeklyFlexBps"], body["weeklyFlexCooldownDays"] = bps, days
+			bps, days, trigger = 2027, 15, 8525
+			body["weeklyFlexBps"], body["weeklyFlexCooldownDays"], body["weeklyFlexTriggerBps"] = bps, days, trigger
 		}
 		st, got := h.do(admin, identity.RoleSystemAdmin, "POST", path, body)
-		if st != 201 || got["weeklyFlexBps"] != float64(bps) || got["weeklyFlexCooldownDays"] != float64(days) {
+		if st != 201 || got["weeklyFlexBps"] != float64(bps) || got["weeklyFlexCooldownDays"] != float64(days) || got["weeklyFlexTriggerBps"] != float64(trigger) {
 			t.Fatalf("create: %d %v", st, got)
 		}
 		return got["id"].(string)
 	}
 	original := create("default", false)
 	id := create("custom", true)
-	for field, invalid := range map[string][]int{"weeklyFlexBps": {-1, 0, 10000}, "weeklyFlexCooldownDays": {-1, 0, 367}} {
+	for field, invalid := range map[string][]int{"weeklyFlexBps": {-1, 0, 10000}, "weeklyFlexCooldownDays": {-1, 0, 367}, "weeklyFlexTriggerBps": {-1, 0, 10001}} {
 		for _, bad := range invalid {
 			st, got := h.do(admin, identity.RoleSystemAdmin, "PATCH", path+"/"+id, map[string]any{"version": 1, field: bad})
 			if _, details := errOf(got); st != 422 || details[field] == nil {
@@ -332,20 +421,22 @@ func TestWeeklyFlexPlanTermsHTTP(t *testing.T) {
 			}
 		}
 	}
-	patch := func(body map[string]any, bps, days int) {
+	patch := func(body map[string]any, bps, days, trigger int) {
 		t.Helper()
 		st, got := h.do(admin, identity.RoleSystemAdmin, "PATCH", path+"/"+id, body)
-		if st != 200 || got["weeklyFlexBps"] != float64(bps) || got["weeklyFlexCooldownDays"] != float64(days) {
+		if st != 200 || got["weeklyFlexBps"] != float64(bps) || got["weeklyFlexCooldownDays"] != float64(days) || got["weeklyFlexTriggerBps"] != float64(trigger) {
 			t.Fatalf("patch: %d %v", st, got)
 		}
 	}
-	patch(map[string]any{"version": 1, "weeklyFlexBps": 1}, 1, 15)
-	patch(map[string]any{"version": 2, "weeklyFlexCooldownDays": 366}, 1, 366)
-	patch(map[string]any{"version": 3, "weeklyFlexBps": 9999, "weeklyFlexCooldownDays": 1}, 9999, 1)
-	patch(map[string]any{"version": 4, "allowWeeklyFlex": false}, 9999, 1)
-	patch(map[string]any{"version": 5, "allowWeeklyFlex": true}, 9999, 1)
+	patch(map[string]any{"version": 1, "weeklyFlexBps": 1}, 1, 15, 8525)
+	patch(map[string]any{"version": 2, "weeklyFlexCooldownDays": 366}, 1, 366, 8525)
+	patch(map[string]any{"version": 3, "weeklyFlexBps": 9999, "weeklyFlexCooldownDays": 1}, 9999, 1, 8525)
+	patch(map[string]any{"version": 4, "allowWeeklyFlex": false}, 9999, 1, 8525)
+	patch(map[string]any{"version": 5, "allowWeeklyFlex": true}, 9999, 1, 8525)
+	patch(map[string]any{"version": 6, "weeklyFlexTriggerBps": 1}, 9999, 1, 1)
+	patch(map[string]any{"version": 7, "weeklyFlexTriggerBps": 10000}, 9999, 1, 10000)
 	p, err := f.svc.GetPlan(f.ctx, uuid.MustParse(original))
-	if err != nil || p.WeeklyFlexBPS != 2000 || p.WeeklyFlexCooldownDays != 30 {
+	if err != nil || p.WeeklyFlexBPS != 2000 || p.WeeklyFlexCooldownDays != 30 || p.WeeklyFlexTriggerBPS != 8000 {
 		t.Fatalf("other plan changed: %+v %v", p, err)
 	}
 }
@@ -354,23 +445,23 @@ func TestWeeklyFlexTermsPinnedAcrossPlans(t *testing.T) {
 	f, u, id, in := newFlexFixture(t)
 	admin := f.user(identity.RoleSystemAdmin)
 	planID := f.mine(u.ID)[0].Plan.ID
-	change := func(version, bps, days int) {
+	change := func(version, bps, days, trigger int) {
 		t.Helper()
 		_, err := f.svc.UpdatePlan(f.ctx, admin, planID, PlanPatch{
-			Version: version, WeeklyFlexBPS: &bps, WeeklyFlexCooldownDays: &days,
+			Version: version, WeeklyFlexBPS: &bps, WeeklyFlexCooldownDays: &days, WeeklyFlexTriggerBPS: &trigger,
 		}, RequestMeta{})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Terms also apply to existing paid subscriptions that have not activated yet.
-	change(1, 2027, 4)
+	change(1, 2027, 4, 9200)
 	r := f.mine(u.ID)[0].Rules[0]
-	want := WeeklyFlexTerms{BPS: 2027, CooldownDays: 4}
+	want := WeeklyFlexTerms{BPS: 2027, CooldownDays: 4, TriggerBPS: 9200}
 	if w := r.WeeklyFlex; w == nil || w.WeeklyFlexTerms != want || w.Cap != "16.216" || w.NextLimit != "63.784" {
 		t.Fatalf("unexpected edited offer: %+v", w)
 	}
-	for _, stale := range []WeeklyFlexTerms{{}, {BPS: 2000, CooldownDays: 4}, {BPS: 2027, CooldownDays: 30}} {
+	for _, stale := range []WeeklyFlexTerms{{}, {BPS: 2000, CooldownDays: 4}, {BPS: 2027, CooldownDays: 30}, {BPS: 2027, CooldownDays: 4, TriggerBPS: 8000}} {
 		in.WeeklyFlexTerms = stale
 		if _, err := f.svc.ActivateWeeklyFlex(f.ctx, u, id, in, RequestMeta{}); errCode(err) != "weekly_flex_unavailable" {
 			t.Fatalf("stale confirmation %+v: %v", stale, err)
@@ -381,7 +472,7 @@ func TestWeeklyFlexTermsPinnedAcrossPlans(t *testing.T) {
 	if _, err := f.svc.ActivateWeeklyFlex(f.ctx, u, id, in, RequestMeta{}); err != nil {
 		t.Fatal(err)
 	}
-	change(2, 1000, 1)
+	change(2, 1000, 1, 10000)
 	f.record(id, "m", protocol.Usage{}, "10", f.now)
 	r = f.mine(u.ID)[0].Rules[0]
 	if w := r.WeeklyFlex; w == nil || w.WeeklyFlexTerms != want || w.Cap != "16.216" || w.Spent != "10" || w.NextLimit != "70" || w.AvailableAt == nil || !w.AvailableAt.Equal(until) {
@@ -390,7 +481,7 @@ func TestWeeklyFlexTermsPinnedAcrossPlans(t *testing.T) {
 	other := flexPlan()
 	other.Name, other.WeeklyFlexBPS, other.WeeklyFlexCooldownDays = "other", ptr(3000), ptr(2)
 	s, _ := f.grant(u.ID, f.plan(other).ID, 1)
-	second := WeeklyFlexInput{WeeklyFlexTerms: WeeklyFlexTerms{BPS: 3000, CooldownDays: 2}, RuleID: "week", Start: f.now, Reset: f.now.Add(7 * day), Limit: "80"}
+	second := WeeklyFlexInput{WeeklyFlexTerms: WeeklyFlexTerms{BPS: 3000, CooldownDays: 2, TriggerBPS: 8000}, RuleID: "week", Start: f.now, Reset: f.now.Add(7 * day), Limit: "80"}
 	f.record(s.ID, "m", protocol.Usage{}, "80", f.now)
 	f.now = until.Add(-time.Second)
 	if _, err := f.svc.ActivateWeeklyFlex(f.ctx, u, s.ID, second, RequestMeta{}); errCode(err) != "weekly_flex_unavailable" {
@@ -421,7 +512,12 @@ func TestWeeklyFlexTermsPinnedAcrossPlans(t *testing.T) {
 func TestWeeklyFlexLegacySnapshot(t *testing.T) {
 	var state flexState
 	err := state.decode(`{"ruleId":"week","activatedAt":"2026-12-01T01:00:00Z","start":"2026-12-01T00:00:00Z","cap":"16","spent":"3"}`)
-	if err != nil || state.BPS != 2000 || state.CooldownDays != 30 || !state.availableAt().Equal(state.ActivatedAt.Add(30*day)) {
+	if err != nil || state.BPS != 2000 || state.CooldownDays != 30 || state.TriggerBPS != 10000 || !state.availableAt().Equal(state.ActivatedAt.Add(30*day)) {
 		t.Fatalf("legacy advance: %+v %v", state, err)
+	}
+	f, u, id, in := newFlexFixture(t)
+	in.WeeklyFlexTerms = WeeklyFlexTerms{}
+	if _, err := f.svc.ActivateWeeklyFlex(f.ctx, u, id, in, RequestMeta{}); err != nil {
+		t.Fatalf("legacy client at exhaustion: %v", err)
 	}
 }

@@ -14,6 +14,7 @@ const MAX_LABEL = 64
 const MAX_MODELS = 200
 const DEFAULT_FLEX_BPS = 2000
 const DEFAULT_FLEX_COOLDOWN_DAYS = 30
+const DEFAULT_FLEX_TRIGGER_BPS = 8000
 
 export interface WeightRow {
   model: string
@@ -55,6 +56,7 @@ export interface PlanFormState {
   durationN: number | string
   durationUnit: DurationUnit
   allowWeeklyFlex: boolean
+  weeklyFlexTriggerPercent: number | string
   weeklyFlexPercent: number | string
   weeklyFlexCooldownDays: number | string
   allowFinishDepleted: boolean
@@ -243,6 +245,7 @@ export function emptyPlanForm(): PlanFormState {
     durationN: 30,
     durationUnit: 'd',
     allowWeeklyFlex: false,
+    weeklyFlexTriggerPercent: DEFAULT_FLEX_TRIGGER_BPS / 100,
     weeklyFlexPercent: DEFAULT_FLEX_BPS / 100,
     weeklyFlexCooldownDays: DEFAULT_FLEX_COOLDOWN_DAYS,
     allowFinishDepleted: true,
@@ -264,6 +267,7 @@ export function formFromPlan(p: Plan): PlanFormState {
     durationN: d.n,
     durationUnit: d.unit,
     allowWeeklyFlex: p.allowWeeklyFlex ?? false,
+    weeklyFlexTriggerPercent: (p.weeklyFlexTriggerBps ?? DEFAULT_FLEX_TRIGGER_BPS) / 100,
     weeklyFlexPercent: (p.weeklyFlexBps ?? DEFAULT_FLEX_BPS) / 100,
     weeklyFlexCooldownDays: p.weeklyFlexCooldownDays ?? DEFAULT_FLEX_COOLDOWN_DAYS,
     allowFinishDepleted: p.allowFinishDepleted ?? true,
@@ -289,6 +293,7 @@ export function buildPlanPayload(f: PlanFormState): PlanInput {
     allowWeeklyFlex: f.allowWeeklyFlex,
     // Omit hidden inputs so disabling a plan keeps its saved terms.
     ...(f.allowWeeklyFlex && {
+      weeklyFlexTriggerBps: Math.round(Number(f.weeklyFlexTriggerPercent) * 100),
       weeklyFlexBps: Math.round(Number(f.weeklyFlexPercent) * 100),
       weeklyFlexCooldownDays: Number(f.weeklyFlexCooldownDays),
     }),
@@ -395,6 +400,9 @@ export function validatePlanForm(f: PlanFormState): Record<string, string> {
   const seen = new Set<string>()
   f.rules.forEach((r, i) => validateRule(r, i, e, seen))
   if (f.allowWeeklyFlex) {
+    const trigger = String(f.weeklyFlexTriggerPercent).trim()
+    if (!/^\d+(\.\d{1,2})?$/.test(trigger) || Number(trigger) < 0.01 || Number(trigger) > 100)
+      e.weeklyFlexTriggerBps = '请输入 0.01 到 100 之间的数值，最多两位小数'
     const percent = String(f.weeklyFlexPercent).trim()
     if (!/^\d+(\.\d{1,2})?$/.test(percent) || Number(percent) < 0.01 || Number(percent) > 99.99)
       e.weeklyFlexBps = '请输入 0.01 到 99.99 之间的数值，最多两位小数'

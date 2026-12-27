@@ -54,13 +54,14 @@ describe('weekly flex offer on overview and billing', () => {
   const r = usage({
     windowStart: '2026-12-24T00:00:00Z',
     resetsAt: '2026-12-31T00:00:00Z',
-    weeklyFlex: { status: 'available', bps: 2000, cooldownDays: 30, baseLimit: '80', cap: '16', nextLimit: '64', spent: '0' },
+    limit: '80', used: '64', remaining: '16', exceeded: false,
+    weeklyFlex: { status: 'available', triggerBps: 8000, bps: 2000, cooldownDays: 30, baseLimit: '80', cap: '16', nextLimit: '64', spent: '0' },
   })
   const reset = Date.parse('2026-12-31T00:00:00Z')
   it('confirms only the terms actually offered for this window', () => {
-    const custom = { ...r, limit: '80', weeklyFlex: { ...r.weeklyFlex!, bps: 2027, cooldownDays: 15, cap: '16.216', nextLimit: '63.784' } }
+    const custom = { ...r, weeklyFlex: { ...r.weeklyFlex!, triggerBps: 7525, bps: 2027, cooldownDays: 15, cap: '16.216', nextLimit: '63.784' } }
     expect(weeklyFlexConfirmation(custom, reset - 1)).toEqual({
-      ruleId: 'r', limit: '80', windowStart: r.windowStart, resetsAt: r.resetsAt, bps: 2027, cooldownDays: 15,
+      ruleId: 'r', limit: '80', windowStart: r.windowStart, resetsAt: r.resetsAt, triggerBps: 7525, bps: 2027, cooldownDays: 15,
     })
     expect(weeklyFlexConfirmation(custom, reset)).toBeUndefined()
     expect(weeklyFlexConfirmation({ ...custom, weeklyFlex: { ...custom.weeklyFlex, status: 'cooldown' } }, reset - 1)).toBeUndefined()

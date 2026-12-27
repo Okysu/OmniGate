@@ -95,6 +95,7 @@ type PlanJSON struct {
 	AllowWeeklyFlex        bool      `json:"allowWeeklyFlex"`
 	WeeklyFlexBPS          int       `json:"weeklyFlexBps"`
 	WeeklyFlexCooldownDays int       `json:"weeklyFlexCooldownDays"`
+	WeeklyFlexTriggerBPS   int       `json:"weeklyFlexTriggerBps"`
 	AllowFinishDepleted    bool      `json:"allowFinishDepleted"`
 	Stackable              bool      `json:"stackable"`
 	Group                  string    `json:"group"`
@@ -112,7 +113,8 @@ func PlanView(p *Plan) PlanJSON {
 		price = ptr(p.ListPrice.String())
 	}
 	return PlanJSON{Stock: p.Stock, Hidden: p.Hidden, ID: p.ID, Name: p.Name, Description: p.Description, ListPrice: price, Duration: p.Duration,
-		Models: p.Models, Rules: p.Rules, AllowWeeklyFlex: p.AllowWeeklyFlex, WeeklyFlexBPS: p.WeeklyFlexBPS, WeeklyFlexCooldownDays: p.WeeklyFlexCooldownDays,
+		Models: p.Models, Rules: p.Rules, AllowWeeklyFlex: p.AllowWeeklyFlex, WeeklyFlexBPS: p.WeeklyFlexBPS,
+		WeeklyFlexCooldownDays: p.WeeklyFlexCooldownDays, WeeklyFlexTriggerBPS: p.WeeklyFlexTriggerBPS,
 		AllowFinishDepleted: p.AllowFinishDepleted, Stackable: p.Stackable, Group: p.Group, Status: p.Status, Subscribers: p.Subscribers,
 		Version: p.Version, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 }
@@ -258,6 +260,7 @@ type planBody struct {
 	AllowWeeklyFlex        *bool           `json:"allowWeeklyFlex"`
 	WeeklyFlexBPS          *int            `json:"weeklyFlexBps"`
 	WeeklyFlexCooldownDays *int            `json:"weeklyFlexCooldownDays"`
+	WeeklyFlexTriggerBPS   *int            `json:"weeklyFlexTriggerBps"`
 	AllowFinishDepleted    *bool           `json:"allowFinishDepleted"`
 	Stackable              *bool           `json:"stackable"`
 	Group                  *string         `json:"group"`
@@ -300,7 +303,8 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	details := map[string]any{}
-	in := PlanInput{Stock: body.Stock, AllowFinishDepleted: true, WeeklyFlexBPS: body.WeeklyFlexBPS, WeeklyFlexCooldownDays: body.WeeklyFlexCooldownDays}
+	in := PlanInput{Stock: body.Stock, AllowFinishDepleted: true, WeeklyFlexBPS: body.WeeklyFlexBPS,
+		WeeklyFlexCooldownDays: body.WeeklyFlexCooldownDays, WeeklyFlexTriggerBPS: body.WeeklyFlexTriggerBPS}
 	if body.Hidden != nil {
 		in.Hidden = *body.Hidden
 	}
@@ -360,7 +364,8 @@ func (h *Handler) patchPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	details := map[string]any{}
 	patch := PlanPatch{Stock: body.Stock, Hidden: body.Hidden, Name: body.Name, Description: body.Description, Duration: body.Duration, Models: body.Models,
-		Rules: body.Rules, AllowWeeklyFlex: body.AllowWeeklyFlex, WeeklyFlexBPS: body.WeeklyFlexBPS, WeeklyFlexCooldownDays: body.WeeklyFlexCooldownDays,
+		Rules: body.Rules, AllowWeeklyFlex: body.AllowWeeklyFlex, WeeklyFlexBPS: body.WeeklyFlexBPS,
+		WeeklyFlexCooldownDays: body.WeeklyFlexCooldownDays, WeeklyFlexTriggerBPS: body.WeeklyFlexTriggerBPS,
 		AllowFinishDepleted: body.AllowFinishDepleted, Stackable: body.Stackable, Group: body.Group, Status: body.Status, SyncSubscriptionModels: body.SyncSubscriptionModels,
 		SyncSubscriptionLimits: body.SyncSubscriptionLimits, SyncSubscriptionWeights: body.SyncSubscriptionWeights, SyncSubscriptionRules: body.SyncSubscriptionRules}
 	patch.SetListPrice, patch.ListPrice = body.listPrice(details)

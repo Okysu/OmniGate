@@ -23,7 +23,7 @@ export function weeklyFlexConfirmation(rule: RuleUsage | undefined, now: number)
   if (offer && rule?.windowStart && rule.resetsAt) {
     return {
       ruleId: rule.id, windowStart: rule.windowStart, resetsAt: rule.resetsAt, limit: rule.limit,
-      bps: offer.bps, cooldownDays: offer.cooldownDays,
+      bps: offer.bps, cooldownDays: offer.cooldownDays, triggerBps: offer.triggerBps,
     }
   }
 }

@@ -40,27 +40,35 @@ describe('plan form ↔ payload', () => {
     f.stackable = false
     f.rules = [{ ...f.rules[0]!, meter: 'charge', durationN: 168, durationUnit: 'h' }]
     expect(validatePlanForm(f).allowWeeklyFlex).toBeUndefined()
-    expect(buildPlanPayload(f)).toMatchObject({ allowWeeklyFlex: true, weeklyFlexBps: 2000, weeklyFlexCooldownDays: 30 })
+    expect(buildPlanPayload(f)).toMatchObject({ allowWeeklyFlex: true, weeklyFlexTriggerBps: 8000, weeklyFlexBps: 2000, weeklyFlexCooldownDays: 30 })
     f.rules[0]!.windowKind = 'flow'
     expect(validatePlanForm(f).allowWeeklyFlex).toBeTruthy()
   })
 
   it('edits per-plan percentages in hundredths and preserves saved values when disabled', () => {
-    const f = formFromPlan({ ...plan, allowWeeklyFlex: true, weeklyFlexBps: 2027, weeklyFlexCooldownDays: 15 })
+    const f = formFromPlan({ ...plan, allowWeeklyFlex: true, weeklyFlexTriggerBps: 8255, weeklyFlexBps: 2027, weeklyFlexCooldownDays: 15 })
+    expect(f.weeklyFlexTriggerPercent).toBe(82.55)
     expect(f.weeklyFlexPercent).toBe(20.27)
     expect(f.weeklyFlexCooldownDays).toBe(15)
-    expect(buildPlanPayload(f)).toMatchObject({ weeklyFlexBps: 2027, weeklyFlexCooldownDays: 15 })
+    expect(buildPlanPayload(f)).toMatchObject({ weeklyFlexTriggerBps: 8255, weeklyFlexBps: 2027, weeklyFlexCooldownDays: 15 })
+    f.weeklyFlexTriggerPercent = '100'
     f.weeklyFlexPercent = '0.29'
     f.weeklyFlexCooldownDays = '7'
-    expect(buildPlanPayload(f)).toMatchObject({ weeklyFlexBps: 29, weeklyFlexCooldownDays: 7 })
+    expect(buildPlanPayload(f)).toMatchObject({ weeklyFlexTriggerBps: 10000, weeklyFlexBps: 29, weeklyFlexCooldownDays: 7 })
     f.allowWeeklyFlex = false
+    expect(buildPlanPayload(f)).not.toHaveProperty('weeklyFlexTriggerBps')
     expect(buildPlanPayload(f)).not.toHaveProperty('weeklyFlexBps')
     expect(buildPlanPayload(f)).not.toHaveProperty('weeklyFlexCooldownDays')
-    expect(emptyPlanForm()).toMatchObject({ weeklyFlexPercent: 20, weeklyFlexCooldownDays: 30 })
+    expect(emptyPlanForm()).toMatchObject({ weeklyFlexTriggerPercent: 80, weeklyFlexPercent: 20, weeklyFlexCooldownDays: 30 })
   })
 
   it('rejects invalid percentages and cooldowns on enabled plans only', () => {
     const f = formFromPlan({ ...plan, allowWeeklyFlex: true })
+    for (const weeklyFlexTriggerPercent of ['', -1, 0, '80.001', 100.01, '0x5'])
+      expect(validatePlanForm({ ...f, weeklyFlexTriggerPercent }).weeklyFlexTriggerBps).toBeTruthy()
+    for (const weeklyFlexTriggerPercent of [0.01, 80, '85.25', 100])
+      expect(validatePlanForm({ ...f, weeklyFlexTriggerPercent }).weeklyFlexTriggerBps).toBeUndefined()
+    expect(validatePlanForm({ ...f, allowWeeklyFlex: false, weeklyFlexTriggerPercent: '' }).weeklyFlexTriggerBps).toBeUndefined()
     for (const weeklyFlexPercent of ['', -1, 0, '1.001', 100, 101, '0x5'])
       expect(validatePlanForm({ ...f, weeklyFlexPercent }).weeklyFlexBps).toBeTruthy()
     for (const weeklyFlexCooldownDays of ['', 0, -1, 1.5, 367])

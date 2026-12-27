@@ -149,7 +149,7 @@ function applyPreset(key: PlanPresetKey) {
 // ---------- errors ----------
 const KNOWN = new Set([
   'name', 'description', 'listPrice', 'duration', 'models', 'rules', 'stackable', 'allowFinishDepleted', 'group', 'stock', 'hidden',
-  'allowWeeklyFlex', 'weeklyFlexBps', 'weeklyFlexCooldownDays',
+  'allowWeeklyFlex', 'weeklyFlexTriggerBps', 'weeklyFlexBps', 'weeklyFlexCooldownDays',
 ])
 const otherErrors = computed(() => Object.entries(errors.value).filter(([k]) => {
   if (KNOWN.has(k))
@@ -308,10 +308,13 @@ async function reloadLatest() {
               <SettingRow label="剩余库存" for="plan-stock" :error="errors.stock" description="-1 表示不限量；0 为售罄。购买或活动领取成功后扣减库存。">
                 <UnitInput id="plan-stock" v-model="form.stock" type="number" min="-1" step="1" suffix="份" :aria-invalid="!!errors.stock" />
               </SettingRow>
-              <SettingRow v-if="!props.activity" layout="switch" label="弹性周额度" for="plan-weekly-flex" :error="errors.allowWeeklyFlex" description="仅限一条共享的 7 天会话金额规则。周额度用完且付费期覆盖下次刷新时，可提前使用下周额度。修改或关闭只影响后续开启。">
+              <SettingRow v-if="!props.activity" layout="switch" label="弹性周额度" for="plan-weekly-flex" :error="errors.allowWeeklyFlex" description="仅限一条共享的 7 天会话金额规则，付费期须覆盖下次刷新。修改或关闭只影响后续开启。">
                 <Switch id="plan-weekly-flex" v-model="form.allowWeeklyFlex" />
               </SettingRow>
               <template v-if="!props.activity && form.allowWeeklyFlex">
+                <SettingRow label="开启门槛" for="plan-flex-trigger" :error="errors.weeklyFlexTriggerBps" description="本周已用额度达到基础周额度的这一比例时，用户可手动开启。填 80 表示用到 80% 即可开启，填 100 表示用完后才能开启。">
+                  <UnitInput id="plan-flex-trigger" v-model="form.weeklyFlexTriggerPercent" inputmode="decimal" suffix="%" :aria-invalid="!!errors.weeklyFlexTriggerBps" />
+                </SettingRow>
                 <SettingRow label="最多提前使用" for="plan-flex-percent" :error="errors.weeklyFlexBps" description="按基础周额度计算，下周只扣除实际提前使用的额度。可填 0.01% 至 99.99%。">
                   <UnitInput id="plan-flex-percent" v-model="form.weeklyFlexPercent" inputmode="decimal" suffix="%" :aria-invalid="!!errors.weeklyFlexBps" />
                 </SettingRow>

@@ -60,7 +60,7 @@ const details = computed(() => {
         <SubscriptionUsage :rules="current.rules" :now="now" :overflow="overflow" />
         <Button v-if="offer" variant="link" class="h-auto justify-start p-0 text-left whitespace-normal" as-child>
           <RouterLink to="/console/billing">
-            本周已用完，可提前使用下周 {{ money(offer.cap) }} 额度 →
+            可开启弹性周额度，最多提前使用 {{ money(offer.cap) }} →
           </RouterLink>
         </Button>
       </template>

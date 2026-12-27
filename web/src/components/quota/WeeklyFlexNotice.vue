@@ -64,7 +64,7 @@ async function activate() {
       </div>
       <p class="text-muted-foreground text-xs leading-relaxed">
         <template v-if="flex.status === 'active'">
-          按当前用量，下周可用 {{ money(flex.nextLimit) }}。未使用的部分不扣减。
+          优先使用本周基础额度。按当前用量，下周可用 {{ money(flex.nextLimit) }}。
         </template>
         <template v-else-if="flex.status === 'deducted'">
           本周上限已调整为 {{ money(rule.limit) }}，仅扣减这一次。
@@ -73,10 +73,11 @@ async function activate() {
           当前暂停新开，原有套餐额度和刷新时间不变。
         </template>
         <template v-else-if="flex.status === 'cooldown' && flex.availableAt">
-          账号冷却至 {{ formatDateTime(flex.availableAt) }}，届时需满足本套餐的开启条件。
+          账号冷却至 {{ formatDateTime(flex.availableAt) }}，届时本周用量仍需达到 {{ flex.triggerBps / 100 }}%。
         </template>
         <template v-else-if="available || flex.status === 'standby'">
-          {{ available ? '可' : '本周用完后可' }}提前使用下周最多 {{ money(flex.cap) }}（{{ flex.bps / 100 }}%），开启后冷却 {{ flex.cooldownDays }} 天。
+          {{ available ? '已达到开启门槛' : '本周用量达到' }} {{ flex.triggerBps / 100 }}%{{ available ? '。' : ' 后可手动开启。' }}
+          最多可提前使用下周 {{ money(flex.cap) }} 额度（{{ flex.bps / 100 }}%），开启后冷却 {{ flex.cooldownDays }} 天。
         </template>
         <template v-else>
           窗口已刷新，请重新加载订阅。
@@ -84,14 +85,17 @@ async function activate() {
       </p>
     </div>
     <Button v-if="available" size="sm" :disabled="saving" @click="confirming = true">
-      提前使用
+      开启弹性额度
     </Button>
     <ConfirmDialog
       v-model:open="confirming" :title="`开启「${subscription.plan.name}」弹性周额度？`"
       confirm-text="确认开启" :loading="saving" :confirm-disabled="!available" @confirm="activate"
     >
-      <p>本周最多可提前使用下周额度的 {{ flex.bps / 100 }}%，下周按实际提前用量扣减。开启后，账号下所有套餐在 {{ flex.cooldownDays }} 天内都不能再次开启。</p>
+      <p>先用完本周基础额度，再使用下周额度，最多提前使用 {{ flex.bps / 100 }}%。从确认开启起，账号下所有套餐共用 {{ flex.cooldownDays }} 天冷却期，即使没用到弹性额度也会计时。</p>
       <dl class="bg-muted/50 grid grid-cols-[1fr_auto] gap-2 rounded-lg p-3 tabular-nums">
+        <dt>本周基础额度剩余</dt><dd class="text-foreground text-right font-medium">
+          {{ money(rule.remaining) }}
+        </dd>
         <dt>本周最多可多用</dt><dd class="text-foreground text-right font-medium">
           {{ money(flex.cap) }}
         </dd>

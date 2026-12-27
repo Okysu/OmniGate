@@ -1050,6 +1050,7 @@ export interface Plan {
   /** 100 basis points = 1% of the base weekly limit. */
   weeklyFlexBps?: number
   weeklyFlexCooldownDays?: number
+  weeklyFlexTriggerBps?: number
   allowFinishDepleted?: boolean
   stock?: number
   hidden?: boolean
@@ -1092,6 +1093,7 @@ export interface PlanInput {
   allowWeeklyFlex?: boolean
   weeklyFlexBps?: number
   weeklyFlexCooldownDays?: number
+  weeklyFlexTriggerBps?: number
   allowFinishDepleted?: boolean
   stock?: number
   hidden?: boolean
@@ -1131,6 +1133,7 @@ export interface UsageForecast {
 export interface WeeklyFlexTerms {
   bps: number
   cooldownDays: number
+  triggerBps: number
 }
 
 export interface WeeklyFlexInput extends WeeklyFlexTerms {

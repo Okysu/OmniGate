@@ -19,6 +19,7 @@ import (
 const (
 	defaultFlexBPS          = 2000
 	defaultFlexCooldownDays = 30
+	defaultFlexTriggerBPS   = 8000
 	flexActive              = "active"
 	flexDeducted            = "deducted"
 )
@@ -28,10 +29,17 @@ const (
 type WeeklyFlexTerms struct {
 	BPS          int `json:"bps"`
 	CooldownDays int `json:"cooldownDays"`
+	TriggerBPS   int `json:"triggerBps"`
 }
 
-func defaultFlexTerms() WeeklyFlexTerms {
-	return WeeklyFlexTerms{BPS: defaultFlexBPS, CooldownDays: defaultFlexCooldownDays}
+// Before configurable thresholds, activation required an exhausted week.
+func legacyFlexTerms() WeeklyFlexTerms {
+	return WeeklyFlexTerms{BPS: 2000, CooldownDays: 30, TriggerBPS: 10000}
+}
+
+func (t WeeklyFlexTerms) reached(used, base Dec) bool {
+	// Compare exact amounts, including when the cutoff falls between nano units.
+	return used.Mul(DecInt(10000)).Cmp(base.Mul(DecInt(int64(t.TriggerBPS)))) >= 0
 }
 
 func weeklyRule(rules []Rule) bool {
@@ -59,8 +67,7 @@ type flexState struct {
 }
 
 func (f *flexState) decode(raw string) error {
-	// Activations from before per-plan settings always used 20% and 30 days.
-	f.WeeklyFlexTerms = defaultFlexTerms()
+	f.WeeklyFlexTerms = legacyFlexTerms()
 	if err := json.Unmarshal([]byte(raw), f); err != nil {
 		return err
 	}
@@ -145,7 +152,7 @@ func (f *flexState) settle(ctx context.Context, tx db.Tx, id uuid.UUID, r *compi
 	if !ok {
 		return units, nil
 	}
-	// An administrator or a reset card may have restored base quota.
+	// Spend ordinary quota first, both after early activation and after a reset.
 	free := maxDec(Dec{}, r.limit.Sub(row.used))
 	draw := units.Sub(free)
 	left := f.cap.Sub(f.spent)
@@ -226,6 +233,10 @@ func (s *Service) flexOffer(ctx context.Context, q db.Querier, v *SubscriptionVi
 	if err != nil {
 		return nil, err
 	}
+	used, err := ParseDec(r.Used)
+	if err != nil {
+		return nil, err
+	}
 	// 1 basis point = 0.0001 = 100,000 nano units.
 	cap := base.Mul(DecNano(int64(v.flexTerms.BPS) * 100_000))
 	if cap.Sign() <= 0 || cap.Cmp(base) >= 0 {
@@ -235,7 +246,7 @@ func (s *Service) flexOffer(ctx context.Context, q db.Querier, v *SubscriptionVi
 	switch {
 	case until.After(now):
 		offer.Status, offer.AvailableAt = "cooldown", ptr(until)
-	case !r.Exceeded:
+	case !v.flexTerms.reached(used, base):
 		offer.Status = "standby"
 	case s.CheckFlexSupply != nil:
 		ok, err := s.CheckFlexSupply(ctx, q, v.Models, now)
@@ -314,10 +325,13 @@ func (s *Service) ActivateWeeklyFlex(ctx context.Context, actor Actor, id uuid.U
 		if in.RuleID != r.ID || in.Limit != r.Limit || !in.Start.Equal(*r.WindowStart) || !in.Reset.Equal(*r.ResetsAt) {
 			return conflict
 		}
-		// Old clients only know the original fixed terms. Never silently grant
-		// them different terms, or accept a dialog opened before a plan edit.
-		if in.WeeklyFlexTerms == (WeeklyFlexTerms{}) {
-			in.WeeklyFlexTerms = defaultFlexTerms()
+		// Older clients can still activate at exhaustion. Early activation
+		// requires the exact threshold shown when the offer was confirmed.
+		if in.TriggerBPS == 0 && r.Exceeded {
+			if in.WeeklyFlexTerms == (WeeklyFlexTerms{}) {
+				in.WeeklyFlexTerms = legacyFlexTerms()
+			}
+			in.TriggerBPS = current.flexTerms.TriggerBPS
 		}
 		if current.flexTerms != in.WeeklyFlexTerms {
 			return conflict
@@ -342,7 +356,8 @@ func (s *Service) ActivateWeeklyFlex(ctx context.Context, actor Actor, id uuid.U
 		}
 		return s.audit(ctx, tx, actor, meta, ActionWeeklyFlex, "subscription", id.String(), map[string]any{
 			"planId": sub.PlanID, "ruleId": r.ID, "windowStart": r.WindowStart, "resetsAt": r.ResetsAt, "cap": offer.Cap, "limit": r.Limit, "activatedAt": now,
-			"weeklyFlexBps": offer.BPS, "weeklyFlexCooldownDays": offer.CooldownDays, "availableAt": sub.flex.availableAt(),
+			"weeklyFlexBps": offer.BPS, "weeklyFlexCooldownDays": offer.CooldownDays, "weeklyFlexTriggerBps": offer.TriggerBPS,
+			"availableAt": sub.flex.availableAt(),
 		})
 	})
 	if err != nil {

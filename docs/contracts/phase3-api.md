@@ -44,6 +44,7 @@ interface Plan {
   rules: QuotaRule[]                 // 1–10 条
   stackable: boolean                 // true：重复开通生成新订阅；false：延长现有订阅
   allowWeeklyFlex: boolean           // 是否允许提前使用下周额度，默认关闭
+  weeklyFlexTriggerBps: number       // 开启门槛，整数 1–10000，默认 8000（80%）
   weeklyFlexBps: number              // 上限比例，整数 1–9999，默认 2000（20%）
   weeklyFlexCooldownDays: number     // 账号冷却天数，整数 1–366，默认 30
   status: 'active' | 'archived'      // archived 不能再开通，不影响已有订阅
@@ -58,14 +59,14 @@ interface Plan {
 
 ### 弹性周额度
 
-管理员可在套餐基本信息中分别设置提前使用比例和冷却时间。例如 `weeklyFlexBps=2027` 表示 20.27%。更新时省略的字段保留原值。修改或关闭只影响之后的开启，已开通订阅无需同步规则。
+管理员可在套餐基本信息中分别设置开启门槛、提前使用比例和冷却时间。`weeklyFlexTriggerBps=8000` 表示本周基础额度用到 80% 时可手动开启，设为 10000 则须用完。新旧套餐默认 80%，原开关保持不变。更新时省略的字段保留原值。修改或关闭只影响之后的开启，已开通订阅无需同步规则。
 
-仅非叠加的公开套餐可开启，须只有一条全模型共享的 7 天会话金额规则。用户用完本周额度且连续付费期限覆盖下次刷新时，服务端再检查账号冷却和渠道余额。用户组福利不参与。
+仅非叠加的公开套餐可开启，须只有一条全模型共享的 7 天会话金额规则。用户本周用量达到门槛且连续付费期限覆盖下次刷新时，服务端再检查账号冷却和渠道余额。用户组福利不参与。
 
 1. 从 `GET /api/billing/subscriptions` 读取首条规则的 `weeklyFlex`。仅 `status=available` 时可确认开启。`cap` 是本次最多可提前使用的额度，`nextLimit` 是全部使用后下周的额度。
-2. 向 `POST /api/billing/subscriptions/{id}/weekly-flex` 提交规则的 `ruleId`（取规则 `id`）、`windowStart`、`resetsAt`、`limit` 和报价中的 `bps`、`cooldownDays`。如果窗口或条件已变化，返回 409，客户端重新加载后再确认。
+2. 向 `POST /api/billing/subscriptions/{id}/weekly-flex` 提交规则的 `ruleId`（取规则 `id`）、`windowStart`、`resetsAt`、`limit` 和报价中的 `triggerBps`、`bps`、`cooldownDays`。如果窗口或条件已变化，返回 409，客户端重新加载后再确认。
 3. 开启时固定本次上限和冷却天数。冷却从开启时起算，同一账号的套餐和关联工作区共享，`availableAt` 表示冷却截止时间。冷却结束后仍须满足窗口条件，已开启或正在扣回的窗口不能再次开启。
-4. 下周只扣实际提前使用的 `spent`，未使用部分不扣。基础周额度为 80、比例为 20.27% 时，最多可提前使用 16.216。若实际使用 10，下周额度为 70。
+4. 先消耗本周基础额度，下周只扣实际提前使用的 `spent`。例如周额度为 80、门槛为 80%、提前使用比例为 20% 时，用到 64 即可开启。此时本周还可用 32，再用 21 只会提前使用 5，下周可用 75。
 
 ## 2. 订阅
 
