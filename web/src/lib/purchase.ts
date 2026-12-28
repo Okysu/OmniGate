@@ -16,6 +16,7 @@ export const PURCHASE_ACTION_LABELS: Record<PurchaseAction, string> = {
 
 /** One thing the user can buy: a direct purchase / renewal, or an upgrade from a subscription. */
 export interface PurchaseIntent {
+  expectedLimits?: Record<string, string>
   memberDiscount?: boolean
   action: PurchaseAction
   planId: string
@@ -35,7 +36,9 @@ export interface PurchaseIntent {
 
 export interface PurchaseCard {
   option: PurchaseOption
-  /** Direct purchase / renewal; null when the plan has no price. */
+  value: ReturnType<typeof planValue>
+  requirementText: string
+  /** Direct purchase / renewal, null when checkout isn't available. */
   direct: PurchaseIntent | null
   upgrades: PurchaseIntent[]
   /** Show the direct buy / renew button: hidden when the plan can be reached by upgrading (only the upgrade is offered). */
@@ -48,13 +51,14 @@ function hasPrice(v: string | null | undefined): v is string {
 
 /** Direct purchase (action `new` / `renew`) of an option, or null when it is not for sale. */
 export function directIntent(o: PurchaseOption): PurchaseIntent | null {
-  if (!o.purchasable || !hasPrice(o.price))
+  if (!o.purchasable || o.purchaseRequirement?.met === false || !hasPrice(o.price))
     return null
   return {
     action: o.action === 'renew' ? 'renew' : 'new',
     planId: o.plan.id,
     planName: o.plan.name,
     price: o.price,
+    ...(o.purchaseRequirement?.quotaMode && { expectedLimits: Object.fromEntries(o.plan.rules.map(r => [r.id, r.limit])) }),
     ...(o.memberDiscount ? {memberDiscount: true} : {}),
     fromSubscriptionId: null,
     fromPlanName: null,
@@ -66,6 +70,8 @@ export function directIntent(o: PurchaseOption): PurchaseIntent | null {
 
 /** Upgrades into an option's plan, cheapest first (the server already sorts; kept stable). */
 export function upgradeIntents(o: PurchaseOption): PurchaseIntent[] {
+  if (!o.purchasable || o.purchaseRequirement?.met === false)
+    return []
   return (o.upgrades ?? [])
     .filter(u => hasPrice(u.price))
     .map(u => ({
@@ -83,11 +89,38 @@ export function upgradeIntents(o: PurchaseOption): PurchaseIntent[] {
     .sort((a, b) => compareAmounts(a.price, b.price))
 }
 
+export function requirementText(req: PurchaseOption['purchaseRequirement']): string {
+  if (!req)
+    return ''
+  const names = req.planNames.join('、') || '指定套餐'
+  const parts: string[] = []
+  const planMet = req.planMet ?? req.met
+  if (req.kind === 'purchaseCount') {
+    const progress = Math.min(req.progress ?? 0, req.count ?? 0)
+    parts.push(`${names} 实付新购及续费累计 ${progress}/${req.count} 次${planMet ? '，已达标' : '，不含补差升级'}`)
+  }
+  else if (req.kind) {
+    const type = req.kind === 'paidActive' ? '有效付费订阅' : '有效订阅'
+    const target = req.planNames.length > 1 ? `${names} 中任一款的` : `${names} 的`
+    parts.push(`${planMet ? '已持有' : '需持有'} ${target}${type}`)
+  }
+  if (req.memberLevels?.length) {
+    const allowed = req.memberLevels.map(n => `Lv.${n}`).join('、')
+    parts.push(`限 ${allowed} 购买，${req.currentLevel == null ? '星轨计划暂未开启' : `当前 Lv.${req.currentLevel}`}`)
+  }
+  if (req.quotaMode === 'level' && req.currentLevel != null)
+    parts.push(`已按 Lv.${req.currentLevel} 计算额度，购买后锁定`)
+  return parts.join(' · ')
+}
+
 export function buildPurchaseCards(opts: PurchaseOptions | null | undefined): PurchaseCard[] {
   return (opts?.plans ?? []).map((option) => {
     const direct = directIntent(option)
     const upgrades = upgradeIntents(option)
-    return { option, direct, upgrades, showDirect: direct !== null && upgrades.length === 0 }
+    return {
+      option, direct, upgrades, showDirect: direct !== null && upgrades.length === 0,
+      value: planValue(option.plan), requirementText: requirementText(option.purchaseRequirement),
+    }
   })
 }
 
@@ -143,6 +176,8 @@ export function shortfall(available: string | null | undefined, price: string | 
 
 export function purchaseBody(i: PurchaseIntent): PurchaseInput {
   const body: PurchaseInput = { planId: i.planId, expectedPrice: i.price }
+  if (i.expectedLimits)
+    body.expectedLimits = { ...i.expectedLimits }
   if (i.fromSubscriptionId)
     body.fromSubscriptionId = i.fromSubscriptionId
   return body
@@ -233,51 +268,42 @@ export function parallelWarning(subs: ActiveSubscription[], planName: string): s
     + '它不会延长或替换现有订阅。如需延长现有套餐请对它续费，换到更高档位请使用补差价升级。'
 }
 
-const MONTH_MINUTES = 30 * 1440
-const CALENDAR_MINUTES: Record<string, number> = { day: 1440, week: 7 * 1440, month: MONTH_MINUTES }
-
 /**
- * What a plan's spend quota is worth per 30 days and how many times its price
- * that is: the tightest `charge` rule (covering every model of the plan)
- * extrapolated to 30 days, e.g. a $30 weekly limit ≈ $129 a month. Null when
- * the plan has no price or no such rule. Shown on the store so users see the
- * value at a glance.
+ * Upper bound for one fresh term. Each started window can be spent in full,
+ * even a partial final one. Weekly advances move existing quota only.
+ * No estimate for calendar boundaries or separate model-specific pools.
  */
-export function planValue(plan: CatalogPlan): { monthly: number, ratio: number } | null {
-  const price = Number(plan.listPrice)
-  if (!(price > 0))
+export function planValue(plan: CatalogPlan): { total: string, ratio: number } | null {
+  const term = durationMinutes(plan.duration)
+  if (!term || !hasPrice(plan.listPrice))
     return null
-  let best: number | null = null
+  const price = toNano(plan.listPrice)
+  let best: bigint | null = null
   for (const r of plan.rules) {
-    const limit = Number(r.limit)
-    if (r.meter !== 'charge' || (r.models?.length ?? 0) > 0 || !(limit > 0))
-      continue
+    if (r.meter !== 'charge' || r.models?.length || !hasPrice(r.limit))
+      return null
+    const limit = toNano(r.limit)
     const w = r.window
-    let value: number | null = null
-    if (w.kind === 'flow') {
-      if (durationMinutes(w.every) !== MONTH_MINUTES || w.initial !== r.limit)
-        return null
-      value = limit + Number(w.perHour) * 24 * 30
-    }
-    else if (w.kind === 'lifetime') {
-      value = limit
-    }
-    else {
+    let value = limit
+    if (w.kind !== 'lifetime') {
       const minutes = w.kind === 'session' || w.kind === 'rolling'
         ? durationMinutes(w.duration)
-        : w.kind === 'period'
-          ? durationMinutes(w.every)
-          : w.kind === 'calendar' ? CALENDAR_MINUTES[w.unit ?? ''] ?? null : null
-      if (minutes)
-        value = limit * MONTH_MINUTES / minutes
+        : w.kind === 'period' || w.kind === 'flow' ? durationMinutes(w.every) : null
+      if (!minutes)
+        return null
+      value *= BigInt(Math.ceil(term / minutes))
+      if (w.kind === 'flow') {
+        if (!w.initial || !isValidAmount(w.initial) || !w.perHour || !isValidAmount(w.perHour))
+          return null
+        value += toNano(w.initial) - limit + toNano(w.perHour) * BigInt(term) / 60n
+      }
     }
-    if (value !== null && (best === null || value < best))
+    if (best === null || value < best)
       best = value
   }
   if (best === null)
     return null
-  const monthly = Math.round(best)
-  return { monthly, ratio: Math.round((monthly / price) * 10) / 10 }
+  return { total: fromNano(best), ratio: Number((best * 10n + price / 2n) / price) / 10 }
 }
 
 /** Store cards grouped by plan group, groups in order of first appearance (the cards are price-sorted). */

@@ -1,7 +1,7 @@
 // Plan create / edit form state, client-side validation (mirrors
 // server/internal/subscription/{rule.go,service.go}) and payload mapping.
 import type { DurationUnit } from './quota'
-import type { CalendarUnit, Plan, PlanInput, QuotaMeter, QuotaRule, QuotaWindow, WindowKind } from './types'
+import type { CalendarUnit, Plan, PlanInput, PurchaseRequirementKind, QuotaMeter, QuotaRule, QuotaWindow, WindowKind } from './types'
 import { isCustomMeter, parseCustomMeter } from './customMeters'
 import { amountSign, isValidAmount, toNano } from './money'
 import { durationError, durationMinutes, parseDuration, PERIOD_RANGE, WINDOW_DURATION_RANGE } from './quota'
@@ -12,6 +12,13 @@ const MAX_NAME = 100
 const MAX_DESC = 2000
 const MAX_LABEL = 64
 const MAX_MODELS = 200
+export const PURCHASE_KINDS = {
+  none: { label: '不限', hint: '' },
+  paidActive: { label: '持有有效付费套餐', hint: '持有其中任意一款即可。当前订阅须有实付订单，赠送后付费续订也算。' },
+  active: { label: '持有有效套餐（含赠送）', hint: '持有其中任意一款有效订阅即可，包含赠送和兑换。' },
+  purchaseCount: { label: '累计购买次数达标', hint: '合计所选套餐的实付新购和续费次数。历史订单计入，补差升级、赠送和兑换不计入。' },
+} satisfies Record<'none' | PurchaseRequirementKind, { label: string, hint: string }>
+
 const DEFAULT_FLEX_BPS = 2000
 const DEFAULT_FLEX_COOLDOWN_DAYS = 30
 const DEFAULT_FLEX_TRIGGER_BPS = 8000
@@ -22,6 +29,7 @@ export interface WeightRow {
 }
 
 export interface RuleFormState {
+  levelLimits: Record<string, string>
   /** Stable key for v-for (not sent). */
   uid: number
   id: string
@@ -47,6 +55,11 @@ export interface RuleFormState {
 }
 
 export interface PlanFormState {
+  memberLevels: string[]
+  tiered: boolean
+  purchaseKind: 'none' | PurchaseRequirementKind
+  purchasePlanIds: string[]
+  purchaseCount: number | string
   stock: number | string
   hidden: boolean
   name: string
@@ -170,6 +183,7 @@ export function suggestRuleId(r: Pick<RuleFormState, 'windowKind' | 'unit' | 'du
 
 export function emptyRuleForm(taken: Iterable<string> = [], timezone = browserTimezone()): RuleFormState {
   const r: RuleFormState = {
+    levelLimits: {},
     uid: nextUid(),
     id: '',
     idEdited: false,
@@ -197,6 +211,7 @@ export function ruleFormFromRule(rule: QuotaRule): RuleFormState {
   const dur = splitDuration(w.duration, { n: 5, unit: 'h' })
   const every = splitDuration(w.every, { n: 30, unit: 'd' })
   return {
+    levelLimits: {},
     uid: nextUid(),
     id: rule.id,
     idEdited: true,
@@ -237,6 +252,11 @@ export function ruleFromForm(r: RuleFormState): QuotaRule {
 
 export function emptyPlanForm(): PlanFormState {
   return {
+    memberLevels: [],
+    tiered: false,
+    purchaseKind: 'none',
+    purchasePlanIds: [],
+    purchaseCount: 1,
     name: '',
     description: '',
     listPrice: '',
@@ -258,7 +278,18 @@ export function emptyPlanForm(): PlanFormState {
 
 export function formFromPlan(p: Plan): PlanFormState {
   const d = splitDuration(p.duration, { n: 30, unit: 'd' })
+  const rules = p.rules.map(ruleFormFromRule)
+  for (const override of p.purchaseRequirement?.levelLimits ?? []) {
+    const rule = rules.find(r => r.id === override.ruleId)
+    if (rule)
+      rule.levelLimits[override.level] = override.limit
+  }
   return {
+    memberLevels: (p.purchaseRequirement?.memberLevels ?? []).map(String),
+    tiered: !!p.purchaseRequirement?.levelLimits?.length,
+    purchaseKind: p.purchaseRequirement?.kind ?? 'none',
+    purchasePlanIds: [...(p.purchaseRequirement?.planIds ?? [])],
+    purchaseCount: p.purchaseRequirement?.count ?? 1,
     name: p.name,
     description: p.description,
     listPrice: p.listPrice ?? '',
@@ -274,14 +305,32 @@ export function formFromPlan(p: Plan): PlanFormState {
     stackable: p.stackable,
     group: p.group ?? '',
     models: [...p.models],
-    rules: p.rules.map(ruleFormFromRule),
+    rules,
   }
+}
+
+function levelLimits(f: PlanFormState) {
+  if (!f.stackable || f.hidden || !f.tiered)
+    return []
+  return f.rules.flatMap(rule => Object.entries(rule.levelLimits)
+    .filter(([level, limit]) => limit.trim() && (!f.memberLevels.length || f.memberLevels.includes(level)))
+    .map(([level, limit]) => ({ level: Number(level), ruleId: rule.id.trim(), limit: limit.trim() })))
 }
 
 /** Full plan document for POST (create) or PATCH (edit, plus `version`). */
 export function buildPlanPayload(f: PlanFormState): PlanInput {
   const price = f.listPrice.trim()
+  const limits = levelLimits(f)
   return {
+    purchaseRequirement: {
+      ...(f.purchaseKind !== 'none' && {
+        kind: f.purchaseKind,
+        planIds: [...new Set(f.purchasePlanIds)],
+        ...(f.purchaseKind === 'purchaseCount' && { count: Number(f.purchaseCount) }),
+      }),
+      ...(!f.hidden && f.memberLevels.length > 0 && { memberLevels: f.memberLevels.map(Number).sort((a, b) => a - b) }),
+      ...(limits.length > 0 && { levelLimits: limits }),
+    },
     stock: Number(f.stock),
     hidden: f.hidden,
     name: f.name.trim(),
@@ -379,6 +428,10 @@ function validateRule(r: RuleFormState, i: number, e: Record<string, string>, se
 /** Client-side validation; keys match the server's 422 `details` (e.g. `rules[0].limit`). */
 export function validatePlanForm(f: PlanFormState): Record<string, string> {
   const e: Record<string, string> = {}
+  if (f.purchaseKind !== 'none' && !f.purchasePlanIds.length)
+    e.purchaseRequirement = '请至少选择一款套餐'
+  if (f.purchaseKind === 'purchaseCount' && (!Number.isSafeInteger(Number(f.purchaseCount)) || Number(f.purchaseCount) < 1))
+    e.purchaseCount = '请输入正整数'
   if (!Number.isSafeInteger(Number(f.stock)) || Number(f.stock) < -1 || String(f.stock).trim() === '') e.stock = '库存必须是 -1 或非负整数'
   const name = f.name.trim()
   if (!name)
@@ -399,6 +452,21 @@ export function validatePlanForm(f: PlanFormState): Record<string, string> {
     e.rules = `必须有 1 到 ${MAX_RULES} 条规则`
   const seen = new Set<string>()
   f.rules.forEach((r, i) => validateRule(r, i, e, seen))
+  if (!f.hidden && f.stackable && f.tiered) {
+    const limits = levelLimits(f)
+    if (!limits.length)
+      e.levelLimits = '请至少填写一个等级的额度，或关闭分级额度'
+    for (const { level, ruleId, limit } of limits) {
+      const rule = f.rules.find(r => r.id.trim() === ruleId)!
+      const errors: Record<string, string> = {}
+      validateRule({ ...rule, limit }, 0, errors, new Set())
+      const problem = errors['rules[0].limit'] || errors['rules[0].window.initial']
+      if (problem) {
+        e.levelLimits = `Lv.${level} · ${rule.label || ruleId}，${problem}`
+        break
+      }
+    }
+  }
   if (f.allowWeeklyFlex) {
     const trigger = String(f.weeklyFlexTriggerPercent).trim()
     if (!/^\d+(\.\d{1,2})?$/.test(trigger) || Number(trigger) < 0.01 || Number(trigger) > 100)

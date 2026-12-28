@@ -50,6 +50,38 @@ func (s *Service) purchaseInsights(ctx context.Context, owner uuid.UUID) (purcha
 	if err != nil || len(plans) == 0 {
 		return out, err
 	}
+	// Replay the same personalized limits shown in the store. Locked offers
+	// must not expand the model pool used to score other plans.
+	var checker *purchaseChecker
+	eligible := plans[:0]
+	for _, p := range plans {
+		req := p.PurchaseRequirement
+		if req.Kind != "" || len(req.MemberLevels) > 0 || len(req.LevelLimits) > 0 {
+			if checker == nil {
+				member, err := memberTier(ctx, s.pool, owner, now, true)
+				if err != nil {
+					return out, err
+				}
+				live, err := subscription.LiveSubscriptionsTx(ctx, s.pool, owner, now)
+				if err != nil {
+					return out, err
+				}
+				checker = &purchaseChecker{level: member.level, live: live}
+			}
+			offer, v, err := checker.offer(ctx, s.pool, owner, now, p, false)
+			if err != nil {
+				return out, err
+			}
+			if !v.Met {
+				continue
+			}
+			p = offer
+		}
+		eligible = append(eligible, p)
+	}
+	if len(eligible) == 0 {
+		return out, nil
+	}
 	// Only completed, billable platform traffic. A wallet amount may have a
 	// member discount, so never reuse that debit for subscription pricing.
 	rows, err := s.pool.Query(ctx, `SELECT started_at, COALESCE(NULLIF(served_model,''),model), charge_nano,
@@ -107,6 +139,6 @@ func (s *Service) purchaseInsights(ctx context.Context, owner uuid.UUID) (purcha
 		e.Charge, err = p.Compute(e.Usage, e.At, group.Multiplier)
 		e.Unpriced = err != nil
 	}
-	out.Plans, err = subscription.ReplayPlans(ctx, plans, history, now)
+	out.Plans, err = subscription.ReplayPlans(ctx, eligible, history, now)
 	return out, err
 }

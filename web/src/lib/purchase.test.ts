@@ -19,6 +19,7 @@ import {
   purchaseBody,
   purchaseErrorMessage,
   purchaseSuccessText,
+  requirementText,
   shortfall,
   upgradeIntents,
 } from './purchase'
@@ -51,6 +52,41 @@ const upgrade = (id: string, name: string, price: string) => ({
 })
 
 describe('purchase intents', () => {
+  it('explains locked offers without creating purchase or upgrade intents', () => {
+    const o = option({
+      purchaseRequirement: { kind: 'purchaseCount', count: 5, progress: 4, met: false, planNames: ['Max'] },
+      upgrades: [upgrade('s1', 'Max', '100')],
+    })
+    expect(directIntent(o)).toBeNull()
+    expect(upgradeIntents(o)).toEqual([])
+    expect(requirementText(o.purchaseRequirement)).toContain('Max 实付新购及续费累计 4/5 次')
+    expect(requirementText({ kind: 'purchaseCount', count: 5, met: false, planNames: [] })).toContain('0/5 次')
+    expect(requirementText({ kind: 'active', planNames: ['Ultra'], met: false })).toContain('需持有 Ultra 的有效订阅')
+    expect(requirementText({ kind: 'paidActive', planNames: ['Go', 'Max'], met: true })).toContain('任一款的有效付费订阅')
+    o.purchaseRequirement!.met = true
+    expect(directIntent(o)).not.toBeNull()
+    expect(upgradeIntents(o)).toHaveLength(1)
+  })
+
+  it('explains a missing level even when the plan requirement is satisfied', () => {
+    const req = { kind: 'active' as const, met: false, planMet: true, memberLevels: [5, 6], planNames: ['Ultra'] }
+    expect(requirementText({ ...req, currentLevel: 0 })).toBe('已持有 Ultra 的有效订阅 · 限 Lv.5、Lv.6 购买，当前 Lv.0')
+    expect(requirementText(req)).toContain('星轨计划暂未开启')
+    expect(requirementText({ met: true, planNames: [], quotaMode: 'level', currentLevel: 0 })).toContain('Lv.0')
+  })
+
+  it('confirms exactly the displayed quotas, including fallback to base limits', () => {
+    for (const quotaMode of ['base', 'level'] as const) {
+      const o = option({ purchaseRequirement: { met: true, planNames: [], quotaMode } }, {
+        stackable: true,
+        rules: [{ id: 'total', label: '', meter: 'charge', window: { kind: 'lifetime' }, limit: '23.75', models: [], modelWeights: {} }],
+      })
+      const intent = directIntent(o)!
+      o.plan.rules[0]!.limit = '22.5'
+      expect(purchaseBody(intent).expectedLimits).toEqual({ total: '23.75' })
+    }
+  })
+
   it('keeps membership discounts separate for each server quote', () => {
     const o = option({ memberDiscount: true, upgrades: [upgrade('s1', 'Go', '50'), { ...upgrade('s2', 'Plus', '40'), memberDiscount: true }] })
     expect(directIntent(o)?.memberDiscount).toBe(true)
@@ -209,11 +245,28 @@ describe('plan value', () => {
   const plan = (listPrice: string | null, rules: QuotaRule[]): CatalogPlan =>
     ({ id: 'p', name: 'P', description: '', listPrice, duration: '30d', models: [], rules, stackable: false })
 
-  it('extrapolates the tightest spend rule to 30 days', () => {
-    expect(planValue(plan('19', [rule('30', { kind: 'session', duration: '7d' })]))).toEqual({ monthly: 129, ratio: 6.8 })
-    // A loose monthly cap does not raise the value of a tight weekly limit, and vice versa.
-    expect(planValue(plan('10', [rule('40', { kind: 'session', duration: '7d' }), rule('80', { kind: 'period', every: '30d' })]))?.monthly).toBe(80)
-    expect(planValue(plan('10', [rule('10', { kind: 'calendar', unit: 'day' })]))?.monthly).toBe(300)
+  it('shows the actual 6.5× ceiling for a 35 top-up', () => {
+    const pack = plan('35', [rule('227.5', { kind: 'lifetime' })])
+    expect(planValue({ ...pack, duration: '7d', stackable: true })).toEqual({ total: '227.5', ratio: 6.5 })
+  })
+
+  it('counts the last partial window only when it starts before expiration', () => {
+    const weekly = plan('19', [rule('30', { kind: 'session', duration: '7d' })])
+    expect(planValue(weekly)).toEqual({ total: '150', ratio: 7.9 })
+    expect(planValue({ ...weekly, duration: '28d' })?.total).toBe('120')
+    expect(planValue({ ...weekly, duration: '7d' })?.total).toBe('30')
+    expect(planValue(plan('199', [rule('350', { kind: 'session', duration: '168h' })]))?.total).toBe('1750')
+    expect(planValue(plan('10', [rule('40', { kind: 'session', duration: '7d' }), rule('80', { kind: 'period', every: '30d' })]))?.total).toBe('80')
+    expect(planValue(plan('10', [rule('10', { kind: 'calendar', unit: 'day' })]))).toBeNull()
+  })
+
+  it('shows one exact amount per pack and does not double count Flow refills', () => {
+    for (const [price, total, ratio] of [['5', '22.5', 4.5], ['15', '82.5', 5.5], ['25', '150', 6], ['35', '245', 7]] as const) {
+      const pack = { ...plan(price, [rule(total, { kind: 'lifetime' })]), duration: '7d', stackable: true }
+      expect(planValue(pack)).toEqual({ total, ratio })
+    }
+    const flow = plan('49', [rule('100', { kind: 'flow', initial: '100', every: '30d', perHour: '0.31' })])
+    expect(planValue(flow)).toEqual({ total: '323.2', ratio: 6.6 })
   })
 
   it('needs a price and a spend rule over all models', () => {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -83,27 +84,28 @@ func (h *Handler) AdminRoutes(r chi.Router) {
 
 // PlanJSON is the API form of a plan (contract §1).
 type PlanJSON struct {
-	Stock                  int64     `json:"stock"`
-	Hidden                 bool      `json:"hidden"`
-	ID                     uuid.UUID `json:"id"`
-	Name                   string    `json:"name"`
-	Description            string    `json:"description"`
-	ListPrice              *string   `json:"listPrice"`
-	Duration               string    `json:"duration"`
-	Models                 []string  `json:"models"`
-	Rules                  []Rule    `json:"rules"`
-	AllowWeeklyFlex        bool      `json:"allowWeeklyFlex"`
-	WeeklyFlexBPS          int       `json:"weeklyFlexBps"`
-	WeeklyFlexCooldownDays int       `json:"weeklyFlexCooldownDays"`
-	WeeklyFlexTriggerBPS   int       `json:"weeklyFlexTriggerBps"`
-	AllowFinishDepleted    bool      `json:"allowFinishDepleted"`
-	Stackable              bool      `json:"stackable"`
-	Group                  string    `json:"group"`
-	Status                 string    `json:"status"`
-	Subscribers            int       `json:"subscribers"`
-	Version                int       `json:"version"`
-	CreatedAt              time.Time `json:"createdAt"`
-	UpdatedAt              time.Time `json:"updatedAt"`
+	PurchaseRequirement    PurchaseRequirement `json:"purchaseRequirement"`
+	Stock                  int64               `json:"stock"`
+	Hidden                 bool                `json:"hidden"`
+	ID                     uuid.UUID           `json:"id"`
+	Name                   string              `json:"name"`
+	Description            string              `json:"description"`
+	ListPrice              *string             `json:"listPrice"`
+	Duration               string              `json:"duration"`
+	Models                 []string            `json:"models"`
+	Rules                  []Rule              `json:"rules"`
+	AllowWeeklyFlex        bool                `json:"allowWeeklyFlex"`
+	WeeklyFlexBPS          int                 `json:"weeklyFlexBps"`
+	WeeklyFlexCooldownDays int                 `json:"weeklyFlexCooldownDays"`
+	WeeklyFlexTriggerBPS   int                 `json:"weeklyFlexTriggerBps"`
+	AllowFinishDepleted    bool                `json:"allowFinishDepleted"`
+	Stackable              bool                `json:"stackable"`
+	Group                  string              `json:"group"`
+	Status                 string              `json:"status"`
+	Subscribers            int                 `json:"subscribers"`
+	Version                int                 `json:"version"`
+	CreatedAt              time.Time           `json:"createdAt"`
+	UpdatedAt              time.Time           `json:"updatedAt"`
 }
 
 // PlanView renders p.
@@ -113,7 +115,8 @@ func PlanView(p *Plan) PlanJSON {
 		price = ptr(p.ListPrice.String())
 	}
 	return PlanJSON{Stock: p.Stock, Hidden: p.Hidden, ID: p.ID, Name: p.Name, Description: p.Description, ListPrice: price, Duration: p.Duration,
-		Models: p.Models, Rules: p.Rules, AllowWeeklyFlex: p.AllowWeeklyFlex, WeeklyFlexBPS: p.WeeklyFlexBPS,
+		PurchaseRequirement: p.PurchaseRequirement,
+		Models:              p.Models, Rules: p.Rules, AllowWeeklyFlex: p.AllowWeeklyFlex, WeeklyFlexBPS: p.WeeklyFlexBPS,
 		WeeklyFlexCooldownDays: p.WeeklyFlexCooldownDays, WeeklyFlexTriggerBPS: p.WeeklyFlexTriggerBPS,
 		AllowFinishDepleted: p.AllowFinishDepleted, Stackable: p.Stackable, Group: p.Group, Status: p.Status, Subscribers: p.Subscribers,
 		Version: p.Version, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
@@ -172,18 +175,11 @@ func (h *Handler) catalog(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, apperr.Unauthenticated())
 		return
 	}
-	items, _, err := h.svc.ListPlans(r.Context(), PlanActive, 0, 1000)
+	items, _, err := h.svc.filteredPlans(r.Context(), planFilter{status: PlanActive, scope: "regular"}, 0, 1000)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	visible := items[:0]
-	for _, p := range items {
-		if !p.Hidden {
-			visible = append(visible, p)
-		}
-	}
-	items = visible
 	total := len(items)
 	SortCatalog(items)
 	httpx.WriteJSON(w, http.StatusOK, httpx.List[CatalogPlanJSON]{Items: catalogViews(items), Total: total, Page: 1, PageSize: len(items)})
@@ -234,38 +230,60 @@ func (h *Handler) mine(w http.ResponseWriter, r *http.Request) {
 // ---- admin: plans ----
 
 func (h *Handler) listPlans(w http.ResponseWriter, r *http.Request) {
-	status := r.URL.Query().Get("status")
+	query := r.URL.Query()
+	status := query.Get("status")
 	if status != "" && status != PlanActive && status != PlanArchived {
 		httpx.WriteError(w, r, invalid(map[string]any{"status": "必须为 active 或 archived"}))
 		return
 	}
+	filter := planFilter{status: status, scope: query.Get("scope"), search: strings.TrimSpace(query.Get("q")), group: query.Get("group"), ungrouped: query.Get("ungrouped") == "1"}
+	if filter.scope != "" && filter.scope != "all" && filter.scope != "regular" && filter.scope != "activity" {
+		httpx.WriteError(w, r, invalid(map[string]any{"scope": "请选择常规套餐、活动套餐或全部"}))
+		return
+	}
+	if filter.ungrouped && filter.group != "" {
+		httpx.WriteError(w, r, invalid(map[string]any{"group": "未分组和指定分组不能同时筛选"}))
+		return
+	}
 	pg := httpx.ParsePage(r)
-	items, total, err := h.svc.ListPlans(r.Context(), status, pg.Offset(), pg.PageSize)
+	items, total, err := h.svc.filteredPlans(r.Context(), filter, pg.Offset(), pg.PageSize)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, httpx.List[PlanJSON]{Items: planViews(items), Total: total, Page: pg.Page, PageSize: pg.PageSize})
+	out := struct {
+		httpx.List[PlanJSON]
+		Summary *planSummary `json:"summary,omitempty"`
+	}{List: httpx.List[PlanJSON]{Items: planViews(items), Total: total, Page: pg.Page, PageSize: pg.PageSize}}
+	if filter.scope != "" {
+		out.Summary, err = h.svc.planSummary(r.Context())
+		if err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type planBody struct {
-	Stock                  *int64          `json:"stock"`
-	Hidden                 *bool           `json:"hidden"`
-	Name                   *string         `json:"name"`
-	Description            *string         `json:"description"`
-	ListPrice              json.RawMessage `json:"listPrice"` // absent: unchanged; null: none
-	Duration               *string         `json:"duration"`
-	Models                 *[]string       `json:"models"`
-	Rules                  *[]Rule         `json:"rules"`
-	AllowWeeklyFlex        *bool           `json:"allowWeeklyFlex"`
-	WeeklyFlexBPS          *int            `json:"weeklyFlexBps"`
-	WeeklyFlexCooldownDays *int            `json:"weeklyFlexCooldownDays"`
-	WeeklyFlexTriggerBPS   *int            `json:"weeklyFlexTriggerBps"`
-	AllowFinishDepleted    *bool           `json:"allowFinishDepleted"`
-	Stackable              *bool           `json:"stackable"`
-	Group                  *string         `json:"group"`
-	Status                 *string         `json:"status"`
-	Version                *int            `json:"version"`
+	PurchaseRequirement    *PurchaseRequirement `json:"purchaseRequirement"`
+	Stock                  *int64               `json:"stock"`
+	Hidden                 *bool                `json:"hidden"`
+	Name                   *string              `json:"name"`
+	Description            *string              `json:"description"`
+	ListPrice              json.RawMessage      `json:"listPrice"` // absent: unchanged; null: none
+	Duration               *string              `json:"duration"`
+	Models                 *[]string            `json:"models"`
+	Rules                  *[]Rule              `json:"rules"`
+	AllowWeeklyFlex        *bool                `json:"allowWeeklyFlex"`
+	WeeklyFlexBPS          *int                 `json:"weeklyFlexBps"`
+	WeeklyFlexCooldownDays *int                 `json:"weeklyFlexCooldownDays"`
+	WeeklyFlexTriggerBPS   *int                 `json:"weeklyFlexTriggerBps"`
+	AllowFinishDepleted    *bool                `json:"allowFinishDepleted"`
+	Stackable              *bool                `json:"stackable"`
+	Group                  *string              `json:"group"`
+	Status                 *string              `json:"status"`
+	Version                *int                 `json:"version"`
 	// SyncSubscriptionModels (update only) also writes the plan's model list
 	// to its active subscriptions, which otherwise keep their grant-time
 	// snapshot.
@@ -305,6 +323,9 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 	details := map[string]any{}
 	in := PlanInput{Stock: body.Stock, AllowFinishDepleted: true, WeeklyFlexBPS: body.WeeklyFlexBPS,
 		WeeklyFlexCooldownDays: body.WeeklyFlexCooldownDays, WeeklyFlexTriggerBPS: body.WeeklyFlexTriggerBPS}
+	if body.PurchaseRequirement != nil {
+		in.PurchaseRequirement = *body.PurchaseRequirement
+	}
 	if body.Hidden != nil {
 		in.Hidden = *body.Hidden
 	}
@@ -364,7 +385,8 @@ func (h *Handler) patchPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	details := map[string]any{}
 	patch := PlanPatch{Stock: body.Stock, Hidden: body.Hidden, Name: body.Name, Description: body.Description, Duration: body.Duration, Models: body.Models,
-		Rules: body.Rules, AllowWeeklyFlex: body.AllowWeeklyFlex, WeeklyFlexBPS: body.WeeklyFlexBPS,
+		PurchaseRequirement: body.PurchaseRequirement,
+		Rules:               body.Rules, AllowWeeklyFlex: body.AllowWeeklyFlex, WeeklyFlexBPS: body.WeeklyFlexBPS,
 		WeeklyFlexCooldownDays: body.WeeklyFlexCooldownDays, WeeklyFlexTriggerBPS: body.WeeklyFlexTriggerBPS,
 		AllowFinishDepleted: body.AllowFinishDepleted, Stackable: body.Stackable, Group: body.Group, Status: body.Status, SyncSubscriptionModels: body.SyncSubscriptionModels,
 		SyncSubscriptionLimits: body.SyncSubscriptionLimits, SyncSubscriptionWeights: body.SyncSubscriptionWeights, SyncSubscriptionRules: body.SyncSubscriptionRules}

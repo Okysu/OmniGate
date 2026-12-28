@@ -33,6 +33,7 @@ type PurchaseOptions struct {
 
 // PurchaseOption describes what buying one plan would do now.
 type PurchaseOption struct {
+	Requirement         *PurchaseRequirementView
 	MemberDiscount      bool
 	Plan                *subscription.Plan
 	Purchasable         bool
@@ -89,14 +90,26 @@ func (s *Service) PurchaseOptions(ctx context.Context, userID uuid.UUID) (*Purch
 	if err != nil {
 		return nil, err
 	}
-	level, err := memberTier(ctx, s.pool, userID, now)
+	memberInfo, err := memberTier(ctx, s.pool, userID, now, true)
 	if err != nil {
 		return nil, err
 	}
 	credits := map[uuid.UUID]money.Amount{}
+	level := memberInfo.discount
+	checker := purchaseChecker{level: memberInfo.level, live: subs, names: make(map[uuid.UUID]string, len(plans))}
+	for _, visible := range plans {
+		checker.names[visible.ID] = visible.Name
+	}
 	out := &PurchaseOptions{Available: w.Available(), Currency: w.Currency, Plans: []PurchaseOption{}, Active: subs}
 	for _, p := range plans {
 		o := PurchaseOption{Plan: p, Purchasable: p.Purchasable() && p.Stock != 0, Action: subscription.PurchaseNew, Upgrades: []UpgradeOption{}}
+		o.Plan, o.Requirement, err = checker.offer(ctx, s.pool, userID, now, p, false)
+		if err != nil {
+			return nil, err
+		}
+		if o.Requirement != nil && !o.Requirement.Met {
+			o.Purchasable = false
+		}
 		period, err := p.Period()
 		if err != nil {
 			return nil, err
@@ -156,7 +169,25 @@ type PurchaseInput struct {
 	FromSubscriptionID *uuid.UUID
 	// ExpectedPrice is the price the user was shown; a higher actual price is
 	// rejected with price_changed.
-	ExpectedPrice money.Amount
+	ExpectedPrice  money.Amount
+	ExpectedLimits map[string]string
+}
+
+// Compare limits rather than a plan version, which also changes every time
+// another customer buys a limited-stock plan.
+func matchesLimits(p *subscription.Plan, expected map[string]string) bool {
+	if len(p.PurchaseRequirement.LevelLimits) == 0 {
+		return len(expected) == 0
+	}
+	if len(expected) != len(p.Rules) {
+		return false
+	}
+	for _, rule := range p.Rules {
+		if expected[rule.ID] != rule.Limit {
+			return false
+		}
+	}
+	return true
 }
 
 // PurchaseResult is the outcome of a purchase.
@@ -176,11 +207,10 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 	var w *walletRow
 	err := db.InTx(ctx, s.pool, func(tx db.Tx) error {
 		w = nil
-		now := s.now()
 		if err := subscription.LockUser(ctx, tx, actor.ID); err != nil {
 			return err
 		}
-		plan, err := subscription.PlanTx(ctx, tx, in.PlanID, now, true)
+		plan, err := subscription.PlanTx(ctx, tx, in.PlanID, s.now(), true)
 		if err != nil {
 			return err
 		}
@@ -190,13 +220,30 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 		if plan.Hidden || !plan.Purchasable() {
 			return subscription.PlanNotForSaleError()
 		}
+		now := s.now()
 		subs, err := subscription.LiveSubscriptionsTx(ctx, tx, actor.ID, now)
 		if err != nil {
 			return err
 		}
-		level, err := memberTier(ctx, tx, actor.ID, now)
+		memberInfo, err := memberTier(ctx, tx, actor.ID, now, true)
 		if err != nil {
 			return err
+		}
+		level := memberInfo.discount
+		checker := purchaseChecker{level: memberInfo.level, live: subs}
+		plan, req, err := checker.offer(ctx, tx, actor.ID, now, plan, true)
+		if err != nil {
+			return err
+		}
+		if req != nil && !req.Met {
+			return apperr.New(apperr.KindConflict, "purchase_requirement_not_met", "尚未满足该套餐的购买条件，请刷新后查看")
+		}
+		if !matchesLimits(plan, in.ExpectedLimits) {
+			return apperr.New(apperr.KindConflict, "purchase_quota_changed", "套餐额度已变化，请刷新并重新确认")
+		}
+		var quotaLevel *int
+		if req != nil && req.QuotaMode == "level" {
+			quotaLevel = req.CurrentLevel
 		}
 		action, price := subscription.PurchaseNew, *plan.ListPrice
 		var member bool
@@ -285,7 +332,7 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 			sub, err = subscription.UpgradeTx(ctx, tx, now, from, plan, quote.EndsAt)
 		} else {
 			var renewed bool
-			sub, renewed, err = subscription.GrantTx(ctx, tx, now, actor.ID, plan.ID, 1, subscription.SourcePurchase, id.String())
+			sub, renewed, err = subscription.GrantPurchaseTx(ctx, tx, now, actor.ID, plan, id.String(), quotaLevel)
 			if renewed {
 				action = subscription.PurchaseRenew
 			}
@@ -331,6 +378,9 @@ func (s *Service) Purchase(ctx context.Context, actor Actor, in PurchaseInput, m
 		}
 		if member {
 			md["memberLevel"] = level.Name
+		}
+		if quotaLevel != nil {
+			md["quotaLevel"], md["quotaLimits"] = *quotaLevel, in.ExpectedLimits
 		}
 		if from != nil {
 			md["fromPlanId"], md["fromPlanName"] = from.PlanID, from.PlanName

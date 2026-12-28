@@ -47,6 +47,7 @@ type upgradeJSON struct {
 }
 
 type purchaseOptionJSON struct {
+	Requirement         *PurchaseRequirementView     `json:"purchaseRequirement,omitempty"`
 	MemberDiscount      bool                         `json:"memberDiscount,omitempty"`
 	Plan                subscription.CatalogPlanJSON `json:"plan"`
 	Purchasable         bool                         `json:"purchasable"`
@@ -74,6 +75,7 @@ type purchaseOptionsJSON struct {
 }
 
 func (h *Handler) purchaseOptions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	opts, err := h.svc.PurchaseOptions(r.Context(), auth.PrincipalFrom(r.Context()).UserID)
 	if err != nil {
 		httpx.WriteError(w, r, err)
@@ -85,7 +87,8 @@ func (h *Handler) purchaseOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, o := range opts.Plans {
 		v := purchaseOptionJSON{MemberDiscount: o.MemberDiscount, Plan: subscription.CatalogView(o.Plan), Purchasable: o.Purchasable, Action: o.Action,
-			Price: amountPtr(o.Price), RenewSubscriptionID: o.RenewSubscriptionID, CurrentEndsAt: o.CurrentEndsAt,
+			Requirement: o.Requirement,
+			Price:       amountPtr(o.Price), RenewSubscriptionID: o.RenewSubscriptionID, CurrentEndsAt: o.CurrentEndsAt,
 			NewEndsAt: o.NewEndsAt, Upgrades: []upgradeJSON{}}
 		for _, u := range o.Upgrades {
 			v.Upgrades = append(v.Upgrades, upgradeJSON{MemberDiscount: u.MemberDiscount, FromSubscriptionID: u.FromSubscriptionID, FromPlanID: u.FromPlanID,
@@ -98,9 +101,10 @@ func (h *Handler) purchaseOptions(w http.ResponseWriter, r *http.Request) {
 }
 
 type purchaseBody struct {
-	PlanID             string  `json:"planId"`
-	FromSubscriptionID *string `json:"fromSubscriptionId"`
-	ExpectedPrice      string  `json:"expectedPrice"`
+	PlanID             string            `json:"planId"`
+	FromSubscriptionID *string           `json:"fromSubscriptionId"`
+	ExpectedPrice      string            `json:"expectedPrice"`
+	ExpectedLimits     map[string]string `json:"expectedLimits"`
 }
 
 type purchaseResultJSON struct {
@@ -118,7 +122,7 @@ func (h *Handler) purchase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	details := map[string]any{}
-	in := PurchaseInput{}
+	in := PurchaseInput{ExpectedLimits: body.ExpectedLimits}
 	if id, err := uuid.Parse(body.PlanID); err != nil {
 		details["planId"] = "必须是合法的 UUID"
 	} else {

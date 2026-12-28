@@ -67,8 +67,19 @@ interface ActiveSubscription {
 }
 
 interface PurchaseOption {
-  plan: CatalogPlan                 // 同 GET /api/plans 的条目
-  purchasable: boolean              // listPrice > 0
+  plan: CatalogPlan                 // 结构同 GET /api/plans，rules 已按当前等级计算
+  purchasable: boolean              // 有正售价、有库存且满足购买条件
+  purchaseRequirement?: {
+    kind?: 'active' | 'paidActive' | 'purchaseCount'
+    memberLevels?: number[]        // 满足任一指定等级
+    currentLevel?: number          // 星轨未开启时省略
+    quotaMode?: 'base' | 'level'   // 启用了分级额度时返回
+    planMet: boolean               // 单独判断套餐持有或累计次数
+    planNames: string[]            // 只返回公开在售的指定套餐名称
+    met: boolean
+    count?: number                 // 累计购买门槛
+    progress?: number              // 已实付新购和续费次数，省略表示 0
+  }
   action: 'new' | 'renew'           // 直接购买时的动作
   price: string | null              // 直接购买价格（= listPrice；不可购买时 null）
   renewSubscriptionId: string | null  // action = renew 时被续期的订阅
@@ -93,7 +104,7 @@ interface UpgradeOption {
 
 ```ts
 // 请求
-{ planId: string, fromSubscriptionId?: string, expectedPrice: string }
+{ planId: string, fromSubscriptionId?: string, expectedPrice: string, expectedLimits?: Record<string, string> }
 // 200 响应
 interface PurchaseResult {
   id: string                        // 购买记录 id
@@ -105,6 +116,9 @@ interface PurchaseResult {
 ```
 
 - 不带 `fromSubscriptionId`：按 §2 决定 `new` / `renew`。带上：`upgrade`。
+- 未满足[套餐购买条件](phase3-api.md#购买条件)时，报价中 `purchasable=false`、`price=null`、`upgrades=[]`。下单在扣库存和扣款前重新判断，未达标返回 `409 purchase_requirement_not_met`，客户端刷新报价。已购买的独立订阅不随资格到期而失效。
+- 报价有 `quotaMode` 时，提交 `expectedLimits`，键为该报价的每条规则 ID，值为对应的 `limit` 字符串。服务端独立计算实际额度。缺少确认值、额度变化或分级配置被移除时返回 `409 purchase_quota_changed`，重新报价并由用户确认。库存变化不会单独触发额度冲突。
+- 购买页只展示单份新购的理论额度上限。30 天有效期内，7 天会话窗口从首次使用开始计时，最多可启动 5 次。弹性额度从下一窗口扣回。续费延长到期时间，保留当前窗口。一次性补充包直接显示整份总额度，无法按共同金额上限计算的套餐只展示原规则。
 - `expectedPrice` 是界面上展示给用户的价格。实际价格 **> expectedPrice** 时拒绝（`409 price_changed`，`details.price` 为当前价格）；
   实际价格 ≤ 展示价格时按实际价格扣款。升级价格随时间缓慢上升，界面停留较久后确认会得到 `price_changed`，刷新后重新确认即可。
 - 一次事务内完成：锁用户 → 读套餐 → 锁订阅 → 锁钱包 → 校验余额（`available ≥ price`）→ 扣款（`ledger kind = charge`，

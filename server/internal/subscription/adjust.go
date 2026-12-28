@@ -106,7 +106,7 @@ func (s *Service) syncPlanRuleFields(ctx context.Context, q db.Querier, plan *Pl
 				sub.Rules[i].ModelWeights = next.ModelWeights
 				changed = true
 			}
-			if patch.SyncSubscriptionLimits && old.Limit != next.Limit {
+			if patch.SyncSubscriptionLimits && sub.quotaLevel == nil && old.Limit != next.Limit {
 				if err := sub.checkFlexLimit(old.ID, next.Limit, now); err != nil {
 					return 0, err
 				}

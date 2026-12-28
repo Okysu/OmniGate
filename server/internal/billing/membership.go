@@ -226,24 +226,38 @@ func memberProfile(ctx context.Context, q db.Querier, user uuid.UUID, c Membersh
 	slices.Reverse(m.History)
 	return m, nil
 }
-func memberTier(ctx context.Context, q db.Querier, user uuid.UUID, at time.Time) (MemberLevel, error) {
+
+// A discounted user group opts out of price reductions, but membership
+// eligibility and quota still follow the person's current (not peak) level.
+type memberBenefits struct {
+	level    *int
+	discount MemberLevel
+}
+
+func memberTier(ctx context.Context, q db.Querier, user uuid.UUID, at time.Time, needLevel bool) (memberBenefits, error) {
+	out := memberBenefits{discount: MemberLevel{Wallet: 100}}
 	c, err := membershipConfig(ctx, q)
 	if err != nil || !c.Enabled {
-		return MemberLevel{Wallet: 100}, err
+		return out, err
 	}
 	var discounted bool
-	if err = q.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users u JOIN user_groups g ON g.id=u.group_id WHERE u.id=$1 AND g.price_multiplier_nano<1000000000)", user).Scan(&discounted); err != nil || discounted {
-		return MemberLevel{Wallet: 100}, err
+	if err = q.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users u JOIN user_groups g ON g.id=u.group_id WHERE u.id=$1 AND g.price_multiplier_nano<1000000000)", user).Scan(&discounted); err != nil || (discounted && !needLevel) {
+		return out, err
 	}
 	m, err := memberProfile(ctx, q, user, c, at)
 	if err != nil {
-		return MemberLevel{}, err
+		return out, err
 	}
-	return c.Levels[m.Level], nil
+	level := m.Level
+	out.level = &level
+	if !discounted {
+		out.discount = c.Levels[level]
+	}
+	return out, nil
 }
 func (s *Service) MemberWallet(ctx context.Context, user uuid.UUID, at time.Time) (int, error) {
-	l, err := memberTier(ctx, s.pool, user, at)
-	return l.Wallet, err
+	l, err := memberTier(ctx, s.pool, user, at, false)
+	return l.discount.Wallet, err
 }
 func (l MemberLevel) price(group, action string, base money.Amount) money.Amount {
 	for _, r := range l.Rates {

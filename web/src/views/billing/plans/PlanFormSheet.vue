@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PlanFormState, PlanPresetKey } from '@/lib/planForm'
-import type { Plan } from '@/lib/types'
+import type { Plan, PlanSummary } from '@/lib/types'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { Boxes, CircleAlert, Gauge, Loader2, Plus, RefreshCw, Settings2, Sparkles, Users } from '@lucide/vue'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -19,11 +19,13 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { useCurrency } from '@/composables/useCurrency'
 import { errorMessage, fieldErrors, isApiError, isVersionConflict } from '@/lib/api'
 import { fetchAllPlans, modelsApi, plansApi } from '@/lib/endpoints'
-import { buildPlanPayload, emptyPlanForm, emptyRuleForm, formFromPlan, MAX_RULES, PLAN_PRESETS, presetRules, ruleErrorKey, validatePlanForm } from '@/lib/planForm'
+import { buildPlanPayload, emptyPlanForm, emptyRuleForm, formFromPlan, MAX_RULES, PLAN_PRESETS, presetRules, PURCHASE_KINDS, ruleErrorKey, validatePlanForm } from '@/lib/planForm'
+import { isIntegerMeter, meterLabel } from '@/lib/quota'
 import { useAuthStore } from '@/stores/auth'
 import RuleEditor from './RuleEditor.vue'
 
@@ -31,6 +33,7 @@ const props = defineProps<{
   /** Plan being edited; null = create. */
   plan: Plan | null
   activity?: boolean
+  membership?: PlanSummary['membership']
 }>()
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ saved: [plan: Plan, created: boolean] }>()
@@ -46,6 +49,10 @@ const saving = ref(false)
 const reloading = ref(false)
 const current = ref<Plan | null>(null)
 const isEdit = computed(() => current.value !== null)
+const levelOptions = computed(() => (props.membership?.levels ?? []).map((level, index) => ({
+  value: String(index), label: `Lv.${index} ${level.name}`,
+})))
+const eligibleLevels = computed(() => levelOptions.value.filter(l => !form.memberLevels.length || form.memberLevels.includes(l.value)))
 /** Edit only: also give the plan's active subscriptions the new model list. */
 const syncModels = ref(false)
 const syncLimits = ref(false)
@@ -69,6 +76,41 @@ watch(open, (v) => {
   if (v)
     reset(props.plan)
 })
+
+// Load qualifying plans only when a condition is in use. Archived plans can
+// still have live subscriptions and historical orders.
+const purchasePlans = ref<Plan[]>([])
+const loadingPlans = ref(false)
+const planLoadError = ref('')
+const needsPlans = computed(() => open.value && !props.activity && form.purchaseKind !== 'none')
+watch(needsPlans, async (needed, _, onCleanup) => {
+  if (!needed)
+    return
+  const ctrl = new AbortController()
+  onCleanup(() => ctrl.abort())
+  planLoadError.value = ''
+  loadingPlans.value = true
+  try {
+    const items = await fetchAllPlans(undefined, ctrl.signal)
+    if (!ctrl.signal.aborted)
+      purchasePlans.value = items
+  }
+  catch (err) {
+    if (!ctrl.signal.aborted)
+      planLoadError.value = errorMessage(err)
+  }
+  finally {
+    if (!ctrl.signal.aborted)
+      loadingPlans.value = false
+  }
+})
+const purchasePlanOptions = computed(() => purchasePlans.value
+  .filter(p => p.id !== current.value?.id && (!p.hidden || form.purchasePlanIds.includes(p.id)))
+  .map(p => ({
+    value: p.id,
+    label: p.name,
+    hint: [p.group, p.status === 'archived' && '已下架', p.hidden && '活动套餐'].filter(Boolean).join(' · '),
+  })))
 
 // ---------- model options ----------
 const allModels = ref<string[]>([])
@@ -148,6 +190,7 @@ function applyPreset(key: PlanPresetKey) {
 
 // ---------- errors ----------
 const KNOWN = new Set([
+  'purchaseRequirement', 'purchaseCount', 'memberLevels', 'levelLimits',
   'name', 'description', 'listPrice', 'duration', 'models', 'rules', 'stackable', 'allowFinishDepleted', 'group', 'stock', 'hidden',
   'allowWeeklyFlex', 'weeklyFlexTriggerBps', 'weeklyFlexBps', 'weeklyFlexCooldownDays',
 ])
@@ -308,6 +351,30 @@ async function reloadLatest() {
               <SettingRow label="剩余库存" for="plan-stock" :error="errors.stock" description="-1 表示不限量；0 为售罄。购买或活动领取成功后扣减库存。">
                 <UnitInput id="plan-stock" v-model="form.stock" type="number" min="-1" step="1" suffix="份" :aria-invalid="!!errors.stock" />
               </SettingRow>
+              <template v-if="!props.activity">
+                <SettingRow label="购买条件" for="plan-requirement" description="在余额新购、续费和补差升级时检查。若同时限制星轨等级，需满足两项条件。">
+                  <Select v-model="form.purchaseKind">
+                    <SelectTrigger id="plan-requirement" class="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="(item, kind) in PURCHASE_KINDS" :key="kind" :value="kind">
+                        {{ item.label }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </SettingRow>
+                <SettingRow
+                  v-if="form.purchaseKind !== 'none'" label="指定套餐" for="plan-purchase-plans"
+                  :error="errors.purchaseRequirement || planLoadError"
+                  :description="PURCHASE_KINDS[form.purchaseKind].hint"
+                >
+                  <MultiSelect id="plan-purchase-plans" v-model="form.purchasePlanIds" :options="purchasePlanOptions" :loading="loadingPlans" placeholder="搜索套餐名称或分组" empty-label="选择一款或多款套餐" />
+                </SettingRow>
+                <SettingRow v-if="form.purchaseKind === 'purchaseCount'" label="最低购买次数" for="plan-purchase-count" :error="errors.purchaseCount" description="达到后即可解锁，原套餐到期不影响已累计的次数。">
+                  <UnitInput id="plan-purchase-count" v-model="form.purchaseCount" type="number" min="1" step="1" suffix="次" :aria-invalid="!!errors.purchaseCount" />
+                </SettingRow>
+              </template>
               <SettingRow v-if="!props.activity" layout="switch" label="弹性周额度" for="plan-weekly-flex" :error="errors.allowWeeklyFlex" description="仅限一条共享的 7 天会话金额规则，付费期须覆盖下次刷新。修改或关闭只影响后续开启。">
                 <Switch id="plan-weekly-flex" v-model="form.allowWeeklyFlex" />
               </SettingRow>
@@ -328,9 +395,53 @@ async function reloadLatest() {
               <SettingRow layout="switch" label="可叠加" for="plan-stackable" :description="form.stackable ? '每次开通（余额购买、兑换或管理员开通）都会生成一份新的独立订阅，额度相互叠加。' : '用户已有该套餐的有效订阅时，再次开通（含余额续费）只会延长现有订阅的到期时间，额度不叠加；用户也可以从其他套餐补差价升级到该套餐。'">
                 <Switch id="plan-stackable" v-model="form.stackable" :disabled="props.activity" />
               </SettingRow>
-              <SettingRow layout="switch" label="仅用于活动" for="plan-hidden" description="隐藏于正式购买页，用户只能通过活动领取或购买。">
+              <SettingRow layout="switch" label="仅用于活动" for="plan-hidden" description="在活动套餐中管理，购买页不展示。改为活动套餐会清除星轨等级和分级额度设置。">
                 <Switch id="plan-hidden" v-model="form.hidden" :disabled="props.activity" />
               </SettingRow>
+            </SettingGroup>
+            <SettingGroup v-if="!props.activity && !form.hidden" title="星轨会员" description="以结算时的会员等级为准。之后升降级不影响已购订阅，管理员发放和兑换码使用基础额度。">
+              <p v-if="!membership?.enabled" class="text-muted-foreground px-6 py-4 text-sm">
+                星轨计划未开启。已设等级限制的套餐暂不可购买，其他套餐按基础额度发放。
+              </p>
+              <template v-if="levelOptions.length">
+                <SettingRow label="可购买等级" for="plan-member-levels" :error="errors.memberLevels" description="留空允许全部等级。选择多个等级时，符合其中任意一级即可。">
+                  <MultiSelect id="plan-member-levels" v-model="form.memberLevels" :options="levelOptions" placeholder="搜索等级" empty-label="全部等级" />
+                </SettingRow>
+                <SettingRow
+                  layout="switch" label="分级额度" for="plan-tiered" :error="errors.levelLimits"
+                  :description="form.stackable ? '按等级填写每份的最终上限，留空沿用基础额度。保存时只保留可购买等级的设置。' : '仅可叠加的套餐支持按等级发放独立额度。'"
+                >
+                  <Switch id="plan-tiered" v-model="form.tiered" :disabled="!form.stackable" />
+                </SettingRow>
+                <div v-if="form.stackable && form.tiered" class="overflow-x-auto px-6 py-4">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead class="w-1/3">
+                          星轨等级
+                        </TableHead>
+                        <TableHead v-for="r in form.rules" :key="r.uid" class="min-w-36 pb-2">
+                          {{ r.label || r.id || '未命名规则' }}
+                          <span class="text-muted-foreground block text-xs font-normal">{{ meterLabel(r.meter) }} · 基础 {{ r.limit || '未设置' }}</span>
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      <TableRow v-for="level in eligibleLevels" :key="level.value">
+                        <TableCell class="font-medium">
+                          {{ level.label }}
+                        </TableCell>
+                        <TableCell v-for="r in form.rules" :key="r.uid">
+                          <Input
+                            v-model="r.levelLimits[level.value]" class="max-w-52 tabular-nums" :inputmode="isIntegerMeter(r.meter) ? 'numeric' : 'decimal'"
+                            :placeholder="r.limit || '沿用基础额度'" :aria-label="`${level.label} ${r.label || r.id} 上限`"
+                          />
+                        </TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                </div>
+              </template>
             </SettingGroup>
           </template>
 
@@ -400,7 +511,7 @@ async function reloadLatest() {
               <SettingRow layout="switch" label="补充新增的额度规则" for="plan-sync-rules" description="按规则 ID 补入有效订阅缺少的规则，保留原有规则。新增规则从同步后开始计量，不追溯历史；重复同步不会清零。新增模型时请同时开启模型列表同步。">
                 <Switch id="plan-sync-rules" v-model="syncRules" />
               </SettingRow>
-              <SettingRow layout="switch" label="额度上限" for="plan-sync-limits" data-testid="plan-sync-limits" description="将同 ID、同计量和窗口规则的上限同步给有效订阅。可用于已下架的老套餐。">
+              <SettingRow layout="switch" label="额度上限" for="plan-sync-limits" data-testid="plan-sync-limits" description="将同 ID、同计量和窗口规则的上限同步给有效订阅。已按星轨等级发放专属额度的订阅会跳过。">
                 <Switch id="plan-sync-limits" v-model="syncLimits" />
               </SettingRow>
               <SettingRow layout="switch" label="模型倍率" for="plan-sync-weights" description="新倍率对有效订阅的后续用量生效。">

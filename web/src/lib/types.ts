@@ -1045,7 +1045,26 @@ export interface MeterOption {
 
 export type PlanStatus = 'active' | 'archived'
 
+export type PlanScope = 'regular' | 'activity' | 'all'
+
+export interface PlanSummary {
+  groups: { group: string, hidden: boolean, count: number }[]
+  membership: { enabled: boolean, levels: { name: string }[] | null }
+}
+
+export type PurchaseRequirementKind = 'active' | 'paidActive' | 'purchaseCount'
+
+/** An empty object clears the condition. Omitting it in a patch keeps the previous value. */
+export interface PurchaseRequirement {
+  kind?: PurchaseRequirementKind
+  planIds?: string[]
+  count?: number
+  memberLevels?: number[]
+  levelLimits?: { level: number, ruleId: string, limit: string }[]
+}
+
 export interface Plan {
+  purchaseRequirement?: PurchaseRequirement
   allowWeeklyFlex?: boolean
   /** 100 basis points = 1% of the base weekly limit. */
   weeklyFlexBps?: number
@@ -1090,6 +1109,7 @@ export interface CatalogPlan {
 }
 
 export interface PlanInput {
+  purchaseRequirement?: PurchaseRequirement
   allowWeeklyFlex?: boolean
   weeklyFlexBps?: number
   weeklyFlexCooldownDays?: number
@@ -1215,7 +1235,18 @@ export interface UpgradeOption {
 export interface PurchaseOption {
   memberDiscount?: boolean
   plan: CatalogPlan
-  /** listPrice > 0. */
+  purchaseRequirement?: {
+    kind?: PurchaseRequirementKind
+    planMet?: boolean
+    memberLevels?: number[]
+    currentLevel?: number
+    quotaMode?: 'base' | 'level'
+    planNames: string[]
+    met: boolean
+    count?: number
+    progress?: number
+  }
+  /** Positive price, in stock and eligible at the time of the quote. */
   purchasable: boolean
   /** Action of a direct purchase. */
   action: 'new' | 'renew'
@@ -1274,6 +1305,8 @@ export interface PurchaseInput {
   fromSubscriptionId?: string
   /** The price shown to the user; a higher actual price is rejected (409 price_changed). */
   expectedPrice: string
+  /** Acknowledged snapshot of all limits for offers with level-specific quota. */
+  expectedLimits?: Record<string, string>
 }
 
 /** `POST /api/billing/purchase` response. */

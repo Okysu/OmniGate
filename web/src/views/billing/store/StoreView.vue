@@ -33,7 +33,6 @@ import {
   isLongDescription,
   parallelSubscriptions,
   parallelWarning,
-  planValue,
   PURCHASE_ACTION_LABELS,
   purchaseBody,
   purchaseErrorMessage,
@@ -179,7 +178,11 @@ const pendingParallelWarning = computed(() =>
   pending.value ? parallelWarning(parallelSubscriptions(options.value, pending.value), pending.value.planName) : null)
 
 /** Errors after which the options are stale (plan archived, not for sale, source expired …). */
-const REFRESH_CODES = new Set(['plan_archived', 'plan_not_for_sale', 'not_an_upgrade', 'subscription_not_active', 'not_found', 'insufficient_balance'])
+const REFRESH_CODES = new Set(['plan_archived', 'plan_not_for_sale', 'purchase_requirement_not_met', 'purchase_quota_changed', 'not_an_upgrade', 'subscription_not_active', 'not_found', 'insufficient_balance'])
+const confirmationRules = computed(() => {
+  const option = options.value?.plans.find(o => o.plan.id === pending.value?.planId)
+  return option?.purchaseRequirement?.quotaMode ? rulesSummary(option.plan.rules, money) : ''
+})
 
 async function confirmPurchase() {
   const intent = pending.value
@@ -209,7 +212,7 @@ async function confirmPurchase() {
     const newPrice = changedPrice(err)
     if (newPrice !== null || (isApiError(err) && REFRESH_CODES.has(err.code))) {
       await loadOptions()
-      const fresh = findIntent(options.value, intent.planId, intent.fromSubscriptionId)
+      const fresh = optionsError.value ? null : findIntent(options.value, intent.planId, intent.fromSubscriptionId)
       if (fresh) {
         // Keep the dialog open with the current price so the user can confirm again.
         pending.value = fresh
@@ -349,15 +352,15 @@ function recordTitle(r: PurchaseRecord): string {
                   {{ c.option.memberDiscount ? '会员优惠' : '新购 95 折' }} · 已省 {{ money(fromNano(toNano(c.option.plan.listPrice) - toNano(c.direct.price))) }}
                 </Badge>
               </div>
-              <p v-if="c.direct" class="flex items-baseline gap-1">
-                <span class="text-3xl font-semibold tabular-nums">{{ money(c.direct.price) }}</span>
+              <p v-if="c.direct || amountSign(c.option.plan.listPrice) > 0" class="flex items-baseline gap-1">
+                <span class="text-3xl font-semibold tabular-nums">{{ money(c.direct?.price ?? c.option.plan.listPrice) }}</span>
                 <span class="text-muted-foreground text-sm">/ {{ formatDuration(c.option.plan.duration) }}</span>
               </p>
               <p v-else class="text-muted-foreground text-sm">
                 暂不支持余额购买 · 每份 {{ formatDuration(c.option.plan.duration) }}
               </p>
-              <p v-if="c.direct && planValue(c.option.plan)" class="text-xs font-medium text-emerald-700 dark:text-emerald-400" data-testid="plan-value">
-                约合每月 {{ currency?.symbol ?? '' }}{{ planValue(c.option.plan)!.monthly }} 额度 · 售价的 {{ planValue(c.option.plan)!.ratio }} 倍
+              <p v-if="c.value" class="text-xs font-medium text-emerald-700 dark:text-emerald-400" data-testid="plan-value">
+                每份理论上限 {{ currency?.symbol ?? '' }}{{ c.value.total }} · 标价的 {{ c.value.ratio }} 倍
               </p>
             </div>
 
@@ -393,6 +396,9 @@ function recordTitle(r: PurchaseRecord): string {
             </div>
 
             <div class="mt-auto space-y-2 border-t pt-4">
+              <p v-if="c.requirementText" class="text-xs leading-relaxed" :class="c.option.purchaseRequirement?.met ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'" data-testid="purchase-requirement">
+                {{ c.requirementText }}
+              </p>
               <p v-if="c.direct?.action === 'renew' && c.direct.currentEndsAt" class="text-muted-foreground text-xs tabular-nums">
                 当前到期 {{ formatDateTime(c.direct.currentEndsAt) }}，续费后至 {{ formatDateTime(c.direct.endsAt) }}
               </p>
@@ -403,9 +409,9 @@ function recordTitle(r: PurchaseRecord): string {
               <template v-else-if="!c.direct">
                 <Button class="w-full" disabled>
                   <ShoppingCart />
-                  购买
+                  {{ c.option.plan.stock === 0 ? '已售罄' : c.option.purchaseRequirement?.met === false ? '尚未解锁' : '购买' }}
                 </Button>
-                <p class="text-muted-foreground text-center text-xs">
+                <p v-if="c.option.plan.stock === 0 || !c.option.purchaseRequirement || c.option.purchaseRequirement.met" class="text-muted-foreground text-center text-xs">
                   {{ c.option.plan.stock === 0 ? '套餐已售罄，请等待补货。' : '暂不支持余额购买，可通过兑换码或联系管理员开通。' }}
                 </p>
               </template>
@@ -502,6 +508,14 @@ function recordTitle(r: PurchaseRecord): string {
           <dd class="truncate text-right" :title="pending.planName">
             {{ pending.action === 'upgrade' ? `${pending.fromPlanName ?? '当前套餐'} → ${pending.planName}` : pending.planName }}
           </dd>
+          <template v-if="confirmationRules">
+            <dt class="text-muted-foreground">
+              本次额度
+            </dt>
+            <dd class="text-right font-medium tabular-nums">
+              {{ confirmationRules }}
+            </dd>
+          </template>
           <template v-if="pending.action === 'upgrade' && pending.credit">
             <dt class="text-muted-foreground">
               当前套餐剩余抵扣

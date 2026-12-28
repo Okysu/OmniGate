@@ -44,6 +44,13 @@ interface Plan {
   rules: QuotaRule[]                 // 1–10 条
   stackable: boolean                 // true：重复开通生成新订阅；false：延长现有订阅
   allowWeeklyFlex: boolean           // 是否允许提前使用下周额度，默认关闭
+  purchaseRequirement: {
+    kind?: 'active' | 'paidActive' | 'purchaseCount'
+    planIds?: string[]
+    count?: number
+    memberLevels?: number[]
+    levelLimits?: {level: number, ruleId: string, limit: string}[]
+  }
   weeklyFlexTriggerBps: number       // 开启门槛，整数 1–10000，默认 8000（80%）
   weeklyFlexBps: number              // 上限比例，整数 1–9999，默认 2000（20%）
   weeklyFlexCooldownDays: number     // 账号冷却天数，整数 1–366，默认 30
@@ -56,6 +63,23 @@ interface Plan {
 ```
 
 时长格式：`<数字><单位>`，单位 `m`（分钟）、`h`、`d`。
+
+### 购买条件
+
+在「套餐 → 基本信息 → 售卖」设置单款套餐的购买条件。新建和升级前的套餐默认不限。PATCH 省略 `purchaseRequirement` 时保留原设置，传 `{}` 可清除。条件只在钱包新购、续费和补差升级到该套餐时生效，无需同步订阅。
+
+| kind | 指定套餐的判断方式 |
+| --- | --- |
+| `active` | 当前工作区持有任意一份有效订阅，包含赠送和兑换 |
+| `paidActive` | 当前工作区持有任意一份有效订阅，且当前订阅和套餐对应同一笔正金额订单。赠送后付费续订也算，排除用户组福利 |
+| `purchaseCount` | 当前工作区在所选套餐的历史实付新购和续费次数之和至少为 `count`。保留已到期订阅的记录，排除升级、赠送和兑换 |
+
+设置 `kind` 时 `planIds` 必须包含至少一个已存在的其他套餐 ID，不能重复。已下架套餐的历史订单和仍然有效的订阅可以继续计入。只有 `purchaseCount` 需要设置正整数 `count`。
+
+在「基本信息 → 星轨会员」可以独立设置以下两项。
+
+- `memberLevels` 指定可购买的等级编号，Lv.0 对应 0。留空表示不限，指定多级时匹配任一级即可。同时配置套餐条件时两者均须满足。等级按同一人的所有工作区计算，以结算时的当前等级为准。停用星轨计划后，限制了等级的套餐暂停购买。
+- `levelLimits` 仅适用于可叠加的常规套餐。每个等级可逐条设置规则的最终上限，未填写的规则保留基础上限。每对等级和规则 ID 只能设置一次。停用星轨计划时使用基础上限。余额购买采用个性化快照，后续升降级不改变已购额度。同步基础上限会跳过已按等级发放专属额度的订阅。兑换码和管理员发放沿用基础规则。
 
 ### 弹性周额度
 
@@ -133,7 +157,7 @@ interface Subscription {
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | GET | `/api/plans` | 登录用户 | 所有 `active` 套餐（用户可见的套餐目录）。只返回 `id, name, description, listPrice, duration, models, rules, stackable`；订阅人数、状态、版本等管理信息只在管理接口中返回 |
-| GET | `/api/admin/billing/plans` | `billing.manage` | 全部套餐（含 archived），`?status=` |
+| GET | `/api/admin/billing/plans` | `billing.manage` | 默认全部。支持 `scope=regular\|activity\|all`、`status`、`group` 或 `ungrouped=1`、`q` 名称/分组/描述搜索。按 `hidden` 区分活动与常规套餐，先筛选再分页。指定 scope 时额外返回 `summary.groups` 各用途和分组的总数，以及 `summary.membership` 星轨开关与等级名称。 |
 | POST | `/api/admin/billing/plans` | `billing.manage` | 创建 |
 | PATCH | `/api/admin/billing/plans/{id}` | `billing.manage` | 修改（带 `version`）；不影响已有订阅 |
 | GET | `/api/billing/subscriptions` | `billing.own` | 我的订阅（含已过期，最近 50 条），带用量。可选 `?forecast=1` 返回本人活动窗口的预测 |

@@ -139,6 +139,7 @@ func dbTime(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
 
 // Plan is a sellable set of quota rules.
 type Plan struct {
+	PurchaseRequirement    PurchaseRequirement
 	Stock                  int64
 	Hidden                 bool
 	ID                     uuid.UUID
@@ -166,6 +167,7 @@ type Plan struct {
 
 // PlanInput is the full editable state of a plan.
 type PlanInput struct {
+	PurchaseRequirement    PurchaseRequirement
 	Stock                  *int64
 	Hidden                 bool
 	Name                   string
@@ -187,6 +189,7 @@ type PlanInput struct {
 // PlanPatch changes selected fields; nil fields are kept. ListPrice is applied
 // when SetListPrice is true (nil clears it).
 type PlanPatch struct {
+	PurchaseRequirement    *PurchaseRequirement
 	Stock                  *int64
 	Hidden                 *bool
 	Name                   *string
@@ -285,14 +288,14 @@ func validatePlan(in *PlanInput) error {
 const planCols = `p.id, p.name, p.description, p.list_price_nano, p.duration, p.models, p.rules, p.stackable, p.status,
 	(SELECT count(*) FROM subscriptions s WHERE s.plan_id = p.id AND s.status = 'active' AND s.ends_at > $1),
 	p.version, p.created_at, p.updated_at, p.plan_group, p.stock, p.hidden, p.allow_finish_depleted,
-	p.allow_weekly_flex, p.weekly_flex_bps, p.weekly_flex_cooldown_days, p.weekly_flex_trigger_bps`
+	p.allow_weekly_flex, p.weekly_flex_bps, p.weekly_flex_cooldown_days, p.weekly_flex_trigger_bps, p.purchase_requirement`
 
 func scanPlan(row db.Row) (*Plan, error) {
 	var p Plan
 	var price *int64
 	if err := row.Scan(&p.ID, &p.Name, &p.Description, &price, &p.Duration, &p.Models, &p.Rules, &p.Stackable,
 		&p.Status, &p.Subscribers, &p.Version, &p.CreatedAt, &p.UpdatedAt, &p.Group, &p.Stock, &p.Hidden, &p.AllowFinishDepleted,
-		&p.AllowWeeklyFlex, &p.WeeklyFlexBPS, &p.WeeklyFlexCooldownDays, &p.WeeklyFlexTriggerBPS); err != nil {
+		&p.AllowWeeklyFlex, &p.WeeklyFlexBPS, &p.WeeklyFlexCooldownDays, &p.WeeklyFlexTriggerBPS, &p.PurchaseRequirement); err != nil {
 		return nil, err
 	}
 	if price != nil {
@@ -322,7 +325,8 @@ func planAudit(p *Plan) map[string]any {
 		price = ptr(p.ListPrice.String())
 	}
 	return map[string]any{"name": p.Name, "description": p.Description, "listPrice": price, "duration": p.Duration,
-		"models": p.Models, "rules": p.Rules, "allowWeeklyFlex": p.AllowWeeklyFlex,
+		"purchaseRequirement": p.PurchaseRequirement,
+		"models":              p.Models, "rules": p.Rules, "allowWeeklyFlex": p.AllowWeeklyFlex,
 		"weeklyFlexBps": p.WeeklyFlexBPS, "weeklyFlexCooldownDays": p.WeeklyFlexCooldownDays, "weeklyFlexTriggerBps": p.WeeklyFlexTriggerBPS,
 		"allowFinishDepleted": p.AllowFinishDepleted, "stackable": p.Stackable, "group": p.Group, "status": p.Status, "stock": p.Stock, "hidden": p.Hidden}
 }
@@ -338,16 +342,16 @@ func (s *Service) GetPlan(ctx context.Context, id uuid.UUID) (*Plan, error) {
 
 // ListPlans returns plans newest first; status filters when non-empty.
 func (s *Service) ListPlans(ctx context.Context, status string, offset, limit int) ([]*Plan, int, error) {
-	where, args := "", []any{s.now()}
-	if status != "" {
-		args = append(args, status)
-		where = " WHERE p.status = $2"
-	}
+	return s.filteredPlans(ctx, planFilter{status: status}, offset, limit)
+}
+
+func (s *Service) filteredPlans(ctx context.Context, filter planFilter, offset, limit int) ([]*Plan, int, error) {
+	where, args := filter.where(nil)
 	var total int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM plans p`+strings.ReplaceAll(where, "$2", "$1"),
-		args[1:]...).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM plans p`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+	where, args = filter.where([]any{s.now()})
 	args = append(args, limit, offset)
 	n := len(args)
 	rows, err := s.pool.Query(ctx, `SELECT `+planCols+` FROM plans p`+where+
@@ -374,6 +378,9 @@ func (s *Service) ValidatePlan(ctx context.Context, in PlanInput) (PlanInput, er
 	in.Rules = append([]Rule(nil), in.Rules...)
 	in.Models = append([]string(nil), in.Models...)
 	if err := validatePlan(&in); err != nil {
+		return in, err
+	}
+	if err := validatePurchaseRequirement(ctx, s.pool, uuid.Nil, in); err != nil {
 		return in, err
 	}
 	details := map[string]any{}
@@ -403,16 +410,17 @@ func (s *Service) CreatePlan(ctx context.Context, actor Actor, in PlanInput, met
 	}
 	models, _ := json.Marshal(in.Models)
 	rules, _ := json.Marshal(in.Rules)
+	required, _ := json.Marshal(in.PurchaseRequirement)
 	now := s.now()
 	var p *Plan
 	err = db.InTx(ctx, s.pool, func(tx db.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO plans (id, name, description, list_price_nano, duration, models, rules,
 				stackable, status, created_by, created_at, updated_at, plan_group, stock, hidden, allow_finish_depleted,
-				allow_weekly_flex, weekly_flex_bps, weekly_flex_cooldown_days, weekly_flex_trigger_bps)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+				allow_weekly_flex, weekly_flex_bps, weekly_flex_cooldown_days, weekly_flex_trigger_bps, purchase_requirement)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
 			id, in.Name, in.Description, priceNano(in.ListPrice), in.Duration, models, rules, in.Stackable, in.Status,
 			createdBy, now, in.Group, stockValue(in.Stock), in.Hidden, in.AllowFinishDepleted,
-			in.AllowWeeklyFlex, *in.WeeklyFlexBPS, *in.WeeklyFlexCooldownDays, *in.WeeklyFlexTriggerBPS); err != nil {
+			in.AllowWeeklyFlex, *in.WeeklyFlexBPS, *in.WeeklyFlexCooldownDays, *in.WeeklyFlexTriggerBPS, required); err != nil {
 			return err
 		}
 		var err error
@@ -444,9 +452,13 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 			return apperr.VersionConflict()
 		}
 		in := PlanInput{Name: cur.Name, Description: cur.Description, ListPrice: cur.ListPrice, Duration: cur.Duration,
-			Models: cur.Models, Rules: cur.Rules, Stackable: cur.Stackable, Group: cur.Group, Status: cur.Status, Stock: &cur.Stock, Hidden: cur.Hidden, AllowFinishDepleted: cur.AllowFinishDepleted,
+			PurchaseRequirement: cur.PurchaseRequirement,
+			Models:              cur.Models, Rules: cur.Rules, Stackable: cur.Stackable, Group: cur.Group, Status: cur.Status, Stock: &cur.Stock, Hidden: cur.Hidden, AllowFinishDepleted: cur.AllowFinishDepleted,
 			AllowWeeklyFlex: cur.AllowWeeklyFlex, WeeklyFlexBPS: &cur.WeeklyFlexBPS,
 			WeeklyFlexCooldownDays: &cur.WeeklyFlexCooldownDays, WeeklyFlexTriggerBPS: &cur.WeeklyFlexTriggerBPS}
+		if patch.PurchaseRequirement != nil {
+			in.PurchaseRequirement = *patch.PurchaseRequirement
+		}
 		if patch.Stock != nil {
 			in.Stock = patch.Stock
 		}
@@ -498,6 +510,11 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 		if err := validatePlan(&in); err != nil {
 			return err
 		}
+		if patch.PurchaseRequirement != nil || patch.Rules != nil || patch.Stackable != nil || patch.Hidden != nil {
+			if err := validatePurchaseRequirement(ctx, tx, id, in); err != nil {
+				return err
+			}
+		}
 		if patch.Rules != nil {
 			// Saved rules re-resolve their custom meters to the newest
 			// approved plugin version; otherwise the stored pins are kept.
@@ -511,12 +528,13 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 		}
 		models, _ := json.Marshal(in.Models)
 		rules, _ := json.Marshal(in.Rules)
+		required, _ := json.Marshal(in.PurchaseRequirement)
 		if _, err := tx.Exec(ctx, `UPDATE plans SET name = $2, description = $3, list_price_nano = $4, duration = $5,
 				models = $6, rules = $7, stackable = $8, status = $9, version = version + 1, updated_at = $10, plan_group = $11, stock = $12, hidden = $13, allow_finish_depleted = $14,
-				allow_weekly_flex = $15, weekly_flex_bps = $16, weekly_flex_cooldown_days = $17, weekly_flex_trigger_bps = $18
+				allow_weekly_flex = $15, weekly_flex_bps = $16, weekly_flex_cooldown_days = $17, weekly_flex_trigger_bps = $18, purchase_requirement = $19
 			WHERE id = $1`, id, in.Name, in.Description, priceNano(in.ListPrice), in.Duration, models, rules,
 			in.Stackable, in.Status, now, in.Group, stockValue(in.Stock), in.Hidden, in.AllowFinishDepleted,
-			in.AllowWeeklyFlex, *in.WeeklyFlexBPS, *in.WeeklyFlexCooldownDays, *in.WeeklyFlexTriggerBPS); err != nil {
+			in.AllowWeeklyFlex, *in.WeeklyFlexBPS, *in.WeeklyFlexCooldownDays, *in.WeeklyFlexTriggerBPS, required); err != nil {
 			return err
 		}
 		if p, err = scanPlan(tx.QueryRow(ctx, `SELECT `+planCols+` FROM plans p WHERE p.id = $2`, now, id)); err != nil {
@@ -560,6 +578,7 @@ func (s *Service) UpdatePlan(ctx context.Context, actor Actor, id uuid.UUID, pat
 
 // Subscription is a user's plan instance with snapshotted models and rules.
 type Subscription struct {
+	quotaLevel          *int // personalized at checkout, including Lv.0
 	flex                *flexState
 	flexTerms           WeeklyFlexTerms
 	AllowWeeklyFlex     bool
@@ -600,7 +619,7 @@ func (s *Subscription) StatusAt(now time.Time) string {
 
 const subCols = `s.id, s.user_id, u.display_name, s.plan_id, s.plan_name, s.models, s.rules, s.starts_at, s.ends_at,
 	s.status, s.source, s.source_ref, s.cancelled_at, s.cancel_note, s.created_at, s.version, s.use_order, s.benefit_group_id,
-	sp.allow_finish_depleted, sp.allow_weekly_flex, sp.weekly_flex_bps, sp.weekly_flex_cooldown_days, sp.weekly_flex_trigger_bps, s.flex_state`
+	sp.allow_finish_depleted, sp.allow_weekly_flex, sp.weekly_flex_bps, sp.weekly_flex_cooldown_days, sp.weekly_flex_trigger_bps, s.flex_state, s.quota_level`
 
 // liveOrder is the order subscriptions are used in: the user's chosen order
 // first, then soonest to expire first.
@@ -613,7 +632,7 @@ func scanSub(row db.Row) (*Subscription, error) {
 	var raw *string
 	if err := row.Scan(&s.ID, &s.UserID, &s.UserName, &s.PlanID, &s.PlanName, &s.Models, &s.Rules, &s.StartsAt,
 		&s.EndsAt, &s.State, &s.Source, &s.SourceRef, &s.CancelledAt, &s.CancelNote, &s.CreatedAt, &s.Version, &s.UseOrder, &s.BenefitGroupID,
-		&s.AllowFinishDepleted, &s.AllowWeeklyFlex, &s.flexTerms.BPS, &s.flexTerms.CooldownDays, &s.flexTerms.TriggerBPS, &raw); err != nil {
+		&s.AllowFinishDepleted, &s.AllowWeeklyFlex, &s.flexTerms.BPS, &s.flexTerms.CooldownDays, &s.flexTerms.TriggerBPS, &raw, &s.quotaLevel); err != nil {
 		return nil, err
 	}
 	if raw != nil {
@@ -678,6 +697,17 @@ func LockUser(ctx context.Context, q db.Querier, userID uuid.UUID) error {
 // It does not write audit entries (callers audit their own action).
 func GrantTx(ctx context.Context, q db.Querier, now time.Time, userID, planID uuid.UUID, periods int,
 	source, sourceRef string) (sub *Subscription, renewed bool, err error) {
+	return grantTx(ctx, q, now, userID, planID, periods, source, sourceRef, nil, nil)
+}
+
+// GrantPurchaseTx snapshots the same locked plan and level-specific limits as
+// the accepted wallet quote. Other grant paths cannot set personalized limits.
+func GrantPurchaseTx(ctx context.Context, q db.Querier, now time.Time, userID uuid.UUID, plan *Plan, sourceRef string, quotaLevel *int) (*Subscription, bool, error) {
+	return grantTx(ctx, q, now, userID, plan.ID, 1, SourcePurchase, sourceRef, plan.Rules, quotaLevel)
+}
+
+func grantTx(ctx context.Context, q db.Querier, now time.Time, userID, planID uuid.UUID, periods int,
+	source, sourceRef string, purchasedRules []Rule, quotaLevel *int) (sub *Subscription, renewed bool, err error) {
 	if periods < 1 || periods > MaxPeriods {
 		return nil, false, apperr.Validation("参数校验失败", map[string]any{
 			"periods": fmt.Sprintf("必须在 1 到 %d 之间", MaxPeriods)})
@@ -709,6 +739,14 @@ func GrantTx(ctx context.Context, q db.Querier, now time.Time, userID, planID uu
 	}
 	if status != PlanActive {
 		return nil, false, PlanArchivedError()
+	}
+	if quotaLevel != nil {
+		if !stackable || len(purchasedRules) == 0 {
+			return nil, false, fmt.Errorf("subscription: invalid level quota snapshot")
+		}
+		if rules, err = json.Marshal(purchasedRules); err != nil {
+			return nil, false, err
+		}
 	}
 	d, err := ParsePeriod(duration)
 	if err != nil {
@@ -742,9 +780,9 @@ func GrantTx(ctx context.Context, q db.Querier, now time.Time, userID, planID uu
 		return nil, false, err
 	}
 	if _, err := q.Exec(ctx, `INSERT INTO subscriptions (id, user_id, plan_id, plan_name, models, rules, starts_at,
-			ends_at, source, source_ref, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $7, $7)`,
-		id, userID, planID, name, models, rules, now, now.Add(ext), source, ref); err != nil {
+			ends_at, source, source_ref, created_at, updated_at, quota_level)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $7, $7, $11)`,
+		id, userID, planID, name, models, rules, now, now.Add(ext), source, ref, quotaLevel); err != nil {
 		return nil, false, err
 	}
 	sub, err = getSub(ctx, q, id, false)

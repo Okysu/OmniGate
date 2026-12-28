@@ -497,6 +497,8 @@ export const PLAN_ERROR_MESSAGES: Record<string, string> = {
   subscription_not_active: '订阅已不是有效状态（可能已过期或已被取消）。',
   // phase15 §3.2: wallet purchases.
   plan_not_for_sale: '该套餐暂不支持余额购买，可通过兑换码或联系管理员开通。',
+  purchase_requirement_not_met: '当前未满足购买条件，请查看套餐上的解锁要求。',
+  purchase_quota_changed: '套餐额度已变化，尚未扣款。请核对本次额度后重新确认。',
   not_an_upgrade: '无法升级：目标套餐不比当前套餐更贵，或你已持有目标套餐（请改为续费）。',
   insufficient_balance: '钱包余额不足，请先使用兑换码充值。',
   price_changed: '套餐价格已变化，请确认新价格后重试。',

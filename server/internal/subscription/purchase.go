@@ -45,6 +45,78 @@ func (p *Plan) Purchasable() bool {
 	return p.Status == PlanActive && p.ListPrice != nil && *p.ListPrice > 0
 }
 
+// PurchaseRequirement affects wallet checkout only. An empty object removes
+// the requirement without changing subscriptions already granted.
+type PurchaseRequirement struct {
+	Kind         string       `json:"kind,omitempty"`
+	PlanIDs      []uuid.UUID  `json:"planIds,omitempty"`
+	Count        int          `json:"count,omitempty"`
+	MemberLevels []int        `json:"memberLevels,omitempty"`
+	LevelLimits  []LevelLimit `json:"levelLimits,omitempty"`
+}
+
+// LevelLimit replaces one rule's limit at wallet checkout. Levels use the
+// membership configuration's stable zero-based indices, never display names.
+type LevelLimit struct {
+	Level  int    `json:"level"`
+	RuleID string `json:"ruleId"`
+	Limit  string `json:"limit"`
+}
+
+const (
+	RequireActive     = "active"
+	RequirePaidActive = "paidActive"
+	RequirePurchases  = "purchaseCount"
+)
+
+func validatePurchaseRequirement(ctx context.Context, q db.Querier, target uuid.UUID, in PlanInput) error {
+	req := in.PurchaseRequirement
+	if len(req.MemberLevels) > 0 || len(req.LevelLimits) > 0 {
+		config, err := planMembership(ctx, q)
+		if err != nil {
+			return err
+		}
+		if err := validateLevelRules(in, len(config.Levels)); err != nil {
+			return err
+		}
+	}
+	ids := req.PlanIDs
+	switch req.Kind {
+	case "":
+		if len(ids) == 0 && req.Count == 0 {
+			return nil
+		}
+		return invalid(map[string]any{"purchaseRequirement": "请选择购买条件"})
+	case RequireActive, RequirePaidActive:
+		if req.Count != 0 {
+			return invalid(map[string]any{"purchaseRequirement": "持有套餐条件无需填写购买次数"})
+		}
+	case RequirePurchases:
+		if req.Count < 1 {
+			return invalid(map[string]any{"purchaseRequirement": "累计购买次数须为正整数"})
+		}
+	default:
+		return invalid(map[string]any{"purchaseRequirement": "未知的购买条件"})
+	}
+	if len(ids) == 0 {
+		return invalid(map[string]any{"purchaseRequirement": "请至少选择一款套餐"})
+	}
+	for _, id := range ids {
+		if id == target || id == uuid.Nil {
+			return invalid(map[string]any{"purchaseRequirement": "请选择当前套餐以外的有效套餐"})
+		}
+	}
+	// Plans taken off sale can still have live subscriptions and paid orders.
+	var count int
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM plans WHERE id = ANY($1)`, ids).Scan(&count); err != nil {
+		return err
+	}
+	if count != len(ids) {
+		return invalid(map[string]any{"purchaseRequirement": "购买条件中有重复或不存在的套餐"})
+	}
+	return nil
+}
+
 // Period returns the plan's duration.
 func (p *Plan) Period() (time.Duration, error) { return ParsePeriod(p.Duration) }
 
@@ -257,7 +329,7 @@ func UpgradeTx(ctx context.Context, q db.Querier, now time.Time, sub *Subscripti
 		return nil, err
 	}
 	if _, err := q.Exec(ctx, `UPDATE subscriptions SET plan_id = $2, plan_name = $3, models = $4, rules = $5,
-			ends_at = $6, version = version + 1, updated_at = $7
+			ends_at = $6, version = version + 1, updated_at = $7, quota_level = NULL
 		WHERE id = $1`, sub.ID, plan.ID, plan.Name, models, rules, dbTime(endsAt), dbTime(now)); err != nil {
 		return nil, err
 	}

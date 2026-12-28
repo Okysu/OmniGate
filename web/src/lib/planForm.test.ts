@@ -83,6 +83,7 @@ describe('plan form ↔ payload', () => {
   it('round-trips a plan', () => {
     const body = buildPlanPayload(formFromPlan(plan))
     expect(body).toEqual({
+      purchaseRequirement: {},
       stock: -1,
       hidden: false,
       name: 'Pro',
@@ -96,6 +97,63 @@ describe('plan form ↔ payload', () => {
       stackable: true,
       group: '',
     })
+  })
+
+  it('keeps purchase conditions per plan and clears them explicitly', () => {
+    const req = { kind: 'purchaseCount' as const, planIds: ['max'], count: 5 }
+    const f = formFromPlan({ ...plan, purchaseRequirement: req })
+    expect(buildPlanPayload(f).purchaseRequirement).toEqual(req)
+    for (const count of ['', -1, 0, 1.3, 'x'])
+      expect(validatePlanForm({ ...f, purchaseCount: count }).purchaseCount).toBeTruthy()
+    f.purchaseKind = 'paidActive'
+    f.purchasePlanIds.push('flow')
+    expect(req.planIds).toEqual(['max'])
+    expect(buildPlanPayload(f).purchaseRequirement).toEqual({ kind: 'paidActive', planIds: ['max', 'flow'] })
+    f.purchaseKind = 'active'
+    f.purchasePlanIds = []
+    expect(validatePlanForm(f).purchaseRequirement).toBeTruthy()
+    f.purchaseKind = 'none'
+    expect(validatePlanForm(f).purchaseRequirement).toBeUndefined()
+    expect(buildPlanPayload(f).purchaseRequirement).toEqual({})
+  })
+
+  it('keeps member eligibility independent of tiered limits and purchase history', () => {
+    const f = formFromPlan({
+      ...plan,
+      purchaseRequirement: {
+        kind: 'active', planIds: ['ultra'], memberLevels: [5, 6],
+        levelLimits: [{ level: 6, ruleId: '5h', limit: '220' }],
+      },
+    })
+    expect(f.tiered).toBe(true)
+    expect(f.memberLevels).toEqual(['5', '6'])
+    f.rules[0]!.id = 'renamed'
+    f.rules[0]!.levelLimits['5'] = '210'
+    f.rules[1]!.levelLimits['5'] = ''
+    f.rules[1]!.levelLimits['0'] = '3'
+    expect(validatePlanForm(f)).toEqual({})
+    expect(buildPlanPayload(f).purchaseRequirement).toEqual({
+      kind: 'active', planIds: ['ultra'], memberLevels: [5, 6],
+      levelLimits: [{ level: 5, ruleId: 'renamed', limit: '210' }, { level: 6, ruleId: 'renamed', limit: '220' }],
+    })
+    f.purchaseKind = 'none'
+    f.stackable = false
+    expect(buildPlanPayload(f).purchaseRequirement).toEqual({ memberLevels: [5, 6] })
+    f.hidden = true
+    expect(buildPlanPayload(f).purchaseRequirement).toEqual({})
+  })
+
+  it('validates per-level limits with the underlying rule and preserves Lv.0', () => {
+    const f = formFromPlan(plan)
+    f.tiered = true
+    expect(validatePlanForm(f).levelLimits).toBeTruthy()
+    f.rules[0]!.levelLimits['0'] = '22.75'
+    expect(validatePlanForm(f).levelLimits).toContain('Lv.0')
+    f.rules[0]!.meter = 'charge'
+    expect(validatePlanForm(f).levelLimits).toBeUndefined()
+    expect(buildPlanPayload(f).purchaseRequirement).toEqual({ levelLimits: [{ level: 0, ruleId: '5h', limit: '22.75' }] })
+    f.tiered = false
+    expect(buildPlanPayload(f).purchaseRequirement).toEqual({})
   })
 
   it('drops the legacy onExceed field (the server rejects unknown rule fields)', () => {

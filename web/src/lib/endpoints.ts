@@ -73,7 +73,9 @@ import type {
   PlazaModel,
   PlazaResponse,
   PlanPatch,
+  PlanScope,
   PlanStatus,
+  PlanSummary,
   Price,
   PriceInput,
   PriceKind,
@@ -395,8 +397,8 @@ export const billingMetersApi = {
 }
 
 export const plansApi = {
-  list: (params: { page: number, pageSize: number, status?: PlanStatus }, signal?: AbortSignal) =>
-    api.get<Paginated<Plan>>('/api/admin/billing/plans', { query: { ...params }, signal }),
+  list: (params: { page: number, pageSize: number, status?: PlanStatus, scope?: PlanScope, q?: string, group?: string, ungrouped?: 1 }, signal?: AbortSignal) =>
+    api.get<Paginated<Plan> & { summary?: PlanSummary }>('/api/admin/billing/plans', { query: { ...params }, signal }),
   create: (input: PlanInput) => api.post<Plan>('/api/admin/billing/plans', input),
   update: (id: string, patch: PlanPatch) => api.patch<Plan>(`/api/admin/billing/plans/${enc(id)}`, patch),
   listSubscriptions: (params: ListSubscriptionsParams, signal?: AbortSignal) =>
