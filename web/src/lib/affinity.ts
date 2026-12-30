@@ -416,7 +416,7 @@ export function validateRule(r: AffinityRule, p = ''): Record<string, string> {
         e[f] = 'anchor 来源不接受 key 或 path（对话锚点由请求体自动计算）'
     }
     else if (ks.type === 'context_int' || ks.type === 'context_string') {
-      e[`${f}.type`] = `${ks.type} 是 new-api 内部上下文类型，OmniGate 不支持；请改用 gjson、request_header 或 anchor`
+      e[`${f}.type`] = `${ks.type} 是 new-api 内部上下文类型，本系统不支持；请改用 gjson、request_header 或 anchor`
     }
     else {
       e[`${f}.type`] = '只能是 gjson、request_header 或 anchor'
@@ -441,7 +441,7 @@ export function validateRule(r: AffinityRule, p = ''): Record<string, string> {
   r.param_override_template?.operations.forEach((op, i) => {
     const f = `${p}param_override_template.operations[${i}]`
     if (op.mode !== 'pass_headers') {
-      e[`${f}.mode`] = `不支持 ${JSON.stringify(op.mode)}（OmniGate 只支持 pass_headers）`
+      e[`${f}.mode`] = `不支持 ${JSON.stringify(op.mode)}（只支持 pass_headers）`
       return
     }
     if (!op.value.length)
@@ -593,11 +593,11 @@ export const OUTCOME_HINTS: Record<AffinityOutcome, string> = {
   off: '规则生效但未开启会话保持：只透传请求头',
 }
 export const OUTCOME_CLASSES: Record<AffinityOutcome, string> = {
-  hit: 'border-emerald-500/50 text-emerald-700 dark:text-emerald-400',
-  new: 'border-sky-500/50 text-sky-700 dark:text-sky-400',
-  rebound: 'border-blue-500/50 text-blue-700 dark:text-blue-400',
-  failover: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
-  broken: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
+  hit: 'border-success/50 text-success',
+  new: 'border-action/50 text-action',
+  rebound: 'border-action/50 text-action',
+  failover: 'border-warning/50 text-warning',
+  broken: 'border-warning/50 text-warning',
   strict_failed: 'border-destructive/50 text-destructive',
   miss: 'text-muted-foreground',
   off: 'text-muted-foreground',

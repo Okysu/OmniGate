@@ -28,7 +28,7 @@ function dismiss() {
 <template>
   <div
     v-if="visible"
-    class="flex items-start gap-2.5 border-b border-amber-500/30 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
+    class="flex items-start gap-2.5 border-b border-warning/30 bg-warning/10 px-4 py-2 text-sm text-warning"
     role="status"
     data-testid="announcement"
   >
@@ -38,7 +38,7 @@ function dismiss() {
     </p>
     <button
       type="button"
-      class="-mr-1 shrink-0 rounded-sm p-0.5 hover:bg-amber-500/20 focus-visible:ring-2 focus-visible:ring-amber-500/50 focus-visible:outline-none"
+      class="-mr-1 shrink-0 rounded-sm p-0.5 hover:bg-warning/20 focus-visible:ring-2 focus-visible:ring-warning/50 focus-visible:outline-none"
       aria-label="关闭公告"
       :disabled="preview"
       @click="dismiss"

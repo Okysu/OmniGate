@@ -28,7 +28,7 @@ defineEmits<{ select: [r: RiskFinding] }>()
           :class="interactive ? 'hover:bg-muted/60 cursor-pointer outline-none focus-visible:bg-muted/60' : ''"
           @click="interactive && $emit('select', r)"
         >
-          <ShieldAlert class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <ShieldAlert class="mt-0.5 size-4 shrink-0 text-warning" />
           <span class="min-w-0 flex-1 space-y-0.5">
             <span class="block break-words">{{ r.message }}</span>
             <span class="text-muted-foreground block font-mono text-xs">{{ r.rule }}</span>

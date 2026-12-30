@@ -2,6 +2,7 @@
 import type { Plan, RedeemBatchCreated, RedeemBatchInput, RedeemBatchKind } from '@/lib/types'
 import { computed, reactive, ref, watch } from 'vue'
 import { Loader2 } from '@lucide/vue'
+import DateTimePicker from '@/components/DateTimePicker.vue'
 import FormField from '@/components/FormField.vue'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
@@ -226,10 +227,10 @@ async function submit() {
             <Input id="b-user" v-model="form.perUserLimit" type="number" min="1" step="1" />
           </FormField>
           <FormField label="生效时间" for="b-from" :error="errors.validFrom" hint="留空表示立即生效">
-            <Input id="b-from" v-model="form.validFrom" type="datetime-local" />
+            <DateTimePicker id="b-from" v-model="form.validFrom" />
           </FormField>
           <FormField label="过期时间" for="b-exp" :error="errors.expiresAt" hint="留空表示永不过期">
-            <Input id="b-exp" v-model="form.expiresAt" type="datetime-local" />
+            <DateTimePicker id="b-exp" v-model="form.expiresAt" default-time="23:59" />
           </FormField>
         </div>
         <label class="flex items-center gap-2 text-sm"><Checkbox v-model="form.growth" />真实充值，计入成长和保级（赠送和迁移请勿勾选）</label>
@@ -240,7 +241,7 @@ async function submit() {
           <Input id="b-note" v-model="form.note" maxlength="200" placeholder="例如：10 月活动" />
         </FormField>
       </form>
-      <DialogFooter class="items-center">
+      <DialogFooter class="sm:items-center">
         <p v-if="formError" class="text-destructive mr-auto text-xs" role="alert">
           {{ formError }}
         </p>

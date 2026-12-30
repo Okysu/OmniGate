@@ -40,6 +40,8 @@ const canSearch = computed(() => auth.can('users.read'))
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const query = ref('')
+/** A whole user ID was pasted: the server search does not match IDs. */
+const pastedId = computed(() => (UUID_RE.test(query.value.trim()) ? query.value.trim().toLowerCase() : ''))
 const results = ref<User[]>([])
 const searching = ref(false)
 const searchError = ref<string | null>(null)
@@ -153,7 +155,13 @@ function display(id: string): string {
               </button>
             </Item>
           </li>
-          <li v-if="!searching && results.length === 0" class="text-muted-foreground px-2.5 py-3 text-center text-xs">
+          <li v-if="pastedId && !results.some(u => u.id === pastedId)">
+            <button type="button" class="hover:bg-muted w-full px-2.5 py-2 text-left text-sm disabled:opacity-50" :disabled="disabled || model.includes(pastedId)" @click="add(pastedId)">
+              使用该用户 ID
+              <span class="text-muted-foreground block truncate font-mono text-xs">{{ pastedId }}</span>
+            </button>
+          </li>
+          <li v-else-if="!searching && results.length === 0" class="text-muted-foreground px-2.5 py-3 text-center text-xs">
             没有匹配的用户
           </li>
         </ul>

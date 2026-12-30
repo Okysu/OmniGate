@@ -84,7 +84,7 @@ export const INBOUND_LABELS: Record<string, string> = {
 
 /** Explanations for gateway error classes shown in request logs. */
 export const ERROR_CLASS_HINTS: Record<string, string> = {
-  quota_exceeded: '套餐额度已达上限（429），窗口重置后恢复',
+  quota_exceeded: '套餐额度已用完（429），重置后恢复',
   quota_exhausted: '套餐订阅期内总量已用尽（429）',
   rate_limited: '超过每分钟请求数上限（429，API Key 或用户组 RPM），按 Retry-After 稍后重试',
   user_request_limit: '超过用户组的每日请求数上限（429），次日零点（按用户组时区）重置',
@@ -135,8 +135,8 @@ export const PLUGIN_SOURCE_LABELS: Record<PluginSource, string> = {
 }
 
 export const PLUGIN_SOURCE_DESCRIPTIONS: Record<PluginSource, string> = {
-  builtin: '随 OmniGate 内置的原生协议实现，不可编辑或导出。',
-  bundled: '随 OmniGate 二进制分发的示例插件。',
+  builtin: '系统内置的原生协议实现，不可编辑或导出。',
+  bundled: '系统自带的示例插件。',
   upload: '通过 ZIP 导入的插件。',
   editor: '在线编辑器中创建的插件。',
 }

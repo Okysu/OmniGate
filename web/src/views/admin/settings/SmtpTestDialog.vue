@@ -75,11 +75,11 @@ async function send() {
         <div
           v-if="result"
           class="flex items-start gap-2 rounded-lg border p-2.5 text-xs"
-          :class="result.ok ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-destructive/40 bg-destructive/5'"
+          :class="result.ok ? 'border-success/40 bg-success/5' : 'border-destructive/40 bg-destructive/5'"
           role="status"
           data-testid="smtp-test-result"
         >
-          <CircleCheck v-if="result.ok" class="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <CircleCheck v-if="result.ok" class="mt-0.5 size-4 shrink-0 text-success" />
           <CircleX v-else class="text-destructive mt-0.5 size-4 shrink-0" />
           <p class="min-w-0 break-words">
             <template v-if="result.ok">

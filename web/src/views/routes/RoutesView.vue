@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Disclosure from '@/components/Disclosure.vue'
 import type { RouteFormState } from '@/lib/routeForm'
 import type { Channel, ChannelView, RouteRule } from '@/lib/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -255,17 +256,17 @@ function retryText(r: RouteRule): string {
   return retrySummary(r.retry.retryOn ?? [])
 }
 const STRATEGY_CLASSES: Record<string, string> = {
-  priority: 'border-sky-500/40 text-sky-700 dark:text-sky-400',
-  weighted: 'border-violet-500/40 text-violet-700 dark:text-violet-400',
-  round_robin: 'border-teal-500/40 text-teal-700 dark:text-teal-400',
-  least_latency: 'border-amber-500/40 text-amber-700 dark:text-amber-400',
-  lowest_cost: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
+  priority: 'border-action/40 text-action',
+  weighted: 'border-border text-foreground',
+  round_robin: 'border-border text-foreground',
+  least_latency: 'border-warning/40 text-warning',
+  lowest_cost: 'border-success/40 text-success',
 }
 </script>
 
 <template>
   <div class="space-y-6">
-    <PageHeader title="路由" description="（管理员）用规则改变特定模型的渠道选择方式、重试与回退。">
+    <PageHeader title="路由" description="用规则改变特定模型的渠道选择方式、重试与回退。">
       <template #actions>
         <Button size="sm" @click="openCreate">
           <Plus />
@@ -274,50 +275,12 @@ const STRATEGY_CLASSES: Record<string, string> = {
       </template>
     </PageHeader>
 
-    <Card>
-      <CardContent class="grid gap-4 text-sm lg:grid-cols-2">
-        <div class="space-y-2">
-          <p class="font-medium">
-            默认路由
-          </p>
-          <ol class="flex flex-wrap items-center gap-1.5 text-xs" aria-label="默认路由的排序依据">
-            <li>
-              <Badge variant="secondary">
-                ① 渠道优先级（高者先）
-              </Badge>
-            </li>
-            <li class="text-muted-foreground" aria-hidden="true">
-              →
-            </li>
-            <li>
-              <Badge variant="secondary">
-                ② 协议匹配度（无需转换者先）
-              </Badge>
-            </li>
-            <li class="text-muted-foreground" aria-hidden="true">
-              →
-            </li>
-            <li>
-              <Badge variant="secondary">
-                ③ 权重随机
-              </Badge>
-            </li>
-          </ol>
-          <p class="text-muted-foreground text-xs">
-            没有规则命中时，网关在用户可用的渠道中按上述顺序选择；失败（限流、5xx、超时、网络错误）时换下一个渠道重试，次数取系统设置中的「默认最多尝试次数」；熔断中的渠道会被跳过。
-          </p>
-        </div>
-        <div class="space-y-2">
-          <p class="font-medium">
-            路由规则
-          </p>
-          <p class="text-muted-foreground text-xs">
-            规则对匹配的模型（和用户角色）覆盖默认路由：可以限定目标渠道、改用其他策略、调整重试次数与可重试的失败类型，并在全部失败后回退到其他模型。
-            规则<strong class="text-foreground">自上而下</strong>匹配，<strong class="text-foreground">第一条命中的规则生效</strong>，可拖动或用箭头按钮调整顺序。规则只会缩小候选渠道，不会让用户使用本来无权使用的渠道。
-          </p>
-        </div>
-      </CardContent>
-    </Card>
+    <Disclosure title="没有规则时，按渠道优先级、协议匹配度、权重依次选择" class="bg-muted/60 rounded-xl px-5 py-2 text-sm">
+      <div class="text-muted-foreground max-w-prose space-y-2 pb-2 leading-relaxed">
+        <p>限流、5xx、超时或网络错误时换下一个渠道重试，次数取系统设置中的「默认最多尝试次数」。熔断中的渠道会被跳过。</p>
+        <p>规则自上而下匹配，只有第一条命中的生效。规则可以限定渠道、改用其他策略、调整重试，并在全部失败后回退到其他模型；它只会缩小候选渠道，不会放宽权限。</p>
+      </div>
+    </Disclosure>
 
     <Card>
       <CardHeader class="flex flex-row items-center justify-between gap-2">
@@ -424,7 +387,7 @@ const STRATEGY_CLASSES: Record<string, string> = {
                 <TableCell class="hidden max-w-64 md:table-cell">
                   <div class="flex flex-wrap gap-1" :title="r.match.models.join('\n')">
                     <span v-if="r.match.daily" class="text-xs">{{ r.match.daily.start }}–{{ r.match.daily.end }} · {{ r.match.daily.timezone }}</span>
-                    <Badge v-for="m in r.match.models.slice(0, 4)" :key="m" variant="secondary" class="h-5 max-w-40 font-mono text-[11px]" :class="isGlob(m) ? 'text-violet-700 dark:text-violet-400' : ''">
+                    <Badge v-for="m in r.match.models.slice(0, 4)" :key="m" variant="secondary" class="h-5 max-w-40 font-mono text-[11px]" :class="isGlob(m) ? 'text-foreground' : ''">
                       <span class="truncate">{{ m }}</span>
                     </Badge>
                     <span v-if="r.match.models.length > 4" class="text-muted-foreground self-center text-xs">+{{ r.match.models.length - 4 }}</span>

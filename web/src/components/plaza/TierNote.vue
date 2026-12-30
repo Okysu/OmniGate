@@ -31,7 +31,7 @@ const text = computed(() => {
   <TierHoverCard v-if="tiers.length" :rows="rows" :money="money" :align="variant === 'badge' ? 'end' : 'start'">
     <span
       v-if="variant === 'badge'"
-      class="focus-visible:ring-ring/50 relative z-10 inline-flex h-4 shrink-0 cursor-help items-center gap-0.5 rounded-sm bg-indigo-500/10 px-1 text-[10px] font-medium whitespace-nowrap text-indigo-700 outline-none focus-visible:ring-3 dark:text-indigo-300"
+      class="focus-visible:ring-ring/50 relative z-10 inline-flex h-4 shrink-0 cursor-help items-center gap-0.5 rounded-sm bg-muted px-1 text-[10px] font-medium whitespace-nowrap text-foreground outline-none focus-visible:ring-3"
       data-testid="tier-note"
       v-bind="$attrs"
     >
@@ -39,7 +39,7 @@ const text = computed(() => {
     </span>
     <p
       v-else
-      class="focus-visible:ring-ring/50 relative z-10 flex w-fit max-w-full cursor-help items-start gap-1 rounded-sm text-[11px] leading-snug text-indigo-700 tabular-nums outline-none focus-visible:ring-3 dark:text-indigo-300"
+      class="focus-visible:ring-ring/50 relative z-10 flex w-fit max-w-full cursor-help items-start gap-1 rounded-sm text-[11px] leading-snug text-foreground tabular-nums outline-none focus-visible:ring-3"
       data-testid="tier-note"
       v-bind="$attrs"
     >

@@ -13,7 +13,8 @@ import PageHeader from '@/components/PageHeader.vue'
 import NotificationRow from '@/components/notifications/NotificationRow.vue'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterSelect from '@/components/filters/FilterSelect.vue'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { errorMessage } from '@/lib/api'
@@ -104,6 +105,7 @@ const hasFilters = computed(() => unreadOnly.value || category.value !== '')
 function onFilterTab(v: string | number) {
   setQuery({ unread: v === 'unread', page: 1 })
 }
+const categoryOptions = CATEGORIES.map(c => ({ value: c as string, label: CATEGORY_LABELS[c] }))
 function onCategory(v: unknown) {
   setQuery({ category: isCategory(v) ? v : '', page: 1 })
 }
@@ -184,7 +186,7 @@ const emptyTitle = computed(() => {
 
     <NotificationTabs />
 
-    <div class="flex flex-wrap items-center gap-2" data-testid="notification-toolbar">
+    <FilterBar :active="hasFilters" data-testid="notification-toolbar" @clear="setQuery({ unread: false, category: '', page: 1 })">
       <Tabs :model-value="unreadOnly ? 'unread' : ALL" @update:model-value="onFilterTab">
         <TabsList>
           <TabsTrigger :value="ALL" data-testid="filter-all">
@@ -195,23 +197,8 @@ const emptyTitle = computed(() => {
           </TabsTrigger>
         </TabsList>
       </Tabs>
-      <Select :model-value="category || ALL" @update:model-value="onCategory">
-        <SelectTrigger class="w-36" aria-label="事件类型" data-testid="category-filter">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem :value="ALL">
-            全部类型
-          </SelectItem>
-          <SelectItem v-for="c in CATEGORIES" :key="c" :value="c">
-            {{ CATEGORY_LABELS[c] }}
-          </SelectItem>
-        </SelectContent>
-      </Select>
-      <Button v-if="hasFilters" variant="ghost" size="sm" @click="setQuery({ unread: false, category: '', page: 1 })">
-        清除筛选
-      </Button>
-    </div>
+      <FilterSelect label="类型" :model-value="category" :options="categoryOptions" data-testid="category-filter" @update:model-value="onCategory" />
+    </FilterBar>
 
     <Card class="gap-0 overflow-hidden py-0">
       <ErrorState v-if="loadError && !loaded" :error="loadError" @retry="load" />

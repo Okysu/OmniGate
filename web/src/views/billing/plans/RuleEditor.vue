@@ -220,9 +220,9 @@ const weightErrors = computed(() => Object.entries(props.errors).filter(([k]) =>
               </template>
             </SelectContent>
           </Select>
-          <div v-if="isCustom" class="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-1.5 text-xs" data-testid="custom-meter-warning">
+          <div v-if="isCustom" class="space-y-1 rounded-md border border-warning/40 bg-warning/5 px-2.5 py-1.5 text-xs" data-testid="custom-meter-warning">
             <p class="flex items-start gap-1.5">
-              <TriangleAlert class="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <TriangleAlert class="mt-0.5 size-3.5 shrink-0 text-warning" />
               <span>数值与单位由插件「{{ customInfo?.pluginName || parseCustomMeter(rule.meter)?.pluginKey || '—' }}」定义；插件超时、出错或不可用时，该次计量按 0 记（写入告警日志）。</span>
             </p>
             <p v-if="customMissing" class="text-destructive">

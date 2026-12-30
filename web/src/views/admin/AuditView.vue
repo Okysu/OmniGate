@@ -2,8 +2,10 @@
 import type { AuditLog } from '@/lib/types'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronRight, FileClock, RefreshCw, X } from '@lucide/vue'
+import { ChevronRight, FileClock, RefreshCw } from '@lucide/vue'
 import { watchDebounced } from '@vueuse/core'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterUser from '@/components/filters/FilterUser.vue'
 import DataPagination from '@/components/DataPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
@@ -11,7 +13,6 @@ import PageHeader from '@/components/PageHeader.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { adminApi } from '@/lib/endpoints'
@@ -28,7 +29,6 @@ const action = computed(() => queryStr(route.query.action))
 const actorId = computed(() => queryStr(route.query.actorId))
 
 const actionInput = ref(action.value)
-const actorInput = ref(actorId.value)
 
 const items = ref<AuditLog[]>([])
 const total = ref(0)
@@ -84,15 +84,9 @@ watch(action, (v) => {
   if (v !== actionInput.value.trim())
     actionInput.value = v
 })
-watch(actorId, (v) => {
-  if (v !== actorInput.value.trim())
-    actorInput.value = v
-})
-watchDebounced([actionInput, actorInput], ([a, actor]) => {
-  const na = a.trim()
-  const nactor = actor.trim()
-  if (na !== action.value || nactor !== actorId.value)
-    setQuery({ action: na, actorId: nactor, page: 1 })
+watchDebounced(actionInput, (v) => {
+  if (v.trim() !== action.value)
+    setQuery({ action: v.trim(), page: 1 })
 }, { debounce: 400 })
 
 onBeforeUnmount(() => controller?.abort())
@@ -101,15 +95,11 @@ const hasFilters = computed(() => action.value !== '' || actorId.value !== '')
 
 function clearFilters() {
   actionInput.value = ''
-  actorInput.value = ''
   setQuery({ action: '', actorId: '', page: 1 })
 }
 
 function filterByActor(id: string | null) {
-  if (!id)
-    return
-  actorInput.value = id
-  setQuery({ actorId: id, page: 1 })
+  setQuery({ actorId: id ?? '', page: 1 })
 }
 
 function filterByAction(a: string) {
@@ -153,14 +143,9 @@ function prettyJson(value: unknown): string {
 
     <Card>
       <CardContent class="space-y-4">
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Input v-model="actionInput" placeholder="按操作筛选，如 user.update" class="sm:max-w-60" aria-label="按操作筛选" />
-          <Input v-model="actorInput" placeholder="按操作者 ID 筛选" class="font-mono sm:max-w-72" aria-label="按操作者 ID 筛选" />
-          <Button v-if="hasFilters" variant="ghost" size="sm" @click="clearFilters">
-            <X />
-            清除筛选
-          </Button>
-        </div>
+        <FilterBar v-model:search="actionInput" placeholder="搜索操作，如 user.update" :active="!!actorId" @clear="clearFilters">
+          <FilterUser :model-value="actorId" :name="items.find(l => l.actorId === actorId)?.actorName ?? undefined" @update:model-value="v => filterByActor(v)" />
+        </FilterBar>
 
         <ErrorState v-if="loadError" :error="loadError" @retry="load" />
 
@@ -226,9 +211,9 @@ function prettyJson(value: unknown): string {
                       </button>
                     </Badge>
                   </TableCell>
-                  <TableCell class="max-w-64">
+                  <TableCell class="max-w-72 truncate" :title="log.resourceId ?? undefined">
                     <span class="text-muted-foreground">{{ log.resourceType }}</span>
-                    <span v-if="log.resourceId" class="ml-1 font-mono text-xs break-all">{{ log.resourceId }}</span>
+                    <span v-if="log.resourceId" class="ml-1 font-mono text-xs">{{ log.resourceId }}</span>
                   </TableCell>
                   <TableCell class="hidden font-mono text-xs md:table-cell">
                     {{ log.ipPrefix || '—' }}

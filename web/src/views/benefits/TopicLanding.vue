@@ -3,6 +3,7 @@ import { topicClaimKey } from './topicClaim'
 import { computed, provide, ref, watch, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
+import { askConfirm } from '@/composables/useConfirm'
 import AppLogo from '@/components/AppLogo.vue'
 import ThemeToggle from '@/components/layout/ThemeToggle.vue'
 import { Share2 } from '@lucide/vue'
@@ -33,7 +34,12 @@ provide(topicClaimKey, { member: computed(() => auth.isAuthenticated), pending, 
 async function claim(c: PublicCampaign) {
   const record = topic.value
   if (!record || !auth.isAuthenticated || !claims.value || pending.value || c.automatic) return
-  if (Number(c.price) > 0 && !window.confirm('确认支付 $' + c.price + ' 领取「' + c.title + '」？')) return
+  if (Number(c.price) > 0) {
+    const price = c.price
+    if (!await askConfirm({ title: '确认支付 $' + price + '？', description: '领取「' + c.title + '」，从钱包余额扣除。', confirmText: '支付并领取' })) return
+    // The page may have moved on while the question was open.
+    if (topic.value !== record || pending.value || c.price !== price) return
+  }
   const id = generation
   const key = keys.get(c.id) ?? crypto.randomUUID()
   keys.set(c.id, key)

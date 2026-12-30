@@ -17,6 +17,11 @@ const { money } = useCurrency()
 const rule = computed(() => props.subscription.rules[0])
 const flex = computed(() => rule.value?.weeklyFlex)
 const available = computed(() => weeklyFlexConfirmation(rule.value, props.now ?? Date.now()))
+/** The backend counts what was used; every number on screen is what is left. */
+const threshold = computed(() => {
+  const left = Math.max(0, 100 - (flex.value?.triggerBps ?? 0) / 100)
+  return left > 0 ? `剩余额度降到 ${left}% 或更低` : '额度用完'
+})
 const confirming = ref(false)
 const saving = ref(false)
 
@@ -70,17 +75,17 @@ async function activate() {
           本周上限已调整为 {{ money(rule.limit) }}，仅扣减这一次。
         </template>
         <template v-else-if="flex.status === 'paused'">
-          当前暂停新开，原有套餐额度和刷新时间不变。
+          当前暂停新开，原有额度和重置时间不变。
         </template>
         <template v-else-if="flex.status === 'cooldown' && flex.availableAt">
-          账号冷却至 {{ formatDateTime(flex.availableAt) }}，届时本周用量仍需达到 {{ flex.triggerBps / 100 }}%。
+          账号冷却至 {{ formatDateTime(flex.availableAt) }}，之后本周{{ threshold }}时可以开启。
         </template>
         <template v-else-if="available || flex.status === 'standby'">
-          {{ available ? '已达到开启门槛' : '本周用量达到' }} {{ flex.triggerBps / 100 }}%{{ available ? '。' : ' 后可手动开启。' }}
+          {{ available ? '现在可以开启。' : `本周${threshold}时可手动开启。` }}
           最多可提前使用下周 {{ money(flex.cap) }} 额度（{{ flex.bps / 100 }}%），开启后冷却 {{ flex.cooldownDays }} 天。
         </template>
         <template v-else>
-          窗口已刷新，请重新加载订阅。
+          额度已重置，请刷新页面。
         </template>
       </p>
     </div>
@@ -102,7 +107,7 @@ async function activate() {
         <dt>全部提前使用后，下周可用</dt><dd class="text-foreground text-right font-medium">
           {{ money(flex.nextLimit) }}
         </dd>
-        <dt>本周刷新时间</dt><dd v-if="rule.resetsAt" class="text-right">
+        <dt>本周重置时间</dt><dd v-if="rule.resetsAt" class="text-right">
           {{ formatDateTime(rule.resetsAt) }}
         </dd>
       </dl>

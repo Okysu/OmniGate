@@ -7,8 +7,8 @@ import { SEVERITY_LABELS } from '@/lib/notifications'
 const props = withDefaults(defineProps<{ severity: NotificationSeverity, size?: 'sm' | 'md' }>(), { size: 'md' })
 
 const STYLES: Record<NotificationSeverity, string> = {
-  info: 'bg-sky-500/10 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300',
-  warning: 'bg-amber-500/15 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300',
+  info: 'bg-action/10 text-action',
+  warning: 'bg-warning/15 text-warning',
   critical: 'bg-destructive/10 text-destructive dark:bg-destructive/20',
 }
 const icon = computed(() => (props.severity === 'critical' ? OctagonAlert : props.severity === 'warning' ? TriangleAlert : Info))

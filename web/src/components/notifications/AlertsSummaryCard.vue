@@ -85,8 +85,8 @@ function money(value: string | null, currency: string) {
 }
 
 const PILLS = [
-  { key: 'healthy', label: '健康', icon: CircleCheck, cls: 'border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400' },
-  { key: 'degraded', label: '降级', icon: TriangleAlert, cls: 'border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400' },
+  { key: 'healthy', label: '健康', icon: CircleCheck, cls: 'border-success/30 bg-success/5 text-success' },
+  { key: 'degraded', label: '降级', icon: TriangleAlert, cls: 'border-warning/40 bg-warning/5 text-warning' },
   { key: 'down', label: '异常', icon: CircleX, cls: 'border-destructive/40 bg-destructive/5 text-destructive' },
 ] as const
 </script>
@@ -174,7 +174,7 @@ const PILLS = [
                 <RouterLink :to="`/console/channels/${encodeURIComponent(b.channelId)}`" class="block truncate font-medium hover:underline" :title="b.channelName">
                   {{ b.channelName }}
                 </RouterLink>
-                <p v-if="b.forecast.hours != null" class="text-xs tabular-nums" :class="b.forecast.hours < 6 ? 'text-destructive' : b.forecast.hours < 24 ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'" title="按近 24 小时的高峰用量估算，已预留 10% 余额">
+                <p v-if="b.forecast.hours != null" class="text-xs tabular-nums" :class="b.forecast.hours < 6 ? 'text-destructive' : b.forecast.hours < 24 ? 'text-warning' : 'text-muted-foreground'" title="按近 24 小时的高峰用量估算，已预留 10% 余额">
                   预计可用 {{ b.forecast.hours.toFixed(1) }} 小时
                 </p>
                 <p v-else-if="b.forecast.needsCheck" class="text-destructive text-xs">

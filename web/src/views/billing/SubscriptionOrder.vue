@@ -89,14 +89,14 @@ function onDragEnd() {
 </script>
 
 <template>
-  <div class="bg-card ring-foreground/10 space-y-3 rounded-xl p-4 ring-1" data-testid="subscription-order">
+  <div class="bg-card space-y-3 rounded-xl border p-5" data-testid="subscription-order">
     <div class="flex items-start justify-between gap-2">
       <div class="space-y-1">
         <h3 class="text-sm font-medium">
           额度使用顺序
         </h3>
         <p class="text-muted-foreground text-xs">
-          请求从上往下使用覆盖该模型的套餐，前一个的额度用完才用下一个。拖动或用箭头调整；未调整时默认先到期的先用。
+          从上往下使用，前一个用完才用下一个。拖动或点箭头调整。
         </p>
       </div>
       <Loader2 v-if="saving" class="text-muted-foreground size-4 shrink-0 animate-spin" aria-label="正在保存" />

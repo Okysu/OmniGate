@@ -6,6 +6,7 @@
 // (plugins.read suffices; nothing that touches the draft is offered).
 import type * as Monaco from 'monaco-editor/editor/editor.api.js'
 import type * as MonacoSetup from './monaco'
+import { askConfirm } from '@/composables/useConfirm'
 import type { BindableResult } from '@/lib/jsonPointer'
 import type { BuildDiagnostic, BuildResult, Plugin, PluginTestResult, PluginVersion, RiskFinding } from '@/lib/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
@@ -309,8 +310,8 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   if (hasUnsaved.value)
     e.preventDefault()
 }
-function confirmLeave(): boolean {
-  return !hasUnsaved.value || window.confirm('有未保存的修改，确定离开编辑器吗？')
+function confirmLeave(): boolean | Promise<boolean> {
+  return !hasUnsaved.value || askConfirm({ title: '离开编辑器？', description: '有未保存的修改，离开后会丢失。', confirmText: '离开', destructive: true })
 }
 onBeforeRouteLeave(confirmLeave)
 // Same route, other mode (e.g. back/forward between the draft and a version).
@@ -448,7 +449,7 @@ function applyMarkers(ds: BuildDiagnostic[]) {
     list.push({
       severity: d.severity === 'error' ? m.monaco.MarkerSeverity.Error : m.monaco.MarkerSeverity.Warning,
       message: d.message,
-      source: 'OmniGate 编译检查',
+      source: '编译检查',
       startLineNumber: line,
       startColumn: d.line > 0 ? col : 1,
       endLineNumber: line,
@@ -722,7 +723,7 @@ function backToDraft() {
           </span>
           <span v-else-if="state === 'ready' && !readOnly" class="inline-flex items-center gap-1">
             ·
-            <span v-if="isDirty" class="bg-amber-500 size-1.5 rounded-full" aria-hidden="true" />
+            <span v-if="isDirty" class="bg-warning size-1.5 rounded-full" aria-hidden="true" />
             {{ statusText }}
           </span>
         </p>
@@ -730,7 +731,7 @@ function backToDraft() {
       <div
         v-if="readOnly"
         role="status"
-        class="flex min-w-0 items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-xs text-sky-900 dark:text-sky-200"
+        class="flex min-w-0 items-center gap-1.5 rounded-md border border-action/40 bg-action/10 px-2 py-1 text-xs text-action"
         data-testid="readonly-banner"
       >
         <Lock class="size-3.5 shrink-0" aria-hidden="true" />
@@ -852,10 +853,10 @@ function backToDraft() {
             {{ t.label }}
             <template v-if="t.id === 'problems' && build">
               <span v-if="errorCount" class="text-destructive inline-flex items-center gap-0.5 tabular-nums"><CircleAlert class="size-3" />{{ errorCount }}</span>
-              <span v-if="warningCount" class="inline-flex items-center gap-0.5 text-amber-600 tabular-nums dark:text-amber-400"><TriangleAlert class="size-3" />{{ warningCount }}</span>
-              <CircleCheck v-if="!errorCount && !warningCount" class="size-3 text-emerald-600 dark:text-emerald-400" />
+              <span v-if="warningCount" class="inline-flex items-center gap-0.5 text-warning tabular-nums"><TriangleAlert class="size-3" />{{ warningCount }}</span>
+              <CircleCheck v-if="!errorCount && !warningCount" class="size-3 text-success" />
             </template>
-            <span v-if="t.id === 'risk' && riskList.length" class="text-amber-600 tabular-nums dark:text-amber-400">{{ riskList.length }}</span>
+            <span v-if="t.id === 'risk' && riskList.length" class="text-warning tabular-nums">{{ riskList.length }}</span>
           </button>
         </div>
         <div class="min-h-0 flex-1">
@@ -864,7 +865,7 @@ function backToDraft() {
               点击「编译检查」查看 manifest 校验、TypeScript 编译与导出检查的结果。编辑器中的红色波浪线来自 TypeScript 语言服务，可能比服务端编译更严格。
             </p>
             <p v-else-if="!diagnostics.length" class="flex items-center gap-1.5 p-3 text-sm">
-              <CircleCheck class="size-4 text-emerald-600 dark:text-emerald-400" />
+              <CircleCheck class="size-4 text-success" />
               没有问题（{{ formatRelative(builtAt) }}）
             </p>
             <DiagnosticsList v-else :diagnostics="diagnostics" interactive @select="jumpTo" />
@@ -992,10 +993,10 @@ function backToDraft() {
     >
       <p>编译检查已通过。发布会把当前草稿转为不可变版本，之后不能再修改该版本号的内容。</p>
       <p>权限与上一个已批准版本相同时自动批准；否则需要系统管理员审批后渠道才能使用。</p>
-      <p v-if="isCustomProtocol(publishCandidate?.manifest) && !isCustomProtocol(plugin)" class="text-violet-700 dark:text-violet-300">
+      <p v-if="isCustomProtocol(publishCandidate?.manifest) && !isCustomProtocol(plugin)" class="text-foreground">
         这是该插件第一个自定义协议版本，发布后必须经过系统管理员审批（即使权限未变化）。
       </p>
-      <p v-if="(publishCandidate?.risk?.length ?? 0) > 0" class="text-amber-700 dark:text-amber-300">
+      <p v-if="(publishCandidate?.risk?.length ?? 0) > 0" class="text-warning">
         静态扫描有 {{ publishCandidate?.risk?.length }} 项风险提示，见「风险」。
       </p>
     </ConfirmDialog>

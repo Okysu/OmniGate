@@ -150,8 +150,8 @@ function confirm() {
               {{ diff.existing.join('、') }}
             </p>
           </Disclosure>
-          <div v-if="diff.missing.length" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5 text-xs">
-            <p class="font-medium text-amber-700 dark:text-amber-400">
+          <div v-if="diff.missing.length" class="rounded-md border border-warning/40 bg-warning/5 p-2.5 text-xs">
+            <p class="font-medium text-warning">
               以下已映射的上游模型不在上游列表中：
             </p>
             <p class="mt-1 font-mono break-all">

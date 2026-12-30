@@ -240,8 +240,8 @@ watch(() => full.value?.plugin?.versionId, async (vid) => {
 })
 
 const HEALTH_CLASSES: Record<string, string> = {
-  healthy: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
-  degraded: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
+  healthy: 'border-success/40 text-success',
+  degraded: 'border-warning/50 text-warning',
   open: 'border-destructive/50 text-destructive',
 }
 </script>
@@ -358,14 +358,14 @@ const HEALTH_CLASSES: Record<string, string> = {
                         </p>
                         <div v-if="shared.groups.length" class="flex flex-wrap items-center gap-1">
                           <span class="text-muted-foreground mr-1 inline-flex items-center gap-1 text-xs"><UsersRound class="size-3.5" />用户组 {{ shared.groups.length }}</span>
-                          <Badge v-for="gid in shared.groups" :key="gid" variant="outline" class="max-w-48 border-violet-500/40 font-normal text-violet-700 dark:text-violet-300" :title="gid" data-kind="group">
+                          <Badge v-for="gid in shared.groups" :key="gid" variant="outline" class="max-w-48 border-border font-normal text-foreground" :title="gid" data-kind="group">
                             <span class="truncate">{{ groups.nameOf(gid) ?? `${gid.slice(0, 8)}…` }}</span>
                             <span v-if="groups.byId.get(gid)" class="text-muted-foreground tabular-nums">· {{ groups.byId.get(gid)!.members }} 人</span>
                           </Badge>
                         </div>
                         <div v-if="shared.users.length" class="flex flex-wrap items-center gap-1">
                           <span class="text-muted-foreground mr-1 inline-flex items-center gap-1 text-xs"><UserIcon class="size-3.5" />用户 {{ shared.users.length }}</span>
-                          <Badge v-for="uid in shared.users" :key="uid" variant="outline" class="max-w-48 border-sky-500/40 font-normal text-sky-700 dark:text-sky-300" :title="uid" data-kind="user">
+                          <Badge v-for="uid in shared.users" :key="uid" variant="outline" class="max-w-48 border-action/40 font-normal text-action" :title="uid" data-kind="user">
                             <span class="truncate" :class="userNames.has(uid) ? '' : 'font-mono text-[11px]'">{{ userNames.get(uid) ?? `${uid.slice(0, 8)}…` }}</span>
                             <span v-if="shareIdx.get(uid)" class="inline-flex h-4 shrink-0 items-center rounded-sm border px-1 text-[10px] font-medium" :class="SHARE_STATUS_CLASSES[shareIdx.get(uid)!.status]" data-testid="share-status">{{ SHARE_STATUS_LABELS[shareIdx.get(uid)!.status] }}</span>
                           </Badge>
@@ -544,7 +544,7 @@ const HEALTH_CLASSES: Record<string, string> = {
                       <p v-else-if="!results[c.name]!.ok" class="text-destructive text-sm break-words">
                         {{ results[c.name]!.error ?? '执行失败' }}
                       </p>
-                      <p v-else class="text-sm text-emerald-700 dark:text-emerald-400">
+                      <p v-else class="text-sm text-success">
                         成功
                       </p>
                     </template>

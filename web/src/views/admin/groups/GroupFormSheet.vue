@@ -242,7 +242,7 @@ async function submit() {
               <p v-if="group?.isDefault" class="text-xs" data-testid="gf-default-locked">
                 这是当前的默认分组。要更换，请把另一个分组设为默认。
               </p>
-              <p v-else-if="replacesDefault" class="text-xs text-amber-700 dark:text-amber-400" data-testid="gf-default-replaces">
+              <p v-else-if="replacesDefault" class="text-xs text-warning" data-testid="gf-default-replaces">
                 保存后「{{ replacesDefault }}」将不再是默认分组（已有成员不受影响）。
               </p>
             </div>

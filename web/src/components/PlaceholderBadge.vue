@@ -5,7 +5,7 @@ defineProps<{ phase?: string }>()
 </script>
 
 <template>
-  <Badge variant="outline" class="border-dashed border-amber-500/60 text-amber-700 dark:text-amber-400">
+  <Badge variant="outline" class="border-dashed border-warning/60 text-warning">
     占位<template v-if="phase">
       · {{ phase }}
     </template>

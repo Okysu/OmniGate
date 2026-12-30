@@ -43,8 +43,8 @@ function downloadCsv() {
         </DialogDescription>
       </DialogHeader>
       <div class="min-h-0 space-y-3 overflow-y-auto">
-        <div class="flex gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-xs">
-          <TriangleAlert class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <div class="flex gap-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs">
+          <TriangleAlert class="mt-0.5 size-4 shrink-0 text-warning" />
           <p>兑换码明文<strong>只显示这一次</strong>，服务器仅保存摘要。关闭前请复制或下载 CSV，并通过安全渠道分发。</p>
         </div>
         <pre class="bg-muted/50 max-h-72 overflow-y-auto rounded-lg border p-3 font-mono text-xs leading-relaxed select-all" data-testid="codes-list">{{ allText }}</pre>

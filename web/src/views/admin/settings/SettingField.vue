@@ -26,7 +26,7 @@ defineEmits<{ reset: [] }>()
 
 const SOURCE_CLASSES: Record<SettingSource, string> = {
   db: 'border-action/30 bg-action/10 text-action',
-  env: 'border-amber-500/40 text-amber-700 dark:text-amber-400',
+  env: 'border-warning/40 text-warning',
   default: 'text-muted-foreground',
 }
 const canReset = computed(() => props.source === 'db')

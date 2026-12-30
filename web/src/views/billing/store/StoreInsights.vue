@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import Disclosure from '@/components/Disclosure.vue'
 import type { PurchaseCard } from '@/lib/purchase'
 import type { PlanFit } from '@/lib/purchaseInsights'
 import { computed, ref } from 'vue'
-import { ArrowDown, ChartNoAxesColumn, ChevronDown } from '@lucide/vue'
+import { ArrowDown } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { useCurrency } from '@/composables/useCurrency'
 import { compareGroup } from '@/lib/purchaseInsights'
@@ -28,10 +29,9 @@ function showOffer(id: string) {
 </script>
 
 <template>
-  <section v-if="fits.size" class="bg-card ring-foreground/10 space-y-3 rounded-xl p-5 ring-1" aria-label="按你的用量选套餐">
+  <section v-if="active" class="bg-muted/60 space-y-3 rounded-xl p-5" aria-label="按你的用量选套餐">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 class="flex items-center gap-2 text-sm font-medium">
-        <ChartNoAxesColumn class="size-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
         按你的用量选套餐
         <span v-if="active && results.length === 1" class="text-muted-foreground text-xs">{{ active.label }}</span>
       </h2>
@@ -44,14 +44,13 @@ function showOffer(id: string) {
         </Button>
       </div>
     </div>
-    <div v-if="active" class="flex flex-wrap items-center justify-between gap-3" aria-live="polite">
+    <div class="flex flex-wrap items-center justify-between gap-3" aria-live="polite">
       <div v-if="active.choice" class="min-w-0 space-y-1">
         <p class="text-base font-semibold break-words">
           {{ active.choice.current ? `你现在的 ${active.choice.plan.name} 就够用` : `推荐 ${active.choice.plan.name}` }}
         </p>
         <p class="text-muted-foreground text-sm leading-relaxed">
-          近 30 天，本组 {{ active.requests.toLocaleString() }} 次请求分布在 {{ active.choice.fit.active }} 个活跃日，单份可全部覆盖。
-          {{ active.choice.current ? '按这个节奏，暂时不用升级。' : '满足用量的月套餐中，这档整期价格最低。' }}
+          {{ active.choice.current ? '近 30 天的用量它都能覆盖，不用升级。' : '能覆盖你近 30 天用量的月套餐里，它最便宜。' }}
         </p>
       </div>
       <div v-else-if="active.wallet" class="space-y-1">
@@ -69,23 +68,13 @@ function showOffer(id: string) {
         查看该档 <ArrowDown aria-hidden="true" />
       </Button>
     </div>
-    <div class="flex flex-wrap items-start justify-between gap-2 border-t pt-3 text-xs">
-      <div class="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span class="inline-flex items-center gap-1.5"><i class="size-2 rounded-sm bg-blue-500" />全天够用</span>
-        <span class="inline-flex items-center gap-1.5"><i class="size-2 rounded-sm bg-amber-500" />额度不足</span>
-        <span class="inline-flex items-center gap-1.5"><i class="bg-foreground/15 size-2 rounded-sm" />无适用请求</span>
-      </div>
-      <details class="group open:w-full">
-        <summary class="text-muted-foreground hover:text-foreground flex w-fit cursor-pointer list-none items-center gap-1">
-          怎么估算的 <ChevronDown class="size-3.5 group-open:rotate-180" aria-hidden="true" />
-        </summary>
-        <div class="text-muted-foreground mt-2 max-w-prose space-y-1 leading-relaxed">
-          <p>按近 30 天保留的成功计费记录，逐次套用当前价格和各档额度规则。每格代表 24 小时，最右为最近一天。有效期不足 30 天的套餐只看对应时长。</p>
-          <p>假设单独开通一份，不叠加现有订阅、钱包或重置卡。只要有一笔适用请求无法完整覆盖，当天就记为额度不足。续费不会提前刷新额度。</p>
-          <p>推荐只比较同组 30 天的非叠加月套餐，优先保留够用的现有档位。比较整期价格，不抵扣升级差价。加油包单独估算。</p>
-          <p>Token 估算采用近 7 天适用请求的输入、输出和缓存比例。不同窗口同时生效，额度不可相加。实际可用量随模型和请求内容变化。</p>
+    <div class="text-xs">
+      <Disclosure title="怎么算的">
+        <div class="text-muted-foreground max-w-prose space-y-1 leading-relaxed">
+          <p>把近 30 天成功计费的请求逐次套进各档额度，只推荐每天都够用的 30 天套餐，再选整期价格最低的一档。</p>
+          <p>假设只开通这一份，不算现有订阅、余额和重置卡，也不抵扣升级差价。</p>
         </div>
-      </details>
+      </Disclosure>
     </div>
   </section>
 </template>

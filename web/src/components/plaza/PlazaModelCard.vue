@@ -153,7 +153,7 @@ const basePrice = computed(() => (mine.value && isNonUnitMultiplier(mine.value.p
           <TierNote :price="model.price" :money="money" variant="badge" />
           <PlazaPrice :price="model.price" :currency="currency" variant="compact" :base-price="basePrice" />
         </div>
-        <span v-else class="shrink-0 text-xs text-emerald-700 dark:text-emerald-400">不计费</span>
+        <span v-else class="shrink-0 text-xs text-success">不计费</span>
       </div>
       <div class="text-muted-foreground -mt-1 flex h-6 min-w-0 items-center gap-1">
         <code class="truncate font-mono text-xs">{{ model.model }}</code>

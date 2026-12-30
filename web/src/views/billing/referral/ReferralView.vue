@@ -2,7 +2,7 @@
 import type { AdminReferralRebate, ReferralInfo, ReferralRebate } from '@/lib/types'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Coins, Flame, Gift, Info, Link2, RefreshCw, UserPlus, Users } from '@lucide/vue'
+import { Coins, Flame, Gift, Info, Link2, RefreshCw, UserPlus } from '@lucide/vue'
 import BindReferralDialog from './BindReferralDialog.vue'
 import { benefitsApi, campaignRewardTitle, campaignState, type PublicCampaign } from '@/lib/benefits'
 import CampaignManager from '@/views/benefits/CampaignManager.vue'
@@ -11,6 +11,7 @@ import DataPagination from '@/components/DataPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import StatStrip from '@/components/StatStrip.vue'
 import StatTile from '@/components/StatTile.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -130,7 +131,7 @@ function onBound() {
   <div class="space-y-6">
     <PageHeader title="邀请返利" description="分享你的邀请链接，好友注册后用兑换码充值，你将获得余额返利。" class="sm:flex-wrap [&>div:last-child]:max-w-full">
       <template #badge>
-        <Badge v-if="info && !showAll" :variant="info.enabled ? 'default' : 'secondary'">
+        <Badge v-if="info && !showAll" variant="outline" :class="info.enabled ? 'border-success/40 text-success' : 'text-muted-foreground'">
           {{ info.enabled ? '返利进行中' : '返利未开启' }}
         </Badge>
       </template>
@@ -200,10 +201,10 @@ function onBound() {
         </CardContent>
       </Card>
 
-      <div class="grid gap-4 sm:grid-cols-2">
-        <StatTile label="已邀请好友" :icon="Users" :value="info ? String(info.invitedCount) : '—'" :loading="!info" />
-        <StatTile label="累计返利" :icon="Coins" :value="info ? money(info.rebateTotal) : '—'" :loading="!info" />
-      </div>
+      <StatStrip columns="sm:grid-cols-2">
+        <StatTile label="已邀请好友" :value="info ? String(info.invitedCount) : '—'" :loading="!info" />
+        <StatTile label="累计返利" :value="info ? money(info.rebateTotal) : '—'" :loading="!info" />
+      </StatStrip>
 
       <ErrorState v-if="sparkError" :error="sparkError" @retry="loadSpark" />
       <Card v-else-if="tiers.length && info">
@@ -323,7 +324,7 @@ function onBound() {
                 <TableCell class="text-right tabular-nums">
                   {{ showAll ? r.rate + '%' : formatRate(r.rate) }}
                 </TableCell>
-                <TableCell class="text-right whitespace-nowrap text-emerald-700 tabular-nums dark:text-emerald-400">
+                <TableCell class="text-right whitespace-nowrap text-success tabular-nums">
                   {{ showAll ? '+' + (currency ?? FALLBACK_CURRENCY).symbol + r.rebate : money(r.rebate, { signed: true }) }}
                 </TableCell>
               </TableRow>

@@ -17,11 +17,11 @@ const t = computed(() => formatTokenThreshold(props.above))
 <template>
   <InfoHoverCard :title="tierLabel(above)" testid="log-tier-card" align="end">
     <template #icon>
-      <Layers class="size-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+      <Layers class="size-3.5 shrink-0 text-foreground" aria-hidden="true" />
     </template>
     <template #trigger>
       <span
-        class="focus-visible:ring-ring/50 inline-flex h-4 shrink-0 cursor-help items-center gap-0.5 rounded-4xl border border-indigo-500/50 px-1 align-middle font-sans text-[10px] leading-none font-normal whitespace-nowrap text-indigo-700 outline-none focus-visible:ring-3 data-[state=open]:bg-indigo-500/10 dark:text-indigo-300"
+        class="focus-visible:ring-ring/50 inline-flex h-4 shrink-0 cursor-help items-center gap-0.5 rounded-4xl border border-border px-1 align-middle font-sans text-[10px] leading-none font-normal whitespace-nowrap text-foreground outline-none focus-visible:ring-3 data-[state=open]:bg-muted"
         data-testid="price-tier"
         :data-above="above"
         v-bind="$attrs"

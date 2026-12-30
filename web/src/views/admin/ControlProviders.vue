@@ -144,8 +144,8 @@ function apply() {
       </ItemActions>
     </Item>
     <div v-if="count && uncovered.length" class="px-6 py-4">
-      <Alert class="border-amber-500/40 bg-amber-500/5">
-        <CircleAlert class="text-amber-600 dark:text-amber-400" />
+      <Alert class="border-warning/40 bg-warning/5">
+        <CircleAlert class="text-warning" />
         <AlertDescription>这些分类没有主审，不会触发处置：{{ uncovered.join('、') }}</AlertDescription>
       </Alert>
     </div>

@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  amountLeft,
   amountRatio,
-  countRatio,
-  levelOf,
   normalizeBillingLimits,
   normalizeSpendLimit,
-  percentText,
   spendFormFrom,
   spendLimitFromForm,
   spendLimitText,
@@ -42,17 +40,13 @@ describe('key spend limit', () => {
 })
 
 describe('ratios', () => {
-  it('computes ratios, levels and percentages', () => {
+  it('computes the used ratio and what is left', () => {
     expect(amountRatio('4', '5')).toBe(0.8)
     expect(amountRatio('0', '0')).toBe(1)
     expect(amountRatio('1', null)).toBe(0)
-    expect(countRatio(50, 100)).toBe(0.5)
-    expect(countRatio(5, null)).toBe(0)
-    expect(levelOf(0.5)).toBe('ok')
-    expect(levelOf(0.8)).toBe('warn')
-    expect(levelOf(1.2)).toBe('exceeded')
-    expect(percentText(0.374)).toBe('37%')
-    expect(percentText(0.0123)).toBe('1.2%')
+    expect(amountLeft('4', '5')).toMatchObject({ amount: '1' })
+    expect(amountLeft('6', '5')).toEqual({ amount: '0', ratio: 0 })
+    expect(amountLeft('0', '0').ratio).toBe(0)
   })
 })
 

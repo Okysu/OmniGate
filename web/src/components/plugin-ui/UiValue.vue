@@ -16,7 +16,7 @@ const f = computed(() => formatUiValue(props.value, props.format, { currency: pr
   <Badge
     v-if="f.bool !== undefined"
     variant="outline"
-    :class="f.bool ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'"
+    :class="f.bool ? 'border-success/40 text-success' : 'text-muted-foreground'"
   >
     {{ f.text }}
   </Badge>

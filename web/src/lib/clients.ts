@@ -83,6 +83,6 @@ export function cacheRateTone(rate: number | null | undefined, promptTokens: num
 export const CACHE_TONE_CLASSES: Record<CacheTone, string> = {
   none: '',
   low: 'text-destructive font-medium',
-  warn: 'text-amber-700 dark:text-amber-400',
-  ok: 'text-emerald-700 dark:text-emerald-400',
+  warn: 'text-warning',
+  ok: 'text-success',
 }

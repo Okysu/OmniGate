@@ -146,7 +146,7 @@ function setType(value: unknown) {
           </Button>
         </div>
         <p class="text-muted-foreground text-xs">
-          领取后由用户自行使用，保持额度窗口原刷新时间。卡的使用范围与领取条件分别设置。
+          领取后由用户自行使用，保持额度窗口原重置时间。卡的使用范围与领取条件分别设置。
         </p>
       </template>
       <p v-else class="text-muted-foreground text-xs">

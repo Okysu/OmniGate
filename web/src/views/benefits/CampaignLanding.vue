@@ -109,7 +109,7 @@ async function share() {
                 </h2>
               </div>
               <p class="text-muted-foreground text-sm leading-relaxed">
-                {{ reward.type === 'discount' ? '仅限新购，不含续费、升级，结算时以实际剩余名额为准。' : reward.type === 'balance' ? '存入账户余额，可用于模型消费。' : reward.type === 'lottery' ? '计入可用抽奖次数，可累积用于连抽。' : reward.type === 'reset_card' ? '领取后由你自行使用，保持额度原刷新时间。' : reward.type === 'badge' ? '领取后展示在活动中心。' : reward.type === 'extend' || reward.type === 'restore' ? '作用于最先到期的指定订阅，分组福利除外。' : '有效期 ' + formatDuration(reward.plan?.duration ?? '') + '，从领取时计算。' }}
+                {{ reward.type === 'discount' ? '仅限新购，不含续费、升级，结算时以实际剩余名额为准。' : reward.type === 'balance' ? '存入账户余额，可用于模型消费。' : reward.type === 'lottery' ? '计入可用抽奖次数，可累积用于连抽。' : reward.type === 'reset_card' ? '领取后由你自行使用，保持额度原重置时间。' : reward.type === 'badge' ? '领取后展示在活动中心。' : reward.type === 'extend' || reward.type === 'restore' ? '作用于最先到期的指定订阅，分组福利除外。' : '有效期 ' + formatDuration(reward.plan?.duration ?? '') + '，从领取时计算。' }}
               </p>
               <p v-if="reward.type === 'reset_card'" class="text-muted-foreground text-sm">
                 {{ reward.validDays ? '领取后 ' + reward.validDays + ' 天内有效' : '长期有效' }}

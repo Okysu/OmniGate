@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { Plan, Subscription, SubscriptionStatus, User } from '@/lib/types'
+import type { Plan, Subscription, SubscriptionStatus } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Ban, CalendarClock, CalendarPlus, Clock3, MoreHorizontal, Plus, RefreshCw, RotateCcw, SlidersHorizontal, UserRound, X } from '@lucide/vue'
+import { Ban, CalendarClock, CalendarPlus, Clock3, MoreHorizontal, Plus, RefreshCw, RotateCcw, SlidersHorizontal } from '@lucide/vue'
 import { useIntervalFn, useNow } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -13,14 +13,14 @@ import FormField from '@/components/FormField.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import RuleUsageItem from '@/components/quota/RuleUsageItem.vue'
 import SubscriptionStatusBadge from '@/components/quota/SubscriptionStatusBadge.vue'
-import UserPicker from '@/components/UserPicker.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Label } from '@/components/ui/label'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterSelect from '@/components/filters/FilterSelect.vue'
+import FilterUser from '@/components/filters/FilterUser.vue'
+import SelectionBar from '@/components/SelectionBar.vue'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
@@ -28,8 +28,8 @@ import { errorMessage, isApiError } from '@/lib/api'
 import { fetchAllPlans, plansApi } from '@/lib/endpoints'
 import { formatDateTime } from '@/lib/format'
 import { isAbortError, queryInt, queryStr } from '@/lib/query'
-import { formatRemaining, PLAN_ERROR_MESSAGES, PLAN_STATUS_LABELS, SUBSCRIPTION_SOURCE_LABELS } from '@/lib/quota'
-import { canAdjustReset, resetTimeLabel } from '@/lib/resetTime'
+import { formatUntil, PLAN_ERROR_MESSAGES, SUBSCRIPTION_SOURCE_LABELS } from '@/lib/quota'
+import { canAdjustReset } from '@/lib/resetTime'
 import AdjustResetTimeDialog from './AdjustResetTimeDialog.vue'
 import ExtendDialog from './ExtendDialog.vue'
 import GrantDialog from './GrantDialog.vue'
@@ -38,6 +38,7 @@ import AdjustQuotaDialog from './AdjustQuotaDialog.vue'
 
 const PAGE_SIZE = 20
 const ALL = 'all'
+const STATUS_OPTIONS = [{ value: 'active', label: '有效' }, { value: 'expired', label: '已过期' }, { value: 'cancelled', label: '已取消' }]
 
 const route = useRoute()
 const router = useRouter()
@@ -112,29 +113,8 @@ watch(() => [page.value, status.value, planId.value, userId.value], load, { imme
 onBeforeUnmount(() => controller?.abort())
 
 // ---------- user filter ----------
-const userPick = ref<string[]>(userId.value ? [userId.value] : [])
-const userLabel = ref<string | null>(null)
-const userPopover = ref(false)
-watch(userId, (v) => {
-  if (!v) {
-    userPick.value = []
-    userLabel.value = null
-  }
-})
-function onUserPicked(u: User | null) {
-  userLabel.value = u?.displayName ?? null
-  userPopover.value = false
-}
-watch(userPick, v => setQuery({ userId: v[0], page: undefined }))
-const userFilterLabel = computed(() => {
-  if (!userId.value)
-    return '全部用户'
-  return userLabel.value ?? items.value.find(s => s.user.id === userId.value)?.user.displayName ?? `${userId.value.slice(0, 8)}…`
-})
-
 function filterUser(s: Subscription) {
-  userLabel.value = s.user.displayName
-  userPick.value = [s.user.id]
+  setQuery({ userId: s.user.id, page: undefined })
 }
 
 const hasFilters = computed(() => status.value !== ALL || planId.value !== ALL || !!userId.value)
@@ -271,11 +251,6 @@ function onBulkDone() {
   void load()
   void loadPlans()
 }
-
-function planLabel(id: string): string {
-  const p = plans.value.find(x => x.id === id)
-  return p ? `${p.name}${p.status === 'archived' ? `（${PLAN_STATUS_LABELS.archived}）` : ''}` : `${id.slice(0, 8)}…`
-}
 </script>
 
 <template>
@@ -311,89 +286,30 @@ function planLabel(id: string): string {
 
     <Card>
       <CardContent class="space-y-4">
-        <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <Select :model-value="status" @update:model-value="(v) => setQuery({ status: String(v), page: undefined })">
-            <SelectTrigger class="w-full sm:w-32" aria-label="按状态过滤">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem :value="ALL">
-                全部状态
-              </SelectItem>
-              <SelectItem value="active">
-                有效
-              </SelectItem>
-              <SelectItem value="expired">
-                已过期
-              </SelectItem>
-              <SelectItem value="cancelled">
-                已取消
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <Select :model-value="planId" @update:model-value="(v) => setQuery({ planId: String(v), page: undefined })">
-            <SelectTrigger class="w-full sm:w-48" aria-label="按套餐过滤">
-              <SelectValue>{{ planId === ALL ? '全部套餐' : planLabel(planId) }}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem :value="ALL">
-                全部套餐
-              </SelectItem>
-              <SelectItem v-for="p in plans" :key="p.id" :value="p.id">
-                {{ p.name }}{{ p.status === 'archived' ? '（已下架）' : '' }}
-              </SelectItem>
-              <SelectItem v-if="planId !== ALL && !plans.some(p => p.id === planId)" :value="planId">
-                {{ planId.slice(0, 8) }}…
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <Popover v-model:open="userPopover">
-            <PopoverTrigger as-child>
-              <Button variant="outline" class="col-span-2 w-full justify-start font-normal sm:w-auto">
-                <UserRound />
-                <span class="truncate">{{ userFilterLabel }}</span>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" class="w-80 gap-2">
-              <Label>按用户过滤</Label>
-              <UserPicker v-model="userPick" :multiple="false" @pick="onUserPicked" />
-            </PopoverContent>
-          </Popover>
-          <Button v-if="hasFilters" variant="ghost" size="sm" class="justify-self-start" @click="clearFilters">
-            <X />
-            清除过滤
-          </Button>
-        </div>
+        <FilterBar :active="hasFilters" @clear="clearFilters">
+          <FilterSelect label="状态" :none="ALL" :model-value="status" :options="STATUS_OPTIONS" @update:model-value="v => setQuery({ status: String(v), page: undefined })" />
+          <FilterSelect label="套餐" :none="ALL" :model-value="planId" :options="plans.map(p => ({ value: p.id, label: p.name, hint: p.status === 'archived' ? '已下架' : '' }))" @update:model-value="v => setQuery({ planId: String(v), page: undefined })" />
+          <FilterUser :model-value="userId" :name="items.find(s => s.user.id === userId)?.user.displayName" @update:model-value="v => setQuery({ userId: v, page: undefined })" />
+        </FilterBar>
 
-        <div
-          v-if="selected.size > 0"
-          class="bg-muted/50 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2"
-          role="toolbar"
-          aria-label="批量操作"
-          data-testid="sub-bulk-bar"
-        >
-          <span class="mr-auto text-sm">已选 <strong class="tabular-nums">{{ selected.size }}</strong> 份有效订阅</span>
-          <Button variant="outline" size="sm" @click="openAdjustQuota()">
+        <SelectionBar :count="selected.size" unit="份订阅" data-testid="sub-bulk-bar" @clear="selected = new Map()">
+          <Button variant="ghost" size="sm" @click="openAdjustQuota()">
             <SlidersHorizontal />
             调整额度
           </Button>
-          <Button variant="outline" size="sm" @click="openAdjustTime()">
+          <Button variant="ghost" size="sm" @click="openAdjustTime()">
             <Clock3 />
             调整重置时间
           </Button>
-          <Button variant="outline" size="sm" @click="openReset()">
+          <Button variant="ghost" size="sm" @click="openReset()">
             <RotateCcw />
             重置额度
           </Button>
-          <Button variant="outline" size="sm" @click="openExtend()">
+          <Button variant="ghost" size="sm" @click="openExtend()">
             <CalendarPlus />
             延长有效期
           </Button>
-          <Button variant="ghost" size="sm" @click="selected = new Map()">
-            <X />
-            取消选择
-          </Button>
-        </div>
+        </SelectionBar>
 
         <ErrorState v-if="loadError" :error="loadError" @retry="load" />
         <div v-else-if="loading && items.length === 0" class="space-y-2">
@@ -426,7 +342,7 @@ function planLabel(id: string): string {
                   来源
                 </TableHead>
                 <TableHead class="hidden min-w-56 sm:table-cell">
-                  当前用量
+                  剩余额度
                 </TableHead>
                 <TableHead class="w-10">
                   <span class="sr-only">操作</span>
@@ -462,20 +378,15 @@ function planLabel(id: string): string {
                   <p>{{ formatDateTime(s.startsAt) }}</p>
                   <p>至 {{ formatDateTime(s.endsAt) }}</p>
                   <p v-if="s.status === 'active'" class="text-muted-foreground">
-                    {{ formatRemaining(s.endsAt, now.getTime()) }}
+                    {{ formatUntil(s.endsAt, now.getTime()) }}到期
                   </p>
                 </TableCell>
                 <TableCell class="text-muted-foreground hidden text-xs xl:table-cell">
                   {{ SUBSCRIPTION_SOURCE_LABELS[s.source] ?? s.source }}
                 </TableCell>
                 <TableCell class="hidden sm:table-cell">
-                  <div class="max-w-72 space-y-2">
-                    <div v-for="r in s.rules" :key="r.id" class="space-y-1">
-                      <RuleUsageItem :rule="r" compact :live="s.status === 'active'" />
-                      <p v-if="s.status === 'active' && canAdjustReset(r.window)" class="text-muted-foreground text-xs tabular-nums">
-                        {{ r.resetsAt ? `重置于 ${resetTimeLabel(r.resetsAt)}（北京）` : '首次使用后开始计时' }}
-                      </p>
-                    </div>
+                  <div class="max-w-80 space-y-3">
+                    <RuleUsageItem v-for="r in s.rules" :key="r.id" :rule="r" compact :live="s.status === 'active'" />
                   </div>
                 </TableCell>
                 <TableCell>

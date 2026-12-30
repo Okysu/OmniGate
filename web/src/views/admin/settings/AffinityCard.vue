@@ -139,14 +139,14 @@ function ruleMode(r: AffinityRule): AffinityMode {
 }
 const MODE_ICONS = { off: Link2Off, prefer: Link2, strict: Lock } as const
 const SOURCE_CLASSES: Record<string, string> = {
-  gjson: 'border-violet-500/50 text-violet-700 dark:text-violet-400',
-  header: 'border-emerald-500/50 text-emerald-700 dark:text-emerald-400',
-  anchor: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
+  gjson: 'border-border text-foreground',
+  header: 'border-success/50 text-success',
+  anchor: 'border-warning/50 text-warning',
 }
 const MODE_CLASSES: Record<AffinityMode, string> = {
   off: 'text-muted-foreground',
-  prefer: 'text-sky-700 dark:text-sky-400',
-  strict: 'text-amber-700 dark:text-amber-400',
+  prefer: 'text-action',
+  strict: 'text-warning',
 }
 
 const sheetOpen = ref(false)
@@ -248,7 +248,7 @@ async function resetDefault() {
   try {
     const res = await settingsApi.update({ version: props.data.version, settings: { gateway: { affinity: null } } })
     emit('saved', res)
-    toast.success('「会话亲和」已恢复为默认值（OmniGate 预设）')
+    toast.success('「会话亲和」已恢复为默认值（内置预设）')
   }
   catch (err) {
     handleError(err)
@@ -333,7 +333,7 @@ function setGlobalMode(v: unknown) {
         <Badge v-if="source" variant="outline" class="h-4.5 px-1.5 text-[10px] font-normal" :class="source === 'db' ? 'border-action/30 bg-action/10 text-action' : 'text-muted-foreground'">
           {{ SOURCE_LABELS[source] }}
         </Badge>
-        <Badge v-if="dirty" variant="outline" class="border-amber-500/40 text-amber-700 dark:text-amber-400">
+        <Badge v-if="dirty" variant="outline" class="border-warning/40 text-warning">
           未保存
         </Badge>
       </template>
@@ -399,14 +399,14 @@ function setGlobalMode(v: unknown) {
           </li>
         </ul>
         <p v-else class="text-muted-foreground text-xs">
-          与 new-api「渠道亲和」相同的 JSON 结构：可直接粘贴 new-api 的设置。Key 来源支持 gjson、request_header 与 OmniGate 扩展的 anchor（对话锚点）；规则可选 OmniGate 扩展 inject_prompt_cache_key、inject_session_header；param_override_template 只支持 pass_headers 操作；未知字段会被忽略。
+          与 new-api「渠道亲和」相同的 JSON 结构：可直接粘贴 new-api 的设置。Key 来源支持 gjson、request_header 与本系统扩展的 anchor（对话锚点）；规则可选扩展项 inject_prompt_cache_key、inject_session_header；param_override_template 只支持 pass_headers 操作；未知字段会被忽略。
         </p>
       </div>
       <template v-if="supported" #footer>
         <p v-if="errorMsg" class="text-destructive w-full text-xs break-all" role="alert" data-testid="affinity-error">
           {{ errorMsg }}
         </p>
-        <Button v-if="source === 'db'" type="button" variant="ghost" size="sm" class="mr-auto" :disabled="disabled" title="删除数据库中的值，恢复为内置的 OmniGate 预设" @click="resetDefault">
+        <Button v-if="source === 'db'" type="button" variant="ghost" size="sm" class="mr-auto" :disabled="disabled" title="删除数据库中的值，恢复为内置预设" @click="resetDefault">
           <RotateCcw />
           恢复默认
         </Button>
@@ -472,7 +472,7 @@ function setGlobalMode(v: unknown) {
               </p>
               <p
                 v-if="r.client_include.length"
-                class="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-teal-700 dark:text-teal-400"
+                class="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-foreground"
                 :title="`只对这些客户端生效：${clientIncludeLabel(r.client_include, clients.list)}`"
                 data-testid="affinity-clients"
               >
@@ -517,7 +517,7 @@ function setGlobalMode(v: unknown) {
               </p>
               <p
                 v-if="injectBadges(r).length"
-                class="mt-0.5 flex items-center gap-1 text-[11px] whitespace-nowrap text-sky-700 dark:text-sky-400"
+                class="mt-0.5 flex items-center gap-1 text-[11px] whitespace-nowrap text-action"
                 :title="`OpenAI 格式上游请求缺少时补全：${injectBadges(r).join('、')}（按用户、按对话的哈希值）`"
                 data-testid="affinity-inject"
               >

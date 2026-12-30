@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { TimeField } from '@/components/ui/time-field'
 import type { RouteFormState } from '@/lib/routeForm'
 import type { Channel, Role, RouteRule } from '@/lib/types'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
@@ -311,9 +312,9 @@ const strategyOptions = STRATEGIES.map(s => ({ value: s, title: STRATEGY_LABELS[
               <SettingRow v-if="form.timed" label="每日时段" for="route-start" :error="errors['match.daily']" description="支持跨午夜，按所填时区计算。">
                 <div class="space-y-2">
                   <div class="flex items-center gap-2">
-                    <Input id="route-start" v-model="form.start" type="time" aria-label="每日开始" />
+                    <TimeField id="route-start" v-model="form.start" aria-label="每日开始" />
                     <span class="text-muted-foreground text-sm">至</span>
-                    <Input id="route-end" v-model="form.end" type="time" aria-label="每日结束" />
+                    <TimeField id="route-end" v-model="form.end" aria-label="每日结束" />
                   </div>
                   <Input id="route-zone" v-model="form.timezone" placeholder="Asia/Shanghai" aria-label="时区" />
                 </div>
@@ -382,12 +383,12 @@ const strategyOptions = STRATEGIES.map(s => ({ value: s, title: STRATEGY_LABELS[
                             已停用
                           </Badge>
                           <span v-if="!form.models.length" class="text-muted-foreground">先填写匹配模型</span>
-                          <span v-else-if="served(channelById.get(t.channelId)!).length" class="text-emerald-700 dark:text-emerald-400">
+                          <span v-else-if="served(channelById.get(t.channelId)!).length" class="text-success">
                             提供 {{ served(channelById.get(t.channelId)!).length }} 个匹配模型
                           </span>
-                          <span v-else class="text-amber-700 dark:text-amber-400">不提供任何匹配的模型，将被跳过</span>
+                          <span v-else class="text-warning">不提供任何匹配的模型，将被跳过</span>
                         </p>
-                        <p v-else class="text-xs text-amber-700 dark:text-amber-400">
+                        <p v-else class="text-xs text-warning">
                           渠道不存在或你无权管理（{{ t.channelId }}）
                         </p>
                       </template>
@@ -498,7 +499,7 @@ const strategyOptions = STRATEGIES.map(s => ({ value: s, title: STRATEGY_LABELS[
                       添加
                     </Button>
                   </div>
-                  <p v-if="fallbackMatchesRule.length" class="text-xs text-amber-700 dark:text-amber-400">
+                  <p v-if="fallbackMatchesRule.length" class="text-xs text-warning">
                     {{ fallbackMatchesRule.join('、') }} 也匹配本规则，回退时会再次使用本规则的渠道设置。
                   </p>
                 </div>

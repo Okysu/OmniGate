@@ -23,9 +23,9 @@ const props = withDefaults(defineProps<{
 
 const rows = computed(() => schedulePeriodRows(props.schedule))
 const TONE: Record<string, string> = {
-  free: 'text-emerald-700 dark:text-emerald-400',
-  discount: 'text-emerald-700 dark:text-emerald-400',
-  markup: 'text-amber-700 dark:text-amber-400',
+  free: 'text-success',
+  discount: 'text-success',
+  markup: 'text-warning',
   list: 'text-foreground',
 }
 </script>
@@ -33,12 +33,12 @@ const TONE: Record<string, string> = {
 <template>
   <InfoHoverCard title="分时价格" :subtitle="timezone || DEFAULT_TIMEZONE" :footer="footer" :side="side" :align="align" testid="schedule-card">
     <template #icon>
-      <Clock class="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+      <Clock class="size-3.5 shrink-0 text-action" aria-hidden="true" />
     </template>
     <template #trigger>
       <slot />
     </template>
-    <p v-if="lead" class="mb-1.5 font-medium text-sky-700 dark:text-sky-400" data-testid="schedule-card-lead">
+    <p v-if="lead" class="mb-1.5 font-medium text-action" data-testid="schedule-card-lead">
       {{ lead }}
     </p>
     <table class="w-full border-collapse tabular-nums" data-testid="schedule-badge-periods">

@@ -2,7 +2,7 @@
 import type { LedgerEntry, QuotaOverflow, Wallet } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronDown, Loader2, Package, ReceiptText, RefreshCw, ShoppingCart, Ticket } from '@lucide/vue'
+import { ChevronDown, Loader2, Package, ReceiptText, RefreshCw, ShoppingCart } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import DataPagination from '@/components/DataPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -12,7 +12,7 @@ import SubscriptionCard from '@/components/quota/SubscriptionCard.vue'
 import WalletPanel from '@/components/quota/WalletPanel.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -196,153 +196,124 @@ async function redeem() {
 
 function amountClass(v: string): string {
   const s = amountSign(v)
-  return s > 0 ? 'text-emerald-700 dark:text-emerald-400' : s < 0 ? 'text-destructive' : ''
+  return s > 0 ? 'text-success' : s < 0 ? 'text-destructive' : ''
 }
 </script>
 
 <template>
   <div class="space-y-6">
-    <PageHeader title="钱包与订阅" description="账户余额、套餐订阅与额度、重置卡、兑换码兑换与资金流水。购买套餐请前往「购买套餐」。金额以系统结算币种计。">
+    <PageHeader title="钱包与订阅" description="每个套餐还剩多少、什么时候重置，以及钱包余额。">
       <template #actions>
-        <Button variant="outline" size="sm" :disabled="walletLoading || ledgerLoading || subsLoading" @click="refresh">
+        <Button variant="ghost" size="icon-sm" aria-label="刷新" :disabled="walletLoading || ledgerLoading || subsLoading" @click="refresh">
           <RefreshCw :class="walletLoading || ledgerLoading || subsLoading ? 'animate-spin' : ''" />
-          刷新
+        </Button>
+        <Button size="sm" as-child data-testid="store-link">
+          <RouterLink to="/console/store">
+            <ShoppingCart />
+            购买或升级套餐
+          </RouterLink>
         </Button>
       </template>
     </PageHeader>
 
-    <div class="grid gap-4 lg:grid-cols-3">
-      <section class="flex overflow-hidden rounded-xl lg:col-span-2" aria-label="钱包">
-        <div v-if="walletError" class="bg-card flex-1 rounded-xl border p-5">
-          <ErrorState :error="walletError" @retry="loadWallet" />
-        </div>
-        <WalletPanel
-          v-else
-          class="flex-1"
-          :wallet="wallet"
-          :details="wallet ? [{ label: '余额', value: money(wallet.balance) }, { label: '预留中', value: money(wallet.reserved) }, { label: '结算币种', value: wallet.currency }] : []"
-          title="可用余额 = 余额 − 进行中请求的预留金额"
-        />
-      </section>
-
-      <Card>
-        <CardHeader>
-          <CardTitle class="flex items-center gap-2 text-base">
-            <Ticket class="size-4" />
-            兑换码
-          </CardTitle>
-          <CardDescription>输入兑换码为钱包充值或开通套餐，大小写、空格和连字符可忽略。</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form class="space-y-2" novalidate @submit.prevent="redeem">
-            <Input v-model="code" placeholder="OG-XXXXX-XXXXX-XXXXX-XXXXX" class="font-mono uppercase" autocomplete="off" spellcheck="false" aria-label="兑换码" :aria-invalid="!!redeemError" />
-            <p v-if="redeemError" class="text-destructive text-xs" role="alert">
-              {{ redeemError }}
-            </p>
-            <p v-else-if="showPreview" class="text-xs" :class="normalized ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-400'">
-              <template v-if="normalized">
-                将兑换：<span class="text-foreground font-mono">{{ normalized }}</span>
-              </template>
-              <template v-else>
-                兑换码应包含 20 位字符（不含 OG 前缀）
-              </template>
-            </p>
-            <Button type="submit" class="w-full" :disabled="redeeming || !code.trim()">
-              <Loader2 v-if="redeeming" class="animate-spin" />
-              兑换
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
-
-    <UsageLimitsCard ref="limitsCard" />
-
-    <section class="space-y-3" aria-labelledby="my-subs-title">
-      <div class="flex flex-wrap items-end justify-between gap-2">
-        <div class="space-y-1">
-          <h2 id="my-subs-title" class="flex items-center gap-2 text-base font-semibold">
-            <Package class="size-4" />
-            我的订阅
-          </h2>
-          <p class="text-muted-foreground text-sm">
-            套餐覆盖的模型优先使用套餐额度，不扣钱包余额；额度用完后的处理方式由下方设置决定。
-          </p>
-        </div>
-        <Button size="sm" as-child data-testid="store-link">
-          <RouterLink to="/console/store">
-            <ShoppingCart />
-            购买 / 续费 / 升级套餐
-          </RouterLink>
-        </Button>
-      </div>
-      <div class="bg-card space-y-4 rounded-xl border p-5 sm:p-6" data-testid="overflow-setting">
-        <div class="flex items-start justify-between gap-2">
-          <div class="space-y-1">
-            <h3 id="overflow-title" class="text-sm font-medium">
-              套餐额度用完后
-            </h3>
-            <p class="text-muted-foreground text-xs">
-              当覆盖所请求模型的有效订阅额度都已用完时生效。单个 API Key 可在「API Keys」中单独覆盖此设置。
-            </p>
-          </div>
-          <Loader2 v-if="prefSaving" class="text-muted-foreground size-4 shrink-0 animate-spin" aria-label="正在保存" />
-        </div>
-        <ErrorState v-if="prefError" :error="prefError" @retry="loadPreferences" />
-        <div v-else-if="overflow === null" class="grid gap-2 sm:grid-cols-2">
-          <Skeleton v-for="i in 2" :key="i" class="h-16 w-full" />
-        </div>
-        <ChoiceCards
-          v-else
-          :model-value="overflow"
-          label="套餐额度用完后"
-          class="sm:grid-cols-2"
-          :options="QUOTA_OVERFLOW_OPTIONS"
-          :disabled="prefSaving"
-          :aria-busy="prefSaving"
-          @update:model-value="v => v && setOverflow(v)"
-        />
-      </div>
-      <ErrorState v-if="subsError" :error="subsError" @retry="loadSubscriptions" />
-      <div v-else-if="subscriptions === null" class="grid gap-4 lg:grid-cols-2">
-        <Skeleton v-for="i in 2" :key="i" class="h-48 w-full rounded-xl" />
-      </div>
-      <template v-else>
-        <SubscriptionOrder v-if="activeSubs.length > 1" :subscriptions="activeSubs" @saved="loadSubscriptions" />
-        <div v-if="activeSubs.length" class="grid gap-4 lg:grid-cols-2">
+    <div class="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+      <section class="min-w-0 space-y-4" aria-label="我的套餐">
+        <ErrorState v-if="subsError" :error="subsError" @retry="loadSubscriptions" />
+        <template v-else-if="subscriptions === null">
+          <Skeleton v-for="i in 2" :key="i" class="h-48 w-full rounded-xl" />
+        </template>
+        <template v-else>
           <SubscriptionCard v-for="s in activeSubs" :key="s.id" :subscription="s" :now="now" :overflow="overflow" store-link @finished="refresh" @quota-changed="loadSubscriptions" />
-        </div>
-        <EmptyState
-          v-else
-          :icon="Package"
-          title="暂无有效订阅"
-          description="可在「购买套餐」中用余额购买，也可通过兑换码或由管理员开通；没有订阅时，请求按钱包余额计费。"
-          class="rounded-xl border"
-        />
-        <Collapsible v-if="pastSubs.length" v-model:open="pastOpen">
+          <EmptyState
+            v-if="!activeSubs.length"
+            :icon="Package"
+            title="没有生效中的套餐"
+            description="没有套餐时，请求从钱包余额扣费。可以购买套餐，或用兑换码开通。"
+            class="rounded-xl border"
+          />
+          <SubscriptionOrder v-if="activeSubs.length > 1" :subscriptions="activeSubs" @saved="loadSubscriptions" />
+        </template>
+        <!-- Loads on its own: a failed subscription refresh must not take the cards away. -->
+        <ResetCardsSection ref="cardsSection" :now="now" @used="loadSubscriptions" />
+        <Collapsible v-if="!subsError && pastSubs.length" v-model:open="pastOpen">
           <CollapsibleTrigger as-child>
             <Button variant="ghost" size="sm" class="text-muted-foreground">
               <ChevronDown class="transition-transform" :class="pastOpen ? 'rotate-180' : ''" />
-              已过期 / 已取消（{{ pastSubs.length }}）
+              已过期或已取消（{{ pastSubs.length }}）
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <div class="grid gap-4 pt-2 opacity-80 lg:grid-cols-2">
+            <div class="space-y-4 pt-2 opacity-80">
               <SubscriptionCard v-for="s in pastSubs" :key="s.id" :subscription="s" :now="now" />
             </div>
           </CollapsibleContent>
         </Collapsible>
-      </template>
-    </section>
+      </section>
 
-    <ResetCardsSection ref="cardsSection" :now="now" @used="loadSubscriptions" />
+      <aside class="bg-card divide-y rounded-xl border" aria-label="钱包与扣费设置">
+        <ErrorState v-if="walletError" :error="walletError" class="p-5" @retry="loadWallet" />
+        <WalletPanel
+          v-else
+          :wallet="wallet"
+          :details="wallet ? [{ label: '余额', value: money(wallet.balance) }, { label: '进行中请求预留', value: money(wallet.reserved) }] : []"
+          title="可用余额 = 余额 − 进行中请求的预留金额"
+        />
+        <form class="space-y-2 p-5" novalidate @submit.prevent="redeem">
+          <label for="redeem-code" class="text-sm font-medium">兑换码</label>
+          <div class="flex gap-2">
+            <Input id="redeem-code" v-model="code" placeholder="OG-XXXXX-…" class="min-w-0 font-mono uppercase" autocomplete="off" spellcheck="false" :aria-invalid="!!redeemError" />
+            <Button type="submit" variant="outline" :disabled="redeeming || !code.trim()">
+              <Loader2 v-if="redeeming" class="animate-spin" />
+              兑换
+            </Button>
+          </div>
+          <p v-if="redeemError" class="text-destructive text-xs" role="alert">
+            {{ redeemError }}
+          </p>
+          <p v-else-if="showPreview" class="text-muted-foreground text-xs break-all">
+            <template v-if="normalized">
+              将兑换 <span class="text-foreground font-mono">{{ normalized }}</span>
+            </template>
+            <template v-else>
+              兑换码是 OG 开头加 20 位字符
+            </template>
+          </p>
+          <p v-else class="text-muted-foreground text-xs">
+            可充值余额或开通套餐。
+          </p>
+        </form>
+        <div class="space-y-3 p-5" data-testid="overflow-setting">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-medium">
+              套餐额度用完后
+            </h2>
+            <Loader2 v-if="prefSaving" class="text-muted-foreground size-4 shrink-0 animate-spin" aria-label="正在保存" />
+          </div>
+          <ErrorState v-if="prefError" :error="prefError" @retry="loadPreferences" />
+          <Skeleton v-else-if="overflow === null" class="h-32 w-full" />
+          <ChoiceCards
+            v-else
+            :model-value="overflow"
+            label="套餐额度用完后"
+            :options="QUOTA_OVERFLOW_OPTIONS"
+            :disabled="prefSaving"
+            :aria-busy="prefSaving"
+            @update:model-value="v => v && setOverflow(v)"
+          />
+          <p class="text-muted-foreground text-xs">
+            单个 API Key 可以另外设置。
+          </p>
+        </div>
+      </aside>
+    </div>
+
+    <UsageLimitsCard ref="limitsCard" />
 
     <Card>
       <CardHeader>
         <CardTitle class="text-base">
           资金流水
         </CardTitle>
-        <CardDescription>充值、扣费、退款与管理员调整记录（倒序）</CardDescription>
       </CardHeader>
       <CardContent class="space-y-4">
         <ErrorState v-if="ledgerError" :error="ledgerError" @retry="loadLedger" />

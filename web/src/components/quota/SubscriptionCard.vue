@@ -5,14 +5,14 @@ import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { Button } from '@/components/ui/button'
+import { useCurrency } from '@/composables/useCurrency'
 import { billingApi } from '@/lib/endpoints'
 import { errorMessage } from '@/lib/api'
 import { ArrowUpRight } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { formatDateTime } from '@/lib/format'
-import { formatRemaining, isDepletedPack, modelsSummary, QUOTA_OVERFLOW_BADGE, SUBSCRIPTION_SOURCE_LABELS } from '@/lib/quota'
+import { blockingRule, exceededNote, formatUntil, isDepletedPack, modelsSummary, resetInfo, ruleTitle, SUBSCRIPTION_SOURCE_LABELS } from '@/lib/quota'
 import RuleUsageItem from './RuleUsageItem.vue'
-import SubscriptionUsage from './SubscriptionUsage.vue'
 import WeeklyFlexNotice from './WeeklyFlexNotice.vue'
 import SubscriptionStatusBadge from './SubscriptionStatusBadge.vue'
 
@@ -27,6 +27,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ finished: [], quotaChanged: [] }>()
 const router = useRouter()
+const { money } = useCurrency()
 const confirming = ref(false)
 const finishing = ref(false)
 async function finish() {
@@ -48,13 +49,21 @@ async function finish() {
 }
 const live = computed(() => props.subscription.status === 'active')
 const depleted = computed(() => live.value && isDepletedPack(props.subscription))
-const exceeded = computed(() => live.value && props.subscription.rules.some(r => r.exceeded))
+/** The used-up quota that keeps the whole plan from serving requests. */
+const blocked = computed(() => {
+  const rule = live.value ? blockingRule(props.subscription) : null
+  if (!rule)
+    return null
+  const reset = resetInfo(rule, props.now ?? Date.now(), money)
+  return { title: ruleTitle(rule), text: reset.hint ? `${reset.text}（${reset.hint}）` : reset.text }
+})
+/** Used-up quotas that only cover some models: the rest of the plan still works. */
+const partial = computed(() => (live.value && !blocked.value && !depleted.value ? props.subscription.rules.filter(r => r.exceeded && r.models.length) : []))
 </script>
 
 <template>
   <article
     class="bg-card text-card-foreground @container flex min-w-0 flex-col gap-5 rounded-xl border p-5 sm:p-6"
-    :class="exceeded && !depleted ? 'border-destructive/40' : ''"
     :aria-label="`订阅：${subscription.plan.name}`"
   >
     <header class="flex flex-wrap items-start justify-between gap-2">
@@ -62,26 +71,25 @@ const exceeded = computed(() => live.value && props.subscription.rules.some(r =>
         <h3 class="truncate font-semibold">
           {{ subscription.plan.name }}
         </h3>
-        <Badge v-if="live && !depleted && overflow" class="bg-action/10 text-action border-transparent font-normal" data-testid="overflow-note">
-          {{ QUOTA_OVERFLOW_BADGE[overflow] }}
-        </Badge>
-        <Badge v-if="depleted" variant="secondary">
+        <Badge v-if="blocked || depleted" variant="destructive">
           已用完
-        </Badge>
-        <Badge v-else-if="exceeded" variant="destructive">
-          已达上限
         </Badge>
         <SubscriptionStatusBadge v-if="!live" :status="subscription.status" />
       </div>
       <p class="text-muted-foreground text-sm tabular-nums" :title="`${formatDateTime(subscription.startsAt)} 至 ${formatDateTime(subscription.endsAt)}`">
         {{ formatDateTime(subscription.endsAt).slice(0, 10) }} 到期<template v-if="live">
-          · {{ formatRemaining(subscription.endsAt, now) }}
+          （{{ formatUntil(subscription.endsAt, now) }}）
         </template>
       </p>
     </header>
-    <SubscriptionUsage v-if="live && !depleted" :rules="subscription.rules" :now="now" :overflow="overflow" />
-    <div v-else class="grid gap-x-8 gap-y-5" :class="subscription.rules.length > 1 ? '@md:grid-cols-2' : ''">
-      <RuleUsageItem v-for="r in subscription.rules" :key="r.id" :rule="r" :now="now" :live="live && !depleted" :overflow="overflow" />
+    <p v-if="blocked && !depleted" class="bg-destructive/8 rounded-lg px-3 py-2 text-sm" role="status" data-testid="overflow-note">
+      「{{ blocked.title }}」已用完，{{ blocked.text }}。{{ exceededNote(overflow) }}
+    </p>
+    <p v-for="r in partial" :key="r.id" class="bg-destructive/8 rounded-lg px-3 py-2 text-sm" role="status">
+      「{{ ruleTitle(r) }}」已用完，仅影响 {{ modelsSummary(r.models, 3) }}。{{ exceededNote(overflow) }}
+    </p>
+    <div class="grid gap-x-8 gap-y-5" :class="subscription.rules.length > 1 ? '@md:grid-cols-2' : ''">
+      <RuleUsageItem v-for="r in subscription.rules" :key="r.id" :rule="r" :now="now" :live="live" />
     </div>
     <WeeklyFlexNotice
       v-if="live && storeLink && subscription.rules[0]?.weeklyFlex"

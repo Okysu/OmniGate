@@ -77,15 +77,15 @@ const strategyLabel = computed(() => {
 const tried = computed(() => result.value?.candidates.filter(c => !c.skipped).length ?? 0)
 
 const HOP_CLASSES: Record<number, string> = {
-  0: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
-  1: 'border-amber-500/40 text-amber-700 dark:text-amber-400',
-  2: 'border-orange-500/50 text-orange-700 dark:text-orange-400',
+  0: 'border-success/40 text-success',
+  1: 'border-warning/40 text-warning',
+  2: 'border-warning/50 text-warning',
 }
 /** The tier column appears once the backend reports tiers (older backends omit them). */
 const hasTiers = computed(() => !!result.value?.candidates.some(c => c.tier))
 const TIER_CLASSES: Record<string, string> = {
-  own: 'border-emerald-500/50 text-emerald-700 dark:text-emerald-400',
-  shared: 'border-sky-500/50 text-sky-700 dark:text-sky-400',
+  own: 'border-success/50 text-success',
+  shared: 'border-action/50 text-action',
   platform: 'text-muted-foreground',
 }
 function tierLabel(t: string | undefined): string {
@@ -94,9 +94,9 @@ function tierLabel(t: string | undefined): string {
 const tierOrderText = computed(() => (result.value?.tierOrder?.length ? result.value.tierOrder.map(tierLabel).join(' → ') : ''))
 
 const BREAKER_DOT: Record<string, string> = {
-  closed: 'bg-emerald-500',
-  half_open: 'bg-amber-500',
-  open: 'bg-red-500',
+  closed: 'bg-success',
+  half_open: 'bg-warning',
+  open: 'bg-destructive',
 }
 </script>
 

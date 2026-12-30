@@ -7916,7 +7916,7 @@ components:
             openai:
               value:
                 error:
-                  message: invalid or missing OmniGate API key
+                  message: invalid or missing API key
                   type: invalid_request_error
                   param: null
                   code: invalid_api_key
@@ -7925,7 +7925,7 @@ components:
                 type: error
                 error:
                   type: authentication_error
-                  message: invalid or missing OmniGate API key
+                  message: invalid or missing API key
     OpenAIErrorResponse:
       description: 数据面错误（OpenAI 格式），类别与状态映射见文档开头的表格
       headers:

@@ -20,7 +20,7 @@ const rows = computed(() => tierTable(props.base, props.tiers))
 <template>
   <TierHoverCard :rows="rows" :money="money">
     <span
-      class="focus-visible:ring-ring/50 relative z-10 inline-flex h-4 shrink-0 cursor-help items-center gap-0.5 rounded-4xl border border-indigo-500/50 px-1 font-sans text-[10px] leading-none font-normal whitespace-nowrap text-indigo-700 outline-none focus-visible:ring-3 data-[state=open]:bg-indigo-500/10 dark:text-indigo-300"
+      class="focus-visible:ring-ring/50 relative z-10 inline-flex h-4 shrink-0 cursor-help items-center gap-0.5 rounded-4xl border border-border px-1 font-sans text-[10px] leading-none font-normal whitespace-nowrap text-foreground outline-none focus-visible:ring-3 data-[state=open]:bg-muted"
       data-testid="tier-badge"
       v-bind="$attrs"
       :data-tiers="tiers.length"

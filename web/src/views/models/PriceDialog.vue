@@ -6,11 +6,11 @@ import { computed, reactive, ref, watch } from 'vue'
 import { AudioLines, Binary, Image, Info, Loader2, SlidersHorizontal, Zap } from '@lucide/vue'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { toast } from 'vue-sonner'
+import DateTimePicker from '@/components/DateTimePicker.vue'
 import FormField from '@/components/FormField.vue'
 import SuggestInput from '@/components/SuggestInput.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useCurrency } from '@/composables/useCurrency'
 import { errorMessage, fieldErrors, isApiError } from '@/lib/api'
@@ -35,7 +35,7 @@ import PriceScheduleEditor from './PriceScheduleEditor.vue'
 import PriceTierEditor from './PriceTierEditor.vue'
 import type { TierRow } from '@/lib/priceTiers'
 import { buildTiers, normalizeTierErrorKeys, tierRowsFrom, tiersAllowed, validateTiers } from '@/lib/priceTiers'
-import { fromLocalInput, toLocalInput } from '@/lib/timeRange'
+import { fromLocalInput } from '@/lib/timeRange'
 
 export interface PricePrefill {
   kind?: PriceKind
@@ -174,7 +174,6 @@ const modelOptions = computed(() => {
   return ch ? [...new Set((ch.models ?? []).map(m => m.upstreamModel || m.model))].sort() : []
 })
 
-const minLocal = computed(() => toLocalInput(new Date()))
 const symbol = computed(() => currency.value?.symbol ?? '')
 
 /** What the active mode would bill, e.g. "$0.040 / 次" (display amounts, 3 decimals). */
@@ -447,11 +446,11 @@ function setKind(v: unknown) {
         <PriceScheduleEditor v-model="schedule" :errors="scheduleErrors" />
 
         <FormField label="生效时间" for="pr-eff" :error="errors.effectiveAt" hint="留空表示立即生效；只能选择未来的时间（按你的本地时区）。">
-          <Input id="pr-eff" v-model="form.effectiveAt" type="datetime-local" :min="minLocal" />
+          <DateTimePicker id="pr-eff" v-model="form.effectiveAt" future />
         </FormField>
       </form>
 
-      <DialogFooter class="items-center">
+      <DialogFooter class="sm:items-center">
         <p v-if="formError" class="text-destructive mr-auto text-xs" role="alert">
           {{ formError }}
         </p>

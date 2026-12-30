@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DateTimePicker from '@/components/DateTimePicker.vue'
 import type { AudienceFilter, AudiencePreview } from '@/lib/audience'
 import type { Plan } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -139,7 +140,7 @@ onMounted(async () => {
         </Select>
       </div>
       <div v-for="field in [{ key: 'registeredAfter' as const, label: '注册时间不早于' }, { key: 'registeredBefore' as const, label: '注册时间早于' }]" :key="field.key" class="space-y-2">
-        <Label :for="prefix + field.key">{{ field.label }}</Label><Input :id="prefix + field.key" type="datetime-local" :model-value="local(normalized[field.key])" @update:model-value="value => setDate(field.key, value)" />
+        <Label :for="prefix + field.key">{{ field.label }}</Label><DateTimePicker :id="prefix + field.key" placeholder="不限制" :model-value="local(normalized[field.key])" @update:model-value="value => setDate(field.key, value)" />
       </div>
       <div class="space-y-2">
         <Label :for="prefix + 'spend'">累计模型消费至少</Label><Input :id="prefix + 'spend'" :model-value="normalized.minSpend" inputmode="decimal" @update:model-value="value => set('minSpend', String(value))" /><p class="text-muted-foreground text-xs">

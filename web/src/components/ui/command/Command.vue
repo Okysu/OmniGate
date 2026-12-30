@@ -69,6 +69,8 @@ function filterItems() {
 watch(() => filterState.search, () => {
   filterItems()
 })
+// Items can appear while searching ("use what I typed"): they register after rendering.
+watch([allItems, allGroups], filterItems, { deep: true, flush: 'post' })
 
 provideCommandContext({
   allItems,

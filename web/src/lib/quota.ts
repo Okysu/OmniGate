@@ -334,13 +334,13 @@ export function effectiveQuotaOverflow(key: string | null | undefined, account: 
   return isQuotaOverflow(account) ? account : null
 }
 
-/** Message under a rule that is out of quota; `null` overflow = not known (e.g. admin view). */
+/** What happens to requests while a quota is used up; `null` overflow = not known (e.g. admin view). */
 export function exceededNote(overflow: QuotaOverflow | null | undefined): string {
   if (overflow === 'wallet')
-    return '已达上限：超出部分改用钱包余额按量计费。'
+    return '期间请求从钱包余额扣费。'
   if (overflow === 'block')
-    return '已达上限：覆盖的请求将被拒绝（429），直到窗口重置。'
-  return '已达上限，直到窗口重置。'
+    return '期间请求会被拒绝（429）。'
+  return ''
 }
 
 /** "全部模型" / "a、b" / "a、b 等 5 个模型". */
@@ -365,12 +365,20 @@ export function usageRatio(used: string, limit: string): number {
   return Math.max(0, u / l)
 }
 
-export type UsageLevel = 'ok' | 'warn' | 'exceeded'
+/**
+ * remaining / limit, 0–1. The console shows every quota as what is LEFT; admin forms
+ * that write `used` are the only exception.
+ */
+export function remainingRatio(rule: Pick<RuleUsage, 'remaining' | 'limit' | 'exceeded'>): number {
+  return rule.exceeded ? 0 : Math.min(1, usageRatio(rule.remaining, rule.limit))
+}
 
-export function usageLevel(rule: Pick<RuleUsage, 'used' | 'limit' | 'exceeded'>): UsageLevel {
-  if (rule.exceeded)
-    return 'exceeded'
-  return usageRatio(rule.used, rule.limit) >= 0.8 ? 'warn' : 'ok'
+/** "剩余 40%" / "剩余不足 1%" / "已用完". Rounded down: never promises more than there is. */
+export function remainingText(ratio: number): string {
+  if (ratio <= 0)
+    return '已用完'
+  const pct = Math.floor(Math.min(1, ratio) * 100 + 1e-9)
+  return pct < 1 ? '剩余不足 1%' : `剩余 ${pct}%`
 }
 
 /** "3 小时 20 分钟后", "2 天 4 小时后"; far dates fall back to an absolute time. */
@@ -411,25 +419,48 @@ export function formatRemaining(iso: string, now: number = Date.now()): string {
   return `剩余 ${Math.floor(hours / 24)} 天`
 }
 
-/**
- * When the rule's window resets, relative to now:
- * - `text`: "3 小时 20 分钟后重置", "尚未开始", "不重置" …
- * - `absolute`: formatted reset time for a tooltip (null when there is none).
- */
-export function resetInfo(rule: Pick<RuleUsage, 'window' | 'windowStart' | 'resetsAt'>, now: number = Date.now()): { text: string, absolute: string | null } {
-  if (rule.window.kind === 'lifetime')
-    return { text: '不重置', absolute: null }
-  if (rule.window.kind === 'session' && rule.windowStart === null)
-    return { text: '尚未开始', absolute: null }
-  if (rule.window.kind === 'flow' && !rule.resetsAt)
-    return { text: '到期前持续恢复，续费后按周期补满', absolute: null }
+/** "今天 14:30", "明天 08:00", "1月6日 08:41" in the viewer's time zone. */
+export function formatClock(iso: string, now: number = Date.now()): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime()))
+    return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const today = new Date(now)
+  const day = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+    - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / 86_400_000)
+  const date = day === 0 ? '今天' : day === 1 ? '明天'
+    : `${Math.abs(day) < 180 || d.getFullYear() === today.getFullYear() ? '' : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日`
+  return `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+export interface ResetInfo {
+  /** "今天 14:30 重置" */
+  text: string
+  /** "3 小时 20 分钟后" */
+  hint?: string
+  /** Hover text: how the window works. */
+  title?: string
+}
+
+/** "今天 14:30 重置（3 小时 20 分钟后）" for any quota with a known reset time. */
+export function resetAt(iso: string, now: number = Date.now(), verb = '重置'): ResetInfo {
+  return { text: `${formatClock(iso, now)} ${verb}`, hint: formatUntil(iso, now), title: formatDateTime(iso) }
+}
+
+/** When the quota of a rule comes back. */
+export function resetInfo(rule: Pick<RuleUsage, 'window' | 'windowStart' | 'resetsAt'>, now: number, money: MoneyFormatter): ResetInfo {
+  const w = rule.window
+  const title = windowDescription(w)
+  if (w.kind === 'lifetime')
+    return { text: '不重置，用完为止', title }
+  if (w.kind === 'flow') {
+    const refill = rule.resetsAt ? resetAt(rule.resetsAt, now, '补满') : null
+    return { text: `每小时恢复 ${money(w.perHour ?? '0')}`, hint: refill?.text, title }
+  }
   if (!rule.resetsAt)
-    return { text: rule.window.kind === 'rolling' ? '窗口内暂无用量' : '—', absolute: null }
-  const until = formatUntil(rule.resetsAt, now)
-  if (rule.window.kind === 'flow')
-    return { text: `${until}补满`, absolute: formatDateTime(rule.resetsAt) }
-  const text = rule.window.kind === 'rolling' ? `${until}释放最早的用量` : `${until}重置`
-  return { text, absolute: formatDateTime(rule.resetsAt) }
+    return { text: w.kind === 'rolling' ? '暂无用量' : w.kind === 'session' ? `首次使用后计时，${formatDuration(w.duration)}重置` : '—', title }
+  const at = resetAt(rule.resetsAt, now, w.kind === 'rolling' ? '起逐步恢复' : '重置')
+  return { ...at, title: `${at.title} · ${title}` }
 }
 
 /** Active subscriptions first (soonest to end first), then the rest newest first. */
@@ -459,19 +490,13 @@ export function isDepletedPack(sub: Subscription): boolean {
   )
 }
 
-/** The rule with the highest used / limit ratio across active subscriptions. */
-export function mostUsedRule(subs: Subscription[]): { subscription: Subscription, rule: RuleUsage, ratio: number } | null {
-  let best: { subscription: Subscription, rule: RuleUsage, ratio: number } | null = null
-  for (const s of subs) {
-    if (s.status !== 'active')
-      continue
-    for (const r of s.rules) {
-      const ratio = r.exceeded ? Math.max(1, usageRatio(r.used, r.limit)) : usageRatio(r.used, r.limit)
-      if (!best || ratio > best.ratio)
-        best = { subscription: s, rule: r, ratio }
-    }
-  }
-  return best
+/**
+ * The used-up rule that keeps a plan blocked longest: the plan works again only when
+ * every shared quota is back. Rules limited to some models do not block the whole plan.
+ */
+export function blockingRule(sub: Pick<Subscription, 'rules'>): RuleUsage | null {
+  const at = (r: RuleUsage) => r.resetsAt ? Date.parse(r.resetsAt) : Number.POSITIVE_INFINITY
+  return sub.rules.filter(r => r.exceeded && !r.models.length).sort((a, b) => at(b) - at(a))[0] ?? null
 }
 
 export const SUBSCRIPTION_STATUS_LABELS: Record<string, string> = {

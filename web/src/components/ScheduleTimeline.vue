@@ -19,9 +19,9 @@ function tone(m: string): string {
     return 'bg-muted-foreground/40'
   const n = toNano(m)
   if (n < 1_000_000_000n)
-    return 'bg-emerald-500/70 dark:bg-emerald-400/60 text-white dark:text-emerald-950'
+    return 'bg-success/70 text-white'
   if (n > 1_000_000_000n)
-    return 'bg-amber-500/80 dark:bg-amber-400/70 text-white dark:text-amber-950'
+    return 'bg-warning/80 text-white'
   return 'bg-muted-foreground/40'
 }
 const pct = (min: number) => `${(min / DAY_MINUTES) * 100}%`

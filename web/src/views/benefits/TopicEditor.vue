@@ -13,6 +13,10 @@ import {
   ArrowLeft,
   ExternalLink,
 } from '@lucide/vue'
+import Disclosure from '@/components/Disclosure.vue'
+import ColorPicker from '@/components/ColorPicker.vue'
+import { askConfirm } from '@/composables/useConfirm'
+import DateTimePicker from '@/components/DateTimePicker.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -152,10 +156,12 @@ async function save(action: 'save' | 'publish' | 'offline') {
   }
   if (
     action === 'publish' &&
-    !window.confirm('发布当前专题版本？仅展示已发布的关联活动，不会自动启用草稿或发放奖励。')
+    !await askConfirm({ title: '发布当前专题版本？', description: '仅展示已发布的关联活动，不会自动启用草稿或发放奖励。', confirmText: '发布' })
   )
     return
-  if (action === 'offline' && !window.confirm('下架专题并保存当前草稿？关联活动需单独管理。')) return
+  if (action === 'offline' && !await askConfirm({ title: '下架专题并保存当前草稿？', description: '关联活动需单独管理。', confirmText: '下架' })) return
+  // The editor stays usable behind the question: only save what was asked about.
+  if (busy.value || edit.value !== r) return
   busy.value = true
   try {
     const saved = await pageApi.save(r, action)
@@ -273,11 +279,8 @@ function badge(r: RecordPage) {
     </div>
     <div class="grid min-w-0 items-start gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
       <aside class="min-w-0 space-y-4 text-sm">
-        <details open class="rounded-xl border p-4">
-          <summary class="cursor-pointer font-semibold">
-            页面与主题
-          </summary>
-          <div class="mt-4 grid gap-3">
+        <Disclosure title="页面与主题" default-open class="rounded-xl border p-4">
+          <div class="grid gap-3">
             <label>标题<Input v-model="page.title" /></label>
             <label>地址 /events/
               <Input
@@ -313,21 +316,27 @@ function badge(r: RecordPage) {
             /></label>
             <label>封面地址（优先使用）<Input v-model="page.cover" placeholder="https://…" /></label>
             <div class="grid grid-cols-3 gap-2">
-              <label>主题色<input v-model="page.color" type="color" class="block h-9 w-full"></label><label>圆角<Input v-model.number="page.radius" type="number" min="0" max="48" /></label><label>间距<Input v-model.number="page.gap" type="number" min="0" max="64" /></label>
+              <div>主题色<ColorPicker v-model="page.color" label="主题色" /></div><label>圆角<Input v-model.number="page.radius" type="number" min="0" max="48" /></label><label>间距<Input v-model.number="page.gap" type="number" min="0" max="64" /></label>
             </div>
-            <label>开始展示（北京时间）<Input
-              type="datetime-local"
-              :model-value="benefitDateInput(page.startsAt)"
-              @update:model-value="page.startsAt = benefitDateISO(String($event))"
-            /></label>
-            <label>停止展示（北京时间）<Input
-              type="datetime-local"
-              :model-value="benefitDateInput(page.endsAt)"
-              @update:model-value="page.endsAt = benefitDateISO(String($event))"
-            /></label>
+            <div>
+              开始展示（北京时间）<DateTimePicker
+                aria-label="开始展示"
+                time-zone="Asia/Shanghai"
+                :model-value="benefitDateInput(page.startsAt)"
+                @update:model-value="page.startsAt = benefitDateISO($event)"
+              />
+            </div>
+            <div>
+              停止展示（北京时间）<DateTimePicker
+                aria-label="停止展示"
+                time-zone="Asia/Shanghai"
+                :model-value="benefitDateInput(page.endsAt)"
+                @update:model-value="page.endsAt = benefitDateISO($event)"
+              />
+            </div>
             <label class="flex items-center justify-between">在活动中心收起关联活动<Switch v-model="page.hideChildren" /></label>
           </div>
-        </details>
+        </Disclosure>
         <div class="space-y-2 rounded-xl border p-4">
           <h2 class="font-semibold">
             布局 · {{ page.blocks.length }} 个区块
@@ -450,8 +459,7 @@ function badge(r: RecordPage) {
             </Button>
           </div>
         </div>
-        <details v-if="history.length" class="rounded-xl border p-4">
-          <summary>历史版本 · 载入后可另存或发布</summary>
+        <Disclosure v-if="history.length" title="历史版本 · 载入后可另存或发布" class="rounded-xl border p-4">
           <Button
             v-for="v in history"
             :key="v.version"
@@ -461,7 +469,7 @@ function badge(r: RecordPage) {
           >
             v{{ v.version }} {{ formatBenefitDate(v.savedAt) }} 载入
           </Button>
-        </details>
+        </Disclosure>
       </aside>
       <div
         class="min-w-0 space-y-4 rounded-xl border p-3 xl:sticky xl:top-3 xl:max-h-[90vh] xl:overflow-auto"

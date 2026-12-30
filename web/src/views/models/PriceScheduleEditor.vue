@@ -2,6 +2,7 @@
 import type { ScheduleForm } from '@/lib/priceSchedule'
 import { computed, ref } from 'vue'
 import { CircleAlert, Clock, Plus, Sparkles, Trash2 } from '@lucide/vue'
+import { TimeField } from '@/components/ui/time-field'
 import FormField from '@/components/FormField.vue'
 import ScheduleTimeline from '@/components/ScheduleTimeline.vue'
 import TimezoneSelect from '@/components/TimezoneSelect.vue'
@@ -142,11 +143,11 @@ const errs = computed(() => form.value.rows.map((_, i) => rowErrors(props.errors
         <div class="grid grid-cols-2 gap-2 sm:grid-cols-3" :data-testid="`schedule-fields-${i}`">
           <div class="space-y-1">
             <Label :for="`ps-start-${i}`" class="text-xs">开始</Label>
-            <Input :id="`ps-start-${i}`" v-model="r.start" type="time" step="60" class="tabular-nums" :aria-invalid="!!errs[i]?.start" />
+            <TimeField :id="`ps-start-${i}`" v-model="r.start" :aria-invalid="!!errs[i]?.start" />
           </div>
           <div class="space-y-1">
             <Label :for="`ps-end-${i}`" class="text-xs">结束（不含）</Label>
-            <Input :id="`ps-end-${i}`" v-model="r.end" type="time" step="60" class="tabular-nums" :aria-invalid="!!errs[i]?.end" />
+            <TimeField :id="`ps-end-${i}`" v-model="r.end" :aria-invalid="!!errs[i]?.end" />
           </div>
           <div class="col-span-2 space-y-1 sm:col-span-1">
             <Label :for="`ps-mult-${i}`" class="text-xs">倍率</Label>
@@ -159,7 +160,7 @@ const errs = computed(() => form.value.rows.map((_, i) => rowErrors(props.errors
         <p v-if="errs[i]?.start || errs[i]?.end || errs[i]?.multiplier" class="text-destructive text-xs" role="alert">
           {{ [errs[i]?.start && `开始：${errs[i]?.start}`, errs[i]?.end && `结束：${errs[i]?.end}`, errs[i]?.multiplier && `倍率：${errs[i]?.multiplier}`].filter(Boolean).join('；') }}
         </p>
-        <p v-else-if="crossesMidnight(i)" class="text-xs text-sky-700 dark:text-sky-400" data-testid="cross-midnight">
+        <p v-else-if="crossesMidnight(i)" class="text-xs text-action" data-testid="cross-midnight">
           跨零点：{{ r.start }} 至{{ nextDayName(i) }} {{ r.end }}（时段属于开始的那一天）。
         </p>
         <p v-if="errs[i]?.['']" class="text-destructive flex items-start gap-1.5 text-xs" role="alert" data-testid="row-overlap">

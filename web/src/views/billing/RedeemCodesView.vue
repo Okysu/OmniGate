@@ -165,7 +165,7 @@ const adjustOpen = ref(false)
 
 <template>
   <div class="space-y-6">
-    <PageHeader title="兑换码" description="（管理员）生成与管理钱包充值 / 套餐兑换码、计费模式和用户余额。">
+    <PageHeader title="兑换码" description="生成与管理钱包充值 / 套餐兑换码、计费模式和用户余额。">
       <template #actions>
         <Button variant="outline" size="sm" @click="adjustOpen = true">
           <Scale />
@@ -193,7 +193,7 @@ const adjustOpen = ref(false)
           <div class="space-y-1 text-sm">
             <p class="font-medium">
               余额强制（billing.enforce）
-              <Badge :variant="settings.enforce ? 'default' : 'secondary'" class="ml-1">
+              <Badge variant="outline" class="ml-1" :class="settings.enforce ? 'border-success/40 text-success' : 'text-muted-foreground'">
                 {{ settings.enforce ? '已开启' : '已关闭' }}
               </Badge>
             </p>

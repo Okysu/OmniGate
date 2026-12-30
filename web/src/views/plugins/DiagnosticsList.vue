@@ -28,7 +28,7 @@ function location(d: BuildDiagnostic): string {
         @click="interactive && $emit('select', d)"
       >
         <CircleAlert v-if="d.severity === 'error'" class="text-destructive mt-0.5 size-4 shrink-0" aria-label="错误" />
-        <TriangleAlert v-else class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-label="警告" />
+        <TriangleAlert v-else class="mt-0.5 size-4 shrink-0 text-warning" aria-label="警告" />
         <span class="min-w-0 flex-1 break-words">{{ d.message }}</span>
         <span class="text-muted-foreground shrink-0 font-mono text-xs">{{ location(d) }}</span>
       </component>

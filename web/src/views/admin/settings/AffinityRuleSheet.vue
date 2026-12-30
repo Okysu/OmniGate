@@ -132,7 +132,7 @@ function submit() {
             <FormField label="客户端" for="aff-clients" :error="errors.client_include" data-testid="aff-clients">
               <MultiSelect id="aff-clients" v-model="form.clients" :options="clientChoices" :loading="!clients.items" placeholder="搜索客户端…" empty-label="任意客户端" />
               <template #hint>
-                OmniGate 扩展：只对网关识别出的这些客户端生效（按请求头与 User-Agent 识别，见请求日志的「客户端」列）；不选 = 任意客户端。
+                扩展项：只对网关识别出的这些客户端生效（按请求头与 User-Agent 识别，见请求日志的「客户端」列）；不选 = 任意客户端。
                 「未知」表示未能识别的请求。new-api 不支持此字段。
               </template>
             </FormField>
@@ -151,7 +151,7 @@ function submit() {
               按顺序取第一个非空值作为会话标识（去除首尾空白）；都取不到时本规则不生效，继续匹配下一条规则。原始值只在内存中参与哈希，不写入日志。
             </p>
             <p class="text-muted-foreground text-xs">
-              「对话锚点」（OmniGate 扩展）适合放在最后兜底：客户端不发送任何会话标识时，用开头的 system / developer 指令加第一条用户消息计算指纹。
+              「对话锚点」（扩展项）适合放在最后兜底：客户端不发送任何会话标识时，用开头的 system / developer 指令加第一条用户消息计算指纹。
               同一段对话后续轮次只是追加消息，指纹不变；不同对话的第一条用户消息不同，指纹也不同。支持 Chat、Responses 与 Anthropic Messages，multipart 请求取不到。
             </p>
             <p v-if="errors.key_sources" class="text-destructive text-xs" role="alert">
@@ -253,7 +253,7 @@ function submit() {
 
         <SettingGroup title="上游会话标识">
           <template #description>
-            OmniGate 扩展：让上游号池也能认出同一段对话，把它留在同一个上游账号上。只作用于 OpenAI 格式（Chat / Responses，含协议转换后）的上游请求；
+            扩展项：让上游号池也能认出同一段对话，把它留在同一个上游账号上。只作用于 OpenAI 格式（Chat / Responses，含协议转换后）的上游请求；
             值由绑定键派生（按用户、按对话哈希），从不发送原始会话标识；客户端已带上的值永远不会被覆盖。
           </template>
           <SettingRow layout="switch" label="补全 prompt_cache_key" for="aff-inject-pck">

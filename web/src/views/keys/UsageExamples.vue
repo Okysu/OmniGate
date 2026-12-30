@@ -7,7 +7,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { usageSnippets } from '@/lib/snippets'
 
 const all = usageSnippets(window.location.origin)
-const baseUrl = all.baseUrl
 
 const tab = ref('curl')
 const snippets = {
@@ -47,15 +46,10 @@ const TABS: { key: keyof typeof snippets, label: string }[] = [
         使用示例
       </CardTitle>
       <CardDescription>
-        网关同时提供 OpenAI 与 Anthropic 兼容接口（含 OpenAI Images 图片生成 / 编辑接口、Audio 语音转写 / 语音合成接口与 Completions 文本补全 / FIM 接口），模型名使用「模型」页面中的逻辑模型名。示例中的密钥是占位符，请替换为你自己的 Key。
+        兼容 OpenAI 和 Anthropic 接口。把示例里的密钥换成你自己的 Key，模型名见模型广场。
       </CardDescription>
     </CardHeader>
     <CardContent class="space-y-3">
-      <div class="flex items-center gap-2 rounded-lg border p-2 pl-3 text-sm">
-        <span class="text-muted-foreground shrink-0 text-xs">Base URL</span>
-        <code class="min-w-0 flex-1 truncate font-mono text-xs">{{ baseUrl }}</code>
-        <CopyButton :value="baseUrl" label="复制 Base URL" />
-      </div>
       <Tabs v-model="tab">
         <ScrollArea orientation="horizontal" class="-mx-1 px-1 pb-1">
           <TabsList data-testid="usage-tabs">

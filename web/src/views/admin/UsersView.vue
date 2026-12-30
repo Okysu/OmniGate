@@ -2,7 +2,7 @@
 import type { Role, User, UserBatchAction } from '@/lib/types'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Ban, LogOut, RefreshCw, Search, ShieldCheck, Users, UsersRound, X } from '@lucide/vue'
+import { Ban, LogOut, RefreshCw, ShieldCheck, Users, UsersRound } from '@lucide/vue'
 import { watchDebounced } from '@vueuse/core'
 import DataPagination from '@/components/DataPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -14,7 +14,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterSelect from '@/components/filters/FilterSelect.vue'
+import SelectionBar from '@/components/SelectionBar.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
@@ -95,10 +97,10 @@ function setQuery(next: { page?: number, q?: string, groupId?: string }) {
 
 watch([page, q, groupId], load, { immediate: true })
 
-const ALL_GROUPS = 'all'
-function onGroupFilter(v: unknown) {
-  setQuery({ groupId: typeof v === 'string' && v !== ALL_GROUPS ? v : '', page: 1 })
-}
+const groupOptions = computed(() => {
+  const list = groups.sorted.map(g => ({ value: g.id, label: g.name, hint: `${g.members} 人` }))
+  return groupId.value && !groups.byId.has(groupId.value) ? [...list, { value: groupId.value, label: filterGroupName.value, hint: '' }] : list
+})
 const filterGroupName = computed(() => (groupId.value ? groups.nameOf(groupId.value) ?? `${groupId.value.slice(0, 8)}…` : ''))
 /** Group column: shown once the backend reports groups (phase8). */
 const showGroups = computed(() => (groups.items?.length ?? 0) > 0 || items.value.some(u => u.group))
@@ -203,70 +205,34 @@ function openDetail(u: User) {
 
     <Card>
       <CardContent class="space-y-4">
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div class="flex w-full flex-col gap-2 sm:flex-row sm:items-center">
-            <div class="relative w-full sm:max-w-xs">
-              <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-              <Input v-model="search" placeholder="搜索名称或邮箱" class="pl-8" aria-label="搜索用户" />
-            </div>
-            <Select v-if="showGroups || groupId" :model-value="groupId || ALL_GROUPS" @update:model-value="onGroupFilter">
-              <SelectTrigger class="w-full sm:w-44" aria-label="按分组过滤" data-testid="group-filter">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="ALL_GROUPS">
-                  全部分组
-                </SelectItem>
-                <SelectItem v-for="g in groups.sorted" :key="g.id" :value="g.id">
-                  {{ g.name }} <span class="text-muted-foreground text-xs tabular-nums">{{ g.members }} 人</span>
-                </SelectItem>
-                <SelectItem v-if="groupId && !groups.byId.has(groupId)" :value="groupId">
-                  {{ filterGroupName }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Button v-if="groupId" variant="ghost" size="sm" class="self-start sm:self-center" @click="setQuery({ groupId: '', page: 1 })">
-              <X />
-              清除分组过滤
-            </Button>
-          </div>
-          <p v-if="!canWrite" class="text-muted-foreground text-xs">
-            你只有查看权限（缺少 users.write），无法修改角色或状态。
-          </p>
-        </div>
+        <FilterBar v-model:search="search" placeholder="搜索名称或邮箱" :active="!!groupId" @clear="setQuery({ groupId: '', q: '', page: 1 })">
+          <FilterSelect v-if="showGroups || groupId" label="分组" :model-value="groupId" :options="groupOptions" data-testid="group-filter" @update:model-value="v => setQuery({ groupId: String(v), page: 1 })" />
+          <template v-if="!canWrite" #end>
+            <span class="text-muted-foreground text-xs">仅可查看，修改需要 users.write 权限</span>
+          </template>
+        </FilterBar>
 
-        <div
-          v-if="canWrite && selected.size > 0"
-          class="bg-muted/50 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2"
-          role="toolbar"
-          aria-label="批量操作"
-          data-testid="user-bulk-bar"
-        >
-          <span class="mr-auto text-sm">已选 <strong class="tabular-nums">{{ selected.size }}</strong> 位用户</span>
-          <Button variant="outline" size="sm" @click="notificationOpen = true">
+        <SelectionBar :count="canWrite ? selected.size : 0" unit="位用户" data-testid="user-bulk-bar" @clear="selected = new Set()">
+          <Button variant="ghost" size="sm" @click="notificationOpen = true">
             发送通知
           </Button>
-          <Button variant="outline" size="sm" class="text-destructive" @click="openBatch('disable')">
+          <Button variant="ghost" size="sm" class="text-destructive" @click="openBatch('disable')">
             <Ban />
             停用
           </Button>
-          <Button variant="outline" size="sm" @click="openBatch('enable')">
+          <Button variant="ghost" size="sm" @click="openBatch('enable')">
             <ShieldCheck />
             启用
           </Button>
-          <Button variant="outline" size="sm" @click="openBatch('logout')">
+          <Button variant="ghost" size="sm" @click="openBatch('logout')">
             <LogOut />
             强制下线
           </Button>
-          <Button v-if="showGroups" variant="outline" size="sm" data-testid="bulk-set-group" @click="openBatch('set_group')">
+          <Button v-if="showGroups" variant="ghost" size="sm" data-testid="bulk-set-group" @click="openBatch('set_group')">
             <UsersRound />
             设置分组
           </Button>
-          <Button variant="ghost" size="sm" @click="selected = new Set()">
-            <X />
-            取消选择
-          </Button>
-        </div>
+        </SelectionBar>
 
         <ErrorState v-if="loadError" :error="loadError" @retry="load" />
 

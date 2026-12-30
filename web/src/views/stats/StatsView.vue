@@ -5,11 +5,12 @@ import type { ColumnSeries } from '@/components/charts/ColumnChart.vue'
 import type { StatsSummary } from '@/lib/types'
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Activity, ArrowDownToLine, ArrowUpFromLine, CircleCheck, Coins, DatabaseZap, Gauge, RefreshCw, Timer, Wallet, Waypoints } from '@lucide/vue'
+import { RefreshCw } from '@lucide/vue'
 import ClientBadge from '@/components/ClientBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import StatStrip from '@/components/StatStrip.vue'
 import StatTile from '@/components/StatTile.vue'
 import TimeRangePicker from '@/components/TimeRangePicker.vue'
 import { Button } from '@/components/ui/button'
@@ -131,20 +132,19 @@ const latencyHint = computed(() => {
 
     <ErrorState v-if="loadError" :error="loadError" @retry="load" />
     <template v-else>
-      <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <StatTile label="请求数" :icon="Activity" :value="formatNumber(totals?.requests)" :hint="totals ? `4xx 拒绝 ${formatNumber(totals.rejected ?? 0)} · 5xx 失败 ${formatNumber(totals.errors)}` : undefined" :loading="loading && !totals" />
-        <StatTile label="服务失败率" hint="仅统计 5xx，占全部请求的比例" :icon="CircleCheck" :value="totals && totals.requests > 0 ? formatPercent(totals.errors / totals.requests) : '—'" :loading="loading && !totals" />
-        <StatTile label="延迟 P95" :icon="Timer" :value="formatMs(totals?.latencyP95Ms)" :hint="latencyHint" :loading="loading && !totals" />
-        <StatTile label="TTFT P95" :icon="Gauge" :value="formatMs(totals?.ttftP95Ms)" :hint="`P50 ${formatMs(totals?.ttftP50Ms)}`" :loading="loading && !totals" />
-        <StatTile label="TPS P95" :icon="Activity" :value="totals?.tpsP95?.toFixed(1) ?? '—'" hint="tok/s · 非流式按总耗时估算" :loading="loading && !totals" />
-        <StatTile label="输入 Tokens" :icon="ArrowDownToLine" :value="formatCompact(totals?.inputTokens)" :title="formatNumber(totals?.inputTokens)" hint="含缓存读写" :loading="loading && !totals" />
-        <StatTile label="输出 Tokens" :icon="ArrowUpFromLine" :value="formatCompact(totals?.outputTokens)" :title="formatNumber(totals?.outputTokens)" :loading="loading && !totals" />
-        <StatTile label="收费" :icon="Wallet" :value="money(totals?.charge)" :loading="loading && !totals" />
-        <StatTile v-if="totals?.cost != null" label="上游成本" :icon="Coins" :value="money(totals.cost)" :loading="loading && !totals" />
+      <StatStrip columns="grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+        <StatTile label="请求数" :value="formatNumber(totals?.requests)" :hint="totals ? `4xx 拒绝 ${formatNumber(totals.rejected ?? 0)} · 5xx 失败 ${formatNumber(totals.errors)}` : undefined" :loading="loading && !totals" />
+        <StatTile label="服务失败率" hint="仅统计 5xx，占全部请求的比例" :value="totals && totals.requests > 0 ? formatPercent(totals.errors / totals.requests) : '—'" :loading="loading && !totals" />
+        <StatTile label="延迟 P95" :value="formatMs(totals?.latencyP95Ms)" :hint="latencyHint" :loading="loading && !totals" />
+        <StatTile label="TTFT P95" :value="formatMs(totals?.ttftP95Ms)" :hint="`P50 ${formatMs(totals?.ttftP50Ms)}`" :loading="loading && !totals" />
+        <StatTile label="TPS P95" :value="totals?.tpsP95?.toFixed(1) ?? '—'" hint="tok/s · 非流式按总耗时估算" :loading="loading && !totals" />
+        <StatTile label="输入 Tokens" :value="formatCompact(totals?.inputTokens)" :title="formatNumber(totals?.inputTokens)" hint="含缓存读写" :loading="loading && !totals" />
+        <StatTile label="输出 Tokens" :value="formatCompact(totals?.outputTokens)" :title="formatNumber(totals?.outputTokens)" :loading="loading && !totals" />
+        <StatTile label="收费" :value="money(totals?.charge)" :loading="loading && !totals" />
+        <StatTile v-if="totals?.cost != null" label="上游成本" :value="money(totals.cost)" :loading="loading && !totals" />
         <StatTile
           v-if="!totals || totals.cacheReadTokens !== undefined"
           label="提示词缓存命中率"
-          :icon="DatabaseZap"
           :value="cacheRate == null ? '—' : formatPercent(cacheRate)"
           :hint="cacheHint"
           title="缓存读取 Token ÷ 输入 Token（含缓存读写）"
@@ -154,14 +154,13 @@ const latencyHint = computed(() => {
         <StatTile
           v-if="affinityTotal > 0"
           label="会话亲和命中"
-          :icon="Waypoints"
           :value="affinityRate == null ? '—' : formatPercent(affinityRate)"
           :hint="affinityHint"
           title="已绑定的会话中，由绑定渠道处理的请求占比"
           :loading="loading && !totals"
           data-testid="stat-affinity"
         />
-      </div>
+      </StatStrip>
 
       <div class="grid gap-4 xl:grid-cols-2">
         <Card>
@@ -250,7 +249,7 @@ const latencyHint = computed(() => {
                 <TableCell class="text-right tabular-nums">
                   {{ formatNumber(d.requests) }}
                 </TableCell>
-                <TableCell class="text-right tabular-nums text-amber-700 dark:text-amber-400">
+                <TableCell class="text-right tabular-nums text-warning">
                   {{ formatNumber(d.rejected ?? 0) }}
                 </TableCell>
                 <TableCell class="text-right tabular-nums">
@@ -313,7 +312,7 @@ const latencyHint = computed(() => {
                   <TableCell class="text-right tabular-nums">
                     {{ formatNumber(m.requests) }}
                   </TableCell>
-                  <TableCell class="text-right tabular-nums text-amber-700 dark:text-amber-400">
+                  <TableCell class="text-right tabular-nums text-warning">
                     {{ formatNumber(m.rejected ?? 0) }}
                   </TableCell>
                   <TableCell class="text-right tabular-nums" :class="m.errors > 0 ? 'text-destructive' : ''">
@@ -377,7 +376,7 @@ const latencyHint = computed(() => {
                   <TableCell class="text-right tabular-nums">
                     {{ formatNumber(c.requests) }}
                   </TableCell>
-                  <TableCell class="text-right tabular-nums text-amber-700 dark:text-amber-400">
+                  <TableCell class="text-right tabular-nums text-warning">
                     {{ formatNumber(c.rejected ?? 0) }}
                   </TableCell>
                   <TableCell class="text-right tabular-nums" :class="c.errors > 0 ? 'text-destructive' : ''">
@@ -449,7 +448,7 @@ const latencyHint = computed(() => {
                 <TableCell class="text-right tabular-nums">
                   {{ formatNumber(c.requests) }}
                 </TableCell>
-                <TableCell class="text-right tabular-nums text-amber-700 dark:text-amber-400">
+                <TableCell class="text-right tabular-nums text-warning">
                   {{ formatNumber(c.rejected ?? 0) }}
                 </TableCell>
                 <TableCell class="text-right tabular-nums" :class="c.errors > 0 ? 'text-destructive' : ''">

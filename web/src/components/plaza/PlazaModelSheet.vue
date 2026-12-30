@@ -333,7 +333,7 @@ const sampleCode = computed(() => (snippets.value ? snippets.value[sample.value]
                   ：{{ s.tier === 'platform' ? '按平台价格计费，有效订阅时计入套餐额度' : '不计费，不计入套餐额度' }}
                 </li>
               </ol>
-              <p v-if="mine.billing === 'free'" class="text-xs text-emerald-700 dark:text-emerald-400">
+              <p v-if="mine.billing === 'free'" class="text-xs text-success">
                 {{ freeBillingLabel(mine) }}<template v-if="mine.sources.platform > 0">
                   ；全部失败后回退到平台渠道时按下方价格计费。
                 </template>
@@ -368,7 +368,7 @@ const sampleCode = computed(() => (snippets.value ? snippets.value[sample.value]
                   </dt>
                   <dd class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm">
                     <span v-for="c in CAPABILITIES" :key="c.key" class="flex items-center gap-1" :class="m.capabilities[c.key] ? '' : 'text-muted-foreground/70'" :title="c.description">
-                      <Check v-if="m.capabilities[c.key]" class="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                      <Check v-if="m.capabilities[c.key]" class="size-3.5 text-success" aria-hidden="true" />
                       <Minus v-else class="size-3.5" aria-hidden="true" />
                       {{ c.label }}<span class="sr-only">{{ m.capabilities[c.key] ? '：支持' : '：不支持' }}</span>
                     </span>
@@ -409,7 +409,7 @@ const sampleCode = computed(() => (snippets.value ? snippets.value[sample.value]
                       <TableHead scope="col" class="px-3 py-1.5 text-left font-normal">
                         输入 + 缓存 token
                       </TableHead>
-                      <TableHead v-for="(c, j) in tierColumns" :key="c" scope="col" class="px-3 py-1.5 text-right font-medium whitespace-nowrap" :class="j > 0 ? 'text-indigo-700 dark:text-indigo-300' : ''" data-testid="tier-column">
+                      <TableHead v-for="(c, j) in tierColumns" :key="c" scope="col" class="px-3 py-1.5 text-right font-medium whitespace-nowrap" :class="j > 0 ? 'text-foreground' : ''" data-testid="tier-column">
                         {{ c }}
                       </TableHead>
                     </TableRow>
@@ -450,7 +450,7 @@ const sampleCode = computed(() => (snippets.value ? snippets.value[sample.value]
               <TierNote v-if="!tierColumns.length" :price="m.price" :money="money" />
               <div v-if="m.plans.length" class="flex flex-wrap items-center gap-1.5 text-xs">
                 <span class="text-muted-foreground">覆盖该模型的套餐</span>
-                <Badge v-for="p in m.plans" :key="p.id" variant="outline" class="border-violet-500/40 font-normal text-violet-700 dark:text-violet-300">
+                <Badge v-for="p in m.plans" :key="p.id" variant="outline" class="border-border font-normal text-foreground">
                   {{ p.name }}
                 </Badge>
               </div>
@@ -510,7 +510,7 @@ const sampleCode = computed(() => (snippets.value ? snippets.value[sample.value]
                 <div class="bg-muted/40 flex flex-wrap items-end justify-between gap-3 rounded-lg border p-3" aria-live="polite">
                   <div class="text-muted-foreground space-y-0.5 text-xs tabular-nums">
                     <p>输入 {{ inputPart === null ? '—' : money(inputPart) }} + 输出 {{ outputPart === null ? '—' : money(outputPart) }}</p>
-                    <p v-if="calcTier" class="text-indigo-700 dark:text-indigo-300" data-testid="calc-tier">
+                    <p v-if="calcTier" class="text-foreground" data-testid="calc-tier">
                       输入超过 {{ formatTokenThreshold(calcTier.aboveInputTokens) }}，按长上下文档单价：输入 {{ money(calcTier.inputPerM) }} · 输出 {{ money(calcTier.outputPerM) }} / 1M
                     </p>
                     <p>按输入、输出价格估算，不含缓存折扣与套餐抵扣{{ tokenPerRequest ? `，每次请求另收 ${money(tokenPerRequest)}` : '' }}。</p>

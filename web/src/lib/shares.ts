@@ -10,8 +10,8 @@ export const SHARE_STATUS_LABELS: Record<ShareStatus, string> = {
 
 /** Badge colours (light / dark) per status. */
 export const SHARE_STATUS_CLASSES: Record<ShareStatus, string> = {
-  pending: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
-  accepted: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
+  pending: 'border-warning/50 text-warning',
+  accepted: 'border-success/40 text-success',
   declined: 'border-destructive/50 text-destructive',
 }
 

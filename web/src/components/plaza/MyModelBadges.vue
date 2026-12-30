@@ -9,8 +9,8 @@ const props = defineProps<{ model: MyPlazaModel }>()
 const sources = computed(() => sourceEntries(props.model))
 
 const TIER_CLASSES = {
-  own: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
-  shared: 'border-sky-500/40 text-sky-700 dark:text-sky-400',
+  own: 'border-success/40 text-success',
+  shared: 'border-action/40 text-action',
   platform: 'text-muted-foreground',
 } as const
 const TIER_TITLES = {
@@ -36,7 +36,7 @@ const TIER_TITLES = {
     <Badge
       v-if="model.billing === 'free'"
       variant="secondary"
-      class="bg-emerald-500/10 font-normal text-emerald-700 dark:text-emerald-300"
+      class="bg-success/10 font-normal text-success"
       :title="model.sources.platform > 0 ? '自有 / 共享渠道的请求不计费；全部失败后回退到平台渠道时按平台价格计费' : '自有 / 共享渠道的请求不计费'"
       data-testid="billing-free"
     >
@@ -45,7 +45,7 @@ const TIER_TITLES = {
     <Badge
       v-if="model.subscription"
       variant="outline"
-      class="max-w-full border-violet-500/40 font-normal text-violet-700 dark:text-violet-300"
+      class="max-w-full border-border font-normal text-foreground"
       :title="`有效订阅覆盖该模型（平台渠道的请求计入套餐额度）：${model.subscription.planName}`"
       data-testid="subscription-badge"
     >

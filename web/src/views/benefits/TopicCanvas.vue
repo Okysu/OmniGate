@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import TopicClaim from './TopicClaim.vue'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import type { Block, Progress, Topic } from '@/lib/benefitPages'
 import type { PublicCampaign } from '@/lib/benefits'
 import type { PurchaseOption, ReferralInfo, ReferralRebate } from '@/lib/types'
@@ -10,7 +11,6 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/compone
 import TopicRewards from './TopicRewards.vue'
 import {
   ArrowUpRight,
-  ChevronDown,
   Clock3,
   Check,
   Snowflake,
@@ -23,6 +23,7 @@ import {
   Wallet,
 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
+import { useSite } from '@/composables/useSite'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 const props = defineProps<{
   page: Topic
@@ -40,6 +41,7 @@ const props = defineProps<{
   rechargeTotals?: Record<string, string>
   available?: Record<string, number>
 }>()
+const { siteName } = useSite()
 const now = ref(Date.now())
 const timer = setInterval(() => (now.value = Date.now()), 1000)
 onBeforeUnmount(() => clearInterval(timer))
@@ -169,7 +171,7 @@ const countdown = computed(() => formatCountdown(props.page.endsAt, now.value))
           <span v-if="dateLabel" class="border-l border-white/40 pl-3">{{ dateLabel }}</span>
         </div>
         <template v-else>
-          OmniGate / 活动专题
+          {{ siteName }} / 活动专题
         </template>
       </div>
       <h1 class="mt-8 text-3xl font-semibold tracking-tight sm:text-4xl">
@@ -360,14 +362,14 @@ const countdown = computed(() => formatCountdown(props.page.endsAt, now.value))
           </p>
         </div>
         <div v-else-if="b.kind === 'faq'" class="panel divide-y">
-          <details v-for="(row, j) in cells(b.text)" :key="j" class="py-3">
-            <summary class="flex cursor-pointer items-center justify-between text-sm font-medium">
-              {{ fill(row[0] ?? '', b) }}<ChevronDown class="size-4" />
-            </summary>
-            <p class="text-muted-foreground mt-2 text-sm leading-6">
-              {{ fill(row.slice(1).join('|'), b) }}
-            </p>
-          </details>
+          <Accordion type="multiple">
+            <AccordionItem v-for="(row, j) in cells(b.text)" :key="j" :value="String(j)">
+              <AccordionTrigger>{{ fill(row[0] ?? '', b) }}</AccordionTrigger>
+              <AccordionContent class="text-muted-foreground leading-6">
+                {{ fill(row.slice(1).join('|'), b) }}
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
         </div>
         <Button v-else-if="b.kind === 'button' && Object.hasOwn(targets, b.target)" as-child>
           <RouterLink :to="b.target">

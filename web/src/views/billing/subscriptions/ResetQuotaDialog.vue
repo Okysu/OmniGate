@@ -122,7 +122,7 @@ async function submit() {
       <DialogHeader>
         <DialogTitle>重置套餐额度</DialogTitle>
         <DialogDescription>
-          清空所选订阅在<strong>当前窗口</strong>内的用量，保留原窗口起点和刷新时间；尚未开始的窗口仍从首次使用起计时。被阻断的用户立即恢复可用。操作写入审计，并通知受影响的用户。
+          清空所选订阅在<strong>当前窗口</strong>内的用量，保留原窗口起点和重置时间；尚未开始的窗口仍从首次使用起计时。被阻断的用户立即恢复可用。操作写入审计，并通知受影响的用户。
         </DialogDescription>
       </DialogHeader>
 
@@ -154,7 +154,7 @@ async function submit() {
           <Textarea id="reset-note" v-model="note" rows="2" :maxlength="BULK_NOTE_MAX" placeholder="例如：故障补偿，重置本周额度" />
         </FormField>
 
-        <p v-if="warning" class="flex gap-1.5 text-xs text-amber-700 dark:text-amber-400" role="status">
+        <p v-if="warning" class="flex gap-1.5 text-xs text-warning" role="status">
           <TriangleAlert class="mt-px size-3.5 shrink-0" />
           <span>{{ warning }}</span>
         </p>
@@ -169,7 +169,7 @@ async function submit() {
         />
       </form>
 
-      <DialogFooter class="items-center">
+      <DialogFooter class="sm:items-center">
         <p v-if="formError" class="text-destructive mr-auto text-xs" role="alert">
           {{ formError }}
         </p>

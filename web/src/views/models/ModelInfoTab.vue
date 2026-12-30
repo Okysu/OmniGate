@@ -2,7 +2,7 @@
 import type { ModelInfoRow } from '@/lib/modelInfoForm'
 import type { ModelEntry, ModelInfo } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Eye, EyeOff, FileText, MoreHorizontal, Pencil, Search, Trash2 } from '@lucide/vue'
+import { Eye, EyeOff, FileText, MoreHorizontal, Pencil, Trash2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -14,8 +14,8 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterSelect from '@/components/filters/FilterSelect.vue'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useCurrency } from '@/composables/useCurrency'
@@ -142,25 +142,12 @@ async function confirmDelete() {
 <template>
   <Card>
     <CardContent class="space-y-4">
-      <div class="flex flex-col gap-2 sm:flex-row sm:items-center" data-testid="model-info-toolbar">
-        <div class="relative w-full sm:max-w-xs">
-          <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-          <Input v-model="search" placeholder="搜索模型、显示名称、厂商或标签" class="pl-8" aria-label="搜索模型资料" />
-        </div>
-        <Select :model-value="status" @update:model-value="onStatus">
-          <SelectTrigger class="w-full sm:w-36" aria-label="按资料状态过滤">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem v-for="(label, key) in STATUS_LABELS" :key="key" :value="key">
-              {{ label }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-        <p v-if="!loading || rows.length" class="text-muted-foreground text-xs sm:ml-auto">
-          {{ filledCount }} / {{ rows.length }} 个模型已填写资料
-        </p>
-      </div>
+      <FilterBar v-model:search="search" placeholder="搜索模型、厂商或标签" :active="status !== 'all'" data-testid="model-info-toolbar" @clear="status = 'all'">
+        <FilterSelect label="资料" none="all" :model-value="status" :options="Object.entries(STATUS_LABELS).filter(([v]) => v !== 'all').map(([value, label]) => ({ value, label }))" @update:model-value="onStatus" />
+        <template #end>
+          <span v-if="!loading || rows.length" class="text-muted-foreground text-xs tabular-nums">已填写 {{ filledCount }} / {{ rows.length }}</span>
+        </template>
+      </FilterBar>
 
       <ErrorState v-if="loadError" :error="loadError" @retry="load" />
       <div v-else-if="loading && rows.length === 0" class="space-y-2" data-testid="model-info-skeleton">
@@ -237,7 +224,7 @@ async function confirmDelete() {
                   <Badge v-if="!r.info" variant="outline" class="text-muted-foreground font-normal">
                     未填写
                   </Badge>
-                  <Badge v-else-if="r.info.hidden" variant="outline" class="border-amber-500/50 font-normal text-amber-700 dark:text-amber-400">
+                  <Badge v-else-if="r.info.hidden" variant="outline" class="border-warning/50 font-normal text-warning">
                     <EyeOff />
                     已隐藏
                   </Badge>

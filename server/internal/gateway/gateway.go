@@ -263,7 +263,7 @@ func (g *Gateway) authenticate(r *http.Request) (*keys.Auth, *protocol.GatewayEr
 		return nil, protocol.NewError(protocol.ErrInternal, "internal error")
 	}
 	if a == nil {
-		return nil, protocol.NewError(protocol.ErrAuthentication, "invalid or missing OmniGate API key")
+		return nil, protocol.NewError(protocol.ErrAuthentication, "invalid or missing API key")
 	}
 	if d := a.UserDisabled; d != nil {
 		msg := "account disabled"

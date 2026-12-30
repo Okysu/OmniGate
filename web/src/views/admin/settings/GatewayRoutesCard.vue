@@ -87,7 +87,7 @@ function state(p: GatewayRouteProvider) {
                 {{ state(p) }}
               </Badge>
             </div>
-            <p v-if="p.unpricedModels?.length" class="mt-0.5 text-xs text-amber-700 dark:text-amber-400">
+            <p v-if="p.unpricedModels?.length" class="mt-0.5 text-xs text-warning">
               按次计费，但以下模型没有设置单次价格，请求不会扣费：{{ p.unpricedModels.join('、') }}
             </p>
           </li>

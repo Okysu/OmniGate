@@ -1,7 +1,6 @@
 // Limits (phase8-api.md §2): API key spend limits (form ↔ policy), `GET /api/billing/limits`
 // normalisation, ratios and labels. Amounts are decimal strings (BigInt nano arithmetic).
 import type { BillingLimits, GroupLimits, KeyPolicy, KeySpendUsage, SpendLimit, SpendWindow } from './types'
-import type { UsageLevel } from './quota'
 import { fromNano, isValidAmount, toNano } from './money'
 import { normalizeLimits } from './groups'
 
@@ -102,22 +101,10 @@ export function amountRatio(used: string | null | undefined, limit: string | nul
   return Number((u * 10_000n) / l) / 10_000
 }
 
-export function countRatio(used: number, limit: number | null): number {
-  if (!limit || limit <= 0)
-    return 0
-  return Math.max(0, used) / limit
-}
-
-export function levelOf(ratio: number): UsageLevel {
-  if (ratio >= 1)
-    return 'exceeded'
-  return ratio >= 0.8 ? 'warn' : 'ok'
-}
-
-/** "37%" (one decimal under 10%). */
-export function percentText(ratio: number): string {
-  const p = Math.max(0, ratio) * 100
-  return p > 0 && p < 10 ? `${(Math.round(p * 10) / 10).toString()}%` : `${Math.round(p)}%`
+/** What is left of a spend limit: the amount and its share (0–1). */
+export function amountLeft(used: string | null | undefined, limit: string | null | undefined): { amount: string, ratio: number } {
+  const left = (nano(limit) ?? 0n) - (nano(used) ?? 0n)
+  return { amount: fromNano(left > 0n ? left : 0n), ratio: Math.max(0, 1 - amountRatio(used, limit)) }
 }
 
 // ---------------------------------------------------------------------------

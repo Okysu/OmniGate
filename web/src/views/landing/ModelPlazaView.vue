@@ -72,24 +72,20 @@ const loginTo = loginLocation('/models')
 </script>
 
 <template>
-  <div class="bg-background text-foreground flex min-h-svh flex-col">
+  <div class="bg-sidebar text-foreground flex min-h-svh flex-col">
     <LandingHeader />
 
     <main class="flex-1">
-      <section class="border-border bg-card border-b" data-enter>
-        <div class="mx-auto flex w-full max-w-[1280px] flex-col gap-5 px-5 py-12 sm:px-10 sm:py-16 md:flex-row md:items-end md:justify-between">
+      <section class="bg-sidebar" data-enter>
+        <div class="mx-auto flex w-full max-w-[1200px] flex-col gap-5 px-5 pt-12 pb-10 sm:px-8 sm:pt-16 md:flex-row md:items-end md:justify-between">
           <div class="max-w-2xl space-y-3">
-            <div class="enter-line flex flex-wrap items-center gap-2.5 text-[13px] font-medium" style="--enter-delay: 0ms">
-              <span class="text-action">模型广场</span>
-              <span v-if="!loading && !needsLogin && items.length" class="border-border bg-muted/70 text-muted-foreground rounded-full border px-2.5 py-0.5 font-mono text-[11px] tabular-nums">
-                {{ items.length }} 个可用模型 · OpenAI / Anthropic / Responses
-              </span>
-            </div>
-            <h1 class="enter-line text-3xl leading-[1.12] font-semibold tracking-tight text-balance sm:text-4xl" style="--enter-delay: 70ms">
-              平台提供的模型与价格
+            <h1 class="enter-line text-3xl leading-[1.12] font-semibold text-balance sm:text-4xl" style="--enter-delay: 70ms">
+              模型与价格
             </h1>
             <p class="enter-item text-muted-foreground text-base leading-relaxed text-pretty" style="--enter-delay: 150ms">
-              一个 API Key 调用全部模型，OpenAI 与 Anthropic 协议均可使用。token 价格按每 100 万 tokens 计（部分模型按次、按张或按时长计费），以实际计费为准。
+              <template v-if="!loading && !needsLogin && items.length">
+                {{ items.length }} 个模型，一个 Key 全部可用。
+              </template>按 token 计费的模型以每 100 万 tokens 标价，其余按次、按张或按时长计费。
             </p>
           </div>
           <Button v-if="auth.user" variant="outline" size="lg" as-child class="enter-item h-10 self-start md:self-auto" style="--enter-delay: 200ms" data-testid="plaza-my-models">
@@ -101,8 +97,8 @@ const loginTo = loginLocation('/models')
         </div>
       </section>
 
-      <section class="mx-auto w-full max-w-[1280px] px-5 py-10 sm:px-10 sm:py-12">
-        <div v-if="needsLogin" class="surface-card-highlight bg-card border-border flex flex-col items-center gap-4 rounded-2xl border px-6 py-20 text-center" data-testid="plaza-login-required">
+      <section class="mx-auto w-full max-w-[1200px] px-5 pb-16 sm:px-8 sm:pb-24">
+        <div v-if="needsLogin" class="bg-card border-border flex flex-col items-center gap-4 rounded-2xl border px-6 py-20 text-center" data-testid="plaza-login-required">
           <span class="bg-muted border-border text-foreground flex size-12 items-center justify-center rounded-xl border">
             <Lock class="size-5" />
           </span>

@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { BarChart3, ScrollText } from '@lucide/vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
+import StatStrip from '@/components/StatStrip.vue'
 import StatTile from '@/components/StatTile.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -121,7 +122,7 @@ function openLogs(model?: string) {
 
       <ErrorState v-if="loadError" :error="loadError" @retry="load" />
       <template v-else>
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <StatStrip columns="grid-cols-2 sm:grid-cols-4">
           <StatTile
             v-for="t in tokenTiles"
             :key="t.label"
@@ -131,7 +132,7 @@ function openLogs(model?: string) {
             :hint="t.hint"
             :loading="loading && !data"
           />
-        </div>
+        </StatStrip>
 
         <div v-if="loading && !data" class="space-y-2">
           <Skeleton v-for="i in 3" :key="i" class="h-9 w-full" />

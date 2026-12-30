@@ -9,7 +9,7 @@ defineProps<{ status: string }>()
   <Badge
     variant="outline"
     :class="status === 'active'
-      ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
+      ? 'border-success/40 text-success'
       : status === 'cancelled' ? 'border-destructive/40 text-destructive' : 'text-muted-foreground'"
   >
     {{ SUBSCRIPTION_STATUS_LABELS[status] ?? status }}

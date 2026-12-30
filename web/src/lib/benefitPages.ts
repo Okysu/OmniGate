@@ -163,7 +163,7 @@ export function template(type: 'blank' | 'spark' | 'year', campaigns: Campaign[]
       block(
         'faq',
         '常见问题',
-        '奖励会影响原套餐吗？|额度包独立使用，不改变原套餐的刷新时间。\n如何参加？|请查看各档活动的领取条件和剩余份数。',
+        '奖励会影响原套餐吗？|额度包独立使用，不改变原套餐的重置时间。\n如何参加？|请查看各档活动的领取条件和剩余份数。',
       ),
     )
   } else if (type === 'spark') {

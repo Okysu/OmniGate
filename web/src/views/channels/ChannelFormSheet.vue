@@ -533,7 +533,7 @@ function setScope(v: unknown) {
                 <template #description>
                   按插件返回的币种设置。余额低于阈值或预计不足 24 小时时通知渠道所有者和平台渠道管理员。留空不参与告警和弹性周额度检查。
                   <span class="mt-1 block">已设阈值的全局平台渠道，余额低于阈值、预计不足 6 小时或 2 小时内没有可用读数时，暂停相关套餐新开弹性周额度。原有额度不受影响。</span>
-                  <span v-if="hasBalanceCapability === false" class="mt-1 block text-amber-700 dark:text-amber-400">当前插件不支持查询余额，请留空以免暂停新开。</span>
+                  <span v-if="hasBalanceCapability === false" class="mt-1 block text-warning">当前插件不支持查询余额，请留空以免暂停新开。</span>
                 </template>
                 <Input id="ch-balance-below" v-model="form.balanceBelow" inputmode="decimal" placeholder="不告警" class="font-mono tabular-nums" :aria-invalid="!!(errors['alerts.balanceBelow'] ?? errors.alerts)" data-testid="channel-balance-below" />
               </SettingRow>
@@ -638,7 +638,7 @@ function setScope(v: unknown) {
               <SettingRow v-if="ownPrivate" layout="switch" label="允许 Edge 直连" for="ch-edge">
                 <template #description>
                   {{ edgeFailed ? '节点授权加载失败' : edgeNodes.length ? `可用节点 · ${edgeNodes.join('、')}` : '暂无授权节点' }}。使用对应节点的 API 地址时生效，渠道仍仅限自己使用。
-                  <span class="mt-1 block text-amber-700 dark:text-amber-400">
+                  <span class="mt-1 block text-warning">
                     开启后，当前和今后获授权的节点可接触请求正文和上游凭据。
                     <strong v-if="/^http:\/\//i.test(form.baseUrl.trim())">HTTP 上游会明文传输正文和凭据。</strong>
                   </span>

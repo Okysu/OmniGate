@@ -2,8 +2,12 @@
 import type { ControlEscalation, ControlEvent, ControlEvidence, ControlSnapshot } from '@/lib/control'
 import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
-import { ChevronDown, Eye, GitCompareArrows, MoreHorizontal, RefreshCw, ScanSearch, Search, Trash2 } from '@lucide/vue'
+import { ChevronDown, Eye, GitCompareArrows, MoreHorizontal, RefreshCw, ScanSearch, Trash2 } from '@lucide/vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterText from '@/components/filters/FilterText.vue'
+import FilterUser from '@/components/filters/FilterUser.vue'
+import SelectionBar from '@/components/SelectionBar.vue'
 import DataPagination from '@/components/DataPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -14,7 +18,6 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Progress } from '@/components/ui/progress'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -23,7 +26,7 @@ import { controlActions, controlApi, controlPercent, controlVerdictLabels } from
 import ControlChecks from './ControlChecks.vue'
 import ControlReviewDialog from './ControlReviewDialog.vue'
 
-const props = defineProps<{ canReplay: boolean }>()
+const props = defineProps<{ canReplay: boolean, /** The tab is on screen: the floating bulk bar belongs to it only. */ active: boolean }>()
 const error = ref('')
 const events = ref<ControlEvent[]>([])
 const total = ref(0)
@@ -75,17 +78,26 @@ async function deleteRecords() {
   catch (e) { deleteError.value = errorMessage(e) }
   finally { deleting.value = false }
 }
+let eventsVersion = 0
 async function loadEvents() {
+  const version = ++eventsVersion
   loadingEvents.value = true
   error.value = ''
   try {
     const r = await controlApi.events({ page: page.value, pageSize: 20, userId: userId.value.trim() || undefined, requestId: requestId.value.trim() || undefined })
+    // Filters apply at once, so a slow earlier answer must not replace a newer one.
+    if (version !== eventsVersion)
+      return
     events.value = r.items
     total.value = r.total
     checked.value = new Set()
   }
-  catch (e) { error.value = errorMessage(e) }
-  finally { loadingEvents.value = false }
+  catch (e) {
+    if (version === eventsVersion) error.value = errorMessage(e)
+  }
+  finally {
+    if (version === eventsVersion) loadingEvents.value = false
+  }
 }
 function search() {
   page.value = 1
@@ -178,20 +190,13 @@ onMounted(loadEvents)
       <AlertDescription>{{ error }}</AlertDescription>
     </Alert>
     <div class="flex flex-wrap items-center gap-2">
-      <form class="flex min-w-0 flex-1 flex-wrap gap-2" @submit.prevent="search">
-        <InputGroup class="w-full sm:w-64">
-          <InputGroupAddon><Search /></InputGroupAddon>
-          <InputGroupInput v-model="userId" placeholder="用户 UUID" aria-label="按用户 UUID 筛选" />
-        </InputGroup>
-        <InputGroup class="w-full sm:w-64">
-          <InputGroupAddon><Search /></InputGroupAddon>
-          <InputGroupInput v-model="requestId" placeholder="请求 ID" aria-label="按请求 ID 筛选" />
-        </InputGroup>
-        <Button type="submit" variant="outline" :disabled="loadingEvents">
-          <RefreshCw :class="loadingEvents ? 'animate-spin' : ''" />
-          查询
-        </Button>
-      </form>
+      <FilterBar class="min-w-0 flex-1" :active="!!(userId || requestId)" @clear="userId = ''; requestId = ''; search()">
+        <FilterUser :model-value="userId" :name="events.find(e => e.userId === userId)?.userName" @update:model-value="v => { userId = v; search() }" />
+        <FilterText label="请求 ID" :model-value="requestId" @update:model-value="v => { requestId = v; search() }" />
+      </FilterBar>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="刷新" :disabled="loadingEvents" @click="search">
+        <RefreshCw :class="loadingEvents ? 'animate-spin' : ''" />
+      </Button>
       <DropdownMenu>
         <DropdownMenuTrigger as-child>
           <Button type="button" variant="ghost" size="icon" aria-label="更多操作">
@@ -207,20 +212,16 @@ onMounted(loadEvents)
       </DropdownMenu>
     </div>
 
-    <div v-if="checkedEvents.length" class="border-action/30 bg-action/5 flex flex-wrap items-center gap-2 rounded-xl border px-4 py-2.5 text-sm">
-      <span class="mr-auto">已选 {{ checkedEvents.length }} 条</span>
+    <SelectionBar :count="props.active ? checkedEvents.length : 0" unit="条记录" @clear="checked = new Set()">
       <Button type="button" size="sm" :disabled="loadingEvents" @click="openReview(checkedEvents)">
         <ScanSearch />
         批量复核
       </Button>
-      <Button type="button" size="sm" variant="outline" :title="props.canReplay ? '最多 20 条' : '需先保存审核供应商'" :disabled="checkedEvents.length > 20 || !props.canReplay" @click="replayIds = checkedEvents.slice().reverse().map(e => e.id)">
+      <Button type="button" size="sm" variant="ghost" :title="props.canReplay ? '最多 20 条' : '需先保存审核供应商'" :disabled="checkedEvents.length > 20 || !props.canReplay" @click="replayIds = checkedEvents.slice().reverse().map(e => e.id)">
         <GitCompareArrows />
         回放对比
       </Button>
-      <Button type="button" size="sm" variant="ghost" @click="checked = new Set()">
-        取消选择
-      </Button>
-    </div>
+    </SelectionBar>
 
     <Card class="gap-0 overflow-hidden py-0">
       <CardContent class="px-0">
@@ -257,7 +258,7 @@ onMounted(loadEvents)
                 </p>
               </TableCell>
               <TableCell class="max-w-56 whitespace-normal">
-                <Badge v-if="event.failure" variant="outline" class="mr-1 border-amber-500/40 text-amber-700 dark:text-amber-400">
+                <Badge v-if="event.failure" variant="outline" class="mr-1 border-warning/40 text-warning">
                   检查异常
                 </Badge>{{ event.reason }}
               </TableCell>

@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import { Label } from '@/components/ui/label'
+import DateTimePicker from '@/components/DateTimePicker.vue'
 import type { RangePreset } from '@/lib/timeRange'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { CalendarDays, Check } from '@lucide/vue'
+import FilterPill from '@/components/filters/FilterPill.vue'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { RANGE_PRESET_LABELS, validateRange, fromLocalInput } from '@/lib/timeRange'
+import { fromLocalInput, presetRange, RANGE_PRESET_LABELS, toLocalInput, validateRange } from '@/lib/timeRange'
 
 /**
- * Preset selector with an optional custom range (two datetime-local inputs).
- * Emits `apply` with the custom ISO range once validated.
+ * Time range pill: presets on top, a custom range below. A custom range only takes effect
+ * once it is valid and applied, so the page never jumps while typing.
  */
 const props = withDefaults(defineProps<{
   presets?: RangePreset[]
@@ -23,6 +25,7 @@ const props = withDefaults(defineProps<{
 const preset = defineModel<RangePreset>('preset', { required: true })
 const emit = defineEmits<{ apply: [range: { from: string, to: string, fromLocal: string, toLocal: string }] }>()
 
+const open = ref(false)
 const from = ref(props.customFrom)
 const to = ref(props.customTo)
 const error = ref<string | null>(null)
@@ -31,44 +34,63 @@ watch(() => [props.customFrom, props.customTo], ([f, t]) => {
   to.value = t ?? ''
 })
 
+/** A custom range starts from the range on screen. */
+watch(open, (v) => {
+  if (!v || from.value || to.value || preset.value === 'custom')
+    return
+  const r = presetRange(preset.value)
+  from.value = toLocalInput(r.from)
+  to.value = toLocalInput(r.to)
+})
+
+watch([from, to], () => {
+  error.value = null
+})
+
+const quick = computed(() => props.presets.filter(p => p !== 'custom'))
+const short = (v: string) => v.slice(5).replace('-', '/').replace('T', ' ')
+const text = computed(() => (preset.value === 'custom' && props.customFrom && props.customTo
+  ? `${short(props.customFrom)} 至 ${short(props.customTo)}`
+  : RANGE_PRESET_LABELS[preset.value]))
+
+function pick(p: RangePreset) {
+  preset.value = p
+  open.value = false
+}
 function apply() {
   const f = fromLocalInput(from.value)
   const t = fromLocalInput(to.value)
   error.value = validateRange(f, t)
-  if (!error.value && f && t)
-    emit('apply', { from: f, to: t, fromLocal: from.value, toLocal: to.value })
-}
-
-function setPreset(v: unknown) {
-  if (typeof v === 'string' && (props.presets as string[]).includes(v))
-    preset.value = v as RangePreset
+  if (error.value || !f || !t)
+    return
+  emit('apply', { from: f, to: t, fromLocal: from.value, toLocal: to.value })
+  open.value = false
 }
 </script>
 
 <template>
-  <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-    <Select :model-value="preset" @update:model-value="setPreset">
-      <SelectTrigger class="w-full sm:w-36" aria-label="时间范围">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem v-for="p in presets" :key="p" :value="p">
-          {{ RANGE_PRESET_LABELS[p] }}
-        </SelectItem>
-      </SelectContent>
-    </Select>
-    <template v-if="preset === 'custom'">
-      <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:flex">
-        <Input v-model="from" type="datetime-local" class="sm:w-48" aria-label="开始时间" />
-        <span class="text-muted-foreground text-xs">至</span>
-        <Input v-model="to" type="datetime-local" class="sm:w-48" aria-label="结束时间" />
+  <FilterPill v-model:open="open" label="时间范围" :value="text" :icon="CalendarDays" required content-class="w-72 gap-0 p-1">
+    <button
+      v-for="p in quick" :key="p" type="button"
+      class="hover:bg-muted focus-visible:bg-muted flex h-8 items-center justify-between rounded-md px-2.5 text-left text-sm outline-none"
+      :aria-pressed="preset === p" @click="pick(p)"
+    >
+      {{ RANGE_PRESET_LABELS[p] }}
+      <Check v-if="preset === p" class="text-action size-4" aria-hidden="true" />
+    </button>
+    <form v-if="presets.includes('custom')" class="mt-1 space-y-2 border-t p-2.5" @submit.prevent="apply">
+      <div class="grid grid-cols-[2.5rem_1fr] items-center gap-2 text-sm">
+        <Label for="range-from" class="font-normal">开始</Label><DateTimePicker id="range-from" v-model="from" class="h-8" />
       </div>
-      <Button variant="outline" size="sm" @click="apply">
-        应用
-      </Button>
-      <p v-if="error" class="text-destructive text-xs">
+      <div class="grid grid-cols-[2.5rem_1fr] items-center gap-2 text-sm">
+        <Label for="range-to" class="font-normal">结束</Label><DateTimePicker id="range-to" v-model="to" :min="from" default-time="23:59" class="h-8" />
+      </div>
+      <p v-if="error" class="text-destructive text-xs" role="alert">
         {{ error }}
       </p>
-    </template>
-  </div>
+      <Button type="submit" size="sm" variant="outline" class="w-full">
+        使用自定义范围
+      </Button>
+    </form>
+  </FilterPill>
 </template>

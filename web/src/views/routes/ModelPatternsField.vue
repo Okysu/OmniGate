@@ -93,7 +93,7 @@ const quick = computed(() => QUICK.filter(q => !model.value.includes(q)))
     <ul v-if="chips.length" class="space-y-1.5" aria-label="已添加的模型匹配">
       <li v-for="c in chips" :key="c.value" class="flex min-w-0 flex-wrap items-center gap-2 rounded-md border px-2 py-1.5">
         <Badge variant="secondary" class="h-6 max-w-full gap-1 pr-1 font-mono">
-          <Asterisk v-if="c.glob" class="text-violet-600 dark:text-violet-400" aria-label="通配" />
+          <Asterisk v-if="c.glob" class="text-foreground" aria-label="通配" />
           <span class="truncate">{{ c.value }}</span>
           <Button type="button" variant="ghost" size="icon-xs" class="size-5" :aria-label="`移除 ${c.value}`" @click="remove(c.value)">
             <X />
@@ -103,7 +103,7 @@ const quick = computed(() => QUICK.filter(q => !model.value.includes(q)))
           <template v-if="c.matches.length">匹配当前 {{ c.matches.length }} 个模型：<span class="font-mono">{{ c.matches.slice(0, 6).join('、') }}</span><template v-if="c.matches.length > 6"> 等</template></template>
           <template v-else>当前没有匹配的模型（以后新增的模型仍会匹配）</template>
         </span>
-        <span v-else-if="c.unknown" class="text-xs text-amber-700 dark:text-amber-400">当前没有渠道提供该模型</span>
+        <span v-else-if="c.unknown" class="text-xs text-warning">当前没有渠道提供该模型</span>
       </li>
     </ul>
     <p v-if="chips.length && models.length" class="text-muted-foreground text-xs">

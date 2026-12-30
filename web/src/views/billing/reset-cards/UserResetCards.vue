@@ -87,7 +87,7 @@ function detail(c: ResetCard): string {
       <ul class="max-h-64 divide-y overflow-y-auto rounded-lg border text-sm">
         <li v-for="c in cards" :key="c.id" class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
           <span class="font-medium">{{ RESET_CARD_KIND_LABELS[c.kind] ?? c.kind }}</span>
-          <Badge :variant="c.status === 'available' ? 'default' : c.status === 'used' ? 'secondary' : 'outline'">
+          <Badge variant="outline" :class="c.status === 'available' ? 'border-success/40 text-success' : 'text-muted-foreground'">
             {{ RESET_CARD_STATUS_LABELS[c.status] ?? c.status }}
           </Badge>
           <span class="text-muted-foreground min-w-0 text-xs">{{ detail(c) }}</span>

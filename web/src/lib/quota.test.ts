@@ -6,7 +6,9 @@ import {
   availableWeeklyFlex,
   durationError,
   effectiveQuotaOverflow,
+  blockingRule,
   exceededNote,
+  formatClock,
   formatDuration,
   formatMeterAmount,
   formatMeterValue,
@@ -23,15 +25,15 @@ import {
   meterUnit,
   METERS,
   modelsSummary,
-  mostUsedRule,
   PERIOD_RANGE,
   QUOTA_OVERFLOW_OPTIONS,
+  remainingRatio,
+  remainingText,
   resetInfo,
   ruleSummary,
   rulesSummary,
   ruleTitle,
   sortSubscriptions,
-  usageLevel,
   usageRatio,
   weeklyFlexConfirmation,
   weeklyFlexDeadline,
@@ -203,12 +205,16 @@ describe('rule summaries', () => {
 })
 
 describe('usage', () => {
-  it('computes ratio and level', () => {
+  it('shows every quota as what is left', () => {
     expect(usageRatio('50', '200')).toBe(0.25)
     expect(usageRatio('5', '0')).toBe(0)
-    expect(usageLevel({ used: '170', limit: '200', exceeded: false })).toBe('warn')
-    expect(usageLevel({ used: '10', limit: '200', exceeded: false })).toBe('ok')
-    expect(usageLevel({ used: '200', limit: '200', exceeded: true })).toBe('exceeded')
+    expect(remainingRatio({ remaining: '150', limit: '200', exceeded: false })).toBe(0.75)
+    expect(remainingRatio({ remaining: '1', limit: '200', exceeded: true })).toBe(0)
+    expect(remainingText(0.409)).toBe('剩余 40%')
+    expect(remainingText(1)).toBe('剩余 100%')
+    expect(remainingText(0.29)).toBe('剩余 29%')
+    expect(remainingText(0.004)).toBe('剩余不足 1%')
+    expect(remainingText(0)).toBe('已用完')
   })
 
   it('formats time until a reset', () => {
@@ -230,12 +236,31 @@ describe('usage', () => {
 
   it('describes the reset of each window kind', () => {
     const now = Date.parse('2026-10-08T00:00:00Z')
-    expect(resetInfo(usage({ window: { kind: 'lifetime' } }), now).text).toBe('不重置')
-    expect(resetInfo(usage({ window: { kind: 'session', duration: '5h' }, windowStart: null }), now)).toEqual({ text: '尚未开始', absolute: null })
-    expect(resetInfo(usage({ window: { kind: 'rolling', duration: '5h' }, windowStart: '2026-10-07T19:00:00Z', resetsAt: null }), now).text).toBe('窗口内暂无用量')
-    const r = resetInfo(usage({ window: { kind: 'calendar', unit: 'day' }, windowStart: '2026-10-07T00:00:00Z', resetsAt: '2026-10-08T02:00:00Z' }), now)
-    expect(r.text).toBe('2 小时后重置')
-    expect(r.absolute).not.toBeNull()
+    const info = (u: RuleUsage) => resetInfo(u, now, money)
+    const at = '2026-10-08T02:00:00Z'
+    expect(info(usage({ window: { kind: 'lifetime' } })).text).toBe('不重置，用完为止')
+    expect(info(usage({ window: { kind: 'session', duration: '5h' }, windowStart: null, resetsAt: null })).text).toBe('首次使用后计时，5 小时重置')
+    expect(info(usage({ window: { kind: 'rolling', duration: '5h' }, resetsAt: null })).text).toBe('暂无用量')
+    expect(info(usage({ window: { kind: 'calendar', unit: 'day' }, resetsAt: at }))).toMatchObject({ text: `${formatClock(at, now)} 重置`, hint: '2 小时后' })
+    expect(info(usage({ window: { kind: 'rolling', duration: '5h' }, resetsAt: at })).text).toContain('起逐步恢复')
+    expect(info(usage({ window: { kind: 'flow', every: '30d', perHour: '0.31' }, resetsAt: at }))).toMatchObject({ text: '每小时恢复 $0.31', hint: `${formatClock(at, now)} 补满` })
+    expect(info(usage({ window: { kind: 'flow', every: '30d', perHour: '0.31' }, resetsAt: null })).hint).toBeUndefined()
+  })
+
+  it('writes clock times relative to the day', () => {
+    const now = new Date(2026, 11, 30, 9, 0).getTime()
+    const iso = (...a: [number, number, number, number, number]) => new Date(...a).toISOString()
+    expect(formatClock(iso(2026, 11, 30, 14, 5), now)).toBe('今天 14:05')
+    expect(formatClock(iso(2026, 11, 31, 8, 0), now)).toBe('明天 08:00')
+    expect(formatClock(iso(2027, 0, 6, 8, 41), now)).toBe('1月6日 08:41')
+    expect(formatClock(iso(2028, 0, 6, 8, 41), now)).toBe('2028年1月6日 08:41')
+  })
+
+  it('finds the rule that keeps a plan blocked longest', () => {
+    const a = usage({ id: 'a', exceeded: true, resetsAt: '2026-10-08T02:00:00Z' })
+    const b = usage({ id: 'b', exceeded: true, resetsAt: '2026-10-12T02:00:00Z' })
+    expect(blockingRule({ rules: [a, b, usage({ id: 'c' })] })?.id).toBe('b')
+    expect(blockingRule({ rules: [{ ...b, models: ['m'] }] })).toBeNull()
   })
 
   function sub(p: Partial<Subscription>): Subscription {
@@ -255,7 +280,7 @@ describe('usage', () => {
     expect(isDepletedPack(sub({ rules: [empty, weekly] }))).toBe(false)
   })
 
-  it('sorts active subscriptions first and picks the most used rule', () => {
+  it('sorts active subscriptions first', () => {
     const a = sub({ id: 'a', status: 'expired', createdAt: '2026-09-01T00:00:00Z' })
     const b = sub({ id: 'b', endsAt: '2026-12-01T00:00:00Z', rules: [usage({ id: 'x', used: '10', limit: '100' })] })
     const c = sub({ id: 'c', endsAt: '2026-11-15T00:00:00Z', rules: [usage({ id: 'y', used: '90', limit: '100' })] })
@@ -264,10 +289,6 @@ describe('usage', () => {
     // The user's use order comes first among active ones, then soonest to expire.
     expect(sortSubscriptions([a, b, c, { ...d, status: 'active', useOrder: 1 }, { ...b, id: 'e', useOrder: 0 }]).map(s => s.id))
       .toEqual(['e', 'd', 'c', 'b', 'a'])
-    const best = mostUsedRule([a, b, c, d])
-    expect(best?.subscription.id).toBe('c')
-    expect(best?.rule.id).toBe('y')
-    expect(mostUsedRule([a])).toBeNull()
   })
 })
 

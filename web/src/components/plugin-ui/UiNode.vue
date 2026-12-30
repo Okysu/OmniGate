@@ -95,9 +95,9 @@ const kvEntries = computed<Array<{ key: string, label: string, value: unknown, f
 
 const alertText = computed(() => props.node.text || (value.value !== undefined ? formatUiValue(value.value, props.node.format).text : ''))
 const ALERT_CLASSES: Record<string, string> = {
-  info: 'border-sky-500/30 bg-sky-500/5 text-sky-900 dark:text-sky-200',
-  success: 'border-emerald-500/30 bg-emerald-500/5 text-emerald-900 dark:text-emerald-200',
-  warning: 'border-amber-500/40 bg-amber-500/5 text-amber-900 dark:text-amber-200',
+  info: 'border-action/30 bg-action/5 text-action',
+  success: 'border-success/30 bg-success/5 text-success',
+  warning: 'border-warning/40 bg-warning/5 text-warning',
   error: 'border-destructive/40 bg-destructive/5 text-destructive',
 }
 const alertIcon = computed(() => ({ success: CircleCheck, warning: TriangleAlert, error: CircleAlert }[props.node.level ?? ''] ?? Info))
@@ -190,7 +190,7 @@ const paragraphs = computed(() => (props.node.type === 'markdown' ? plainParagra
       <div
         v-if="progress?.ratio != null"
         class="h-full rounded-full transition-[width]"
-        :class="progress.ratio >= 0.9 ? 'bg-destructive' : progress.ratio >= 0.75 ? 'bg-amber-500' : 'bg-primary'"
+        :class="progress.ratio >= 0.9 ? 'bg-destructive' : progress.ratio >= 0.75 ? 'bg-warning' : 'bg-primary'"
         :style="{ width: `${progress.ratio * 100}%` }"
       />
     </div>

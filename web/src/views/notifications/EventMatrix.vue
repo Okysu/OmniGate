@@ -71,7 +71,7 @@ const GRID = 'grid grid-cols-[minmax(0,1fr)_repeat(3,3rem)] items-center gap-x-1
             {{ e.label }}
             <Tooltip v-if="e.alert && digestDaily">
               <TooltipTrigger as-child>
-                <Badge variant="outline" class="h-4 gap-0.5 px-1 text-[10px] font-normal text-amber-700 dark:text-amber-400" tabindex="0">
+                <Badge variant="outline" class="h-4 gap-0.5 px-1 text-[10px] font-normal text-warning" tabindex="0">
                   <Zap />即时
                 </Badge>
               </TooltipTrigger>

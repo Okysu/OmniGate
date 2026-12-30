@@ -10,7 +10,7 @@ const show = computed(() => isBillingPlugin(props.source) && isChannelPlugin(pro
 </script>
 
 <template>
-  <Badge v-if="show" variant="outline" class="border-sky-500/50 bg-sky-500/10 font-normal text-sky-800 dark:text-sky-300" title="提供套餐计量（计费插件）">
+  <Badge v-if="show" variant="outline" class="border-action/50 bg-action/10 font-normal text-action" title="提供套餐计量（计费插件）">
     计费
   </Badge>
 </template>

@@ -101,7 +101,7 @@ function goEditor() {
 
       <div v-else class="space-y-4">
         <div class="flex items-start gap-3 rounded-lg border p-3">
-          <CircleCheck v-if="result.build.ok" class="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <CircleCheck v-if="result.build.ok" class="mt-0.5 size-5 shrink-0 text-success" />
           <CircleX v-else class="text-destructive mt-0.5 size-5 shrink-0" />
           <div class="min-w-0 space-y-0.5 text-sm">
             <p class="font-medium">

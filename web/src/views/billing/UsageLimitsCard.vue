@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import type { NormalizedLimits } from '@/lib/limits'
 import { computed, onMounted, ref } from 'vue'
-import { Gauge, RefreshCw } from '@lucide/vue'
+import { RefreshCw } from '@lucide/vue'
 import ErrorState from '@/components/ErrorState.vue'
-import QuotaBar from '@/components/quota/QuotaBar.vue'
-import QuotaWindow from '@/components/quota/QuotaWindow.vue'
+import QuotaMeter from '@/components/quota/QuotaMeter.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -12,10 +11,11 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useCurrency } from '@/composables/useCurrency'
 import { isApiError } from '@/lib/api'
 import { billingApi } from '@/lib/endpoints'
-import { formatDateTime, formatNumber } from '@/lib/format'
+import { formatNumber } from '@/lib/format'
 import { isNonUnitMultiplier, multiplierLabel, MULTIPLIER_TONE_CLASSES, multiplierTone } from '@/lib/groups'
-import { amountRatio, countRatio, levelOf, normalizeBillingLimits, percentText, spendLimitText } from '@/lib/limits'
-import { formatUntil } from '@/lib/quota'
+import { amountLeft, normalizeBillingLimits, spendLimitText } from '@/lib/limits'
+import type { ResetInfo } from '@/lib/quota'
+import { resetAt } from '@/lib/quota'
 
 /** "用量限额" of 钱包与订阅 (phase8 §2.3 `GET /api/billing/limits`); hidden on older backends. */
 const { money } = useCurrency()
@@ -45,13 +45,13 @@ async function load() {
 onMounted(load)
 defineExpose({ load })
 
+/** With a limit: what is left of it. Without one: only what was used. */
 interface Row {
   key: string
   label: string
   used: string
-  limit: string | null
-  ratio: number | null
-  resetsAt: string | null
+  limit: { left: string, total: string, ratio: number } | null
+  reset: ResetInfo
 }
 
 const rows = computed<Row[]>(() => {
@@ -60,38 +60,37 @@ const rows = computed<Row[]>(() => {
     return []
   const l = d.group.limits
   const u = d.usage
+  const now = Date.now()
+  const day = u.dayResetsAt ? resetAt(u.dayResetsAt, now) : { text: '每天零点重置' }
+  const month = u.monthResetsAt ? resetAt(u.monthResetsAt, now) : { text: '每月 1 日零点重置' }
+  const spend = (used: string, limit: string | null) => {
+    if (limit === null)
+      return null
+    const left = amountLeft(used, limit)
+    return { left: money(left.amount), total: money(limit), ratio: left.ratio }
+  }
+  const rpdLeft = Math.max(0, (l.rpd ?? 0) - u.rpdUsed)
   return [
     {
       key: 'rpd',
       label: '今日请求',
       used: `${formatNumber(u.rpdUsed)} 次`,
-      limit: l.rpd === null ? null : `${formatNumber(l.rpd)} 次`,
-      ratio: l.rpd === null ? null : countRatio(u.rpdUsed, l.rpd),
-      resetsAt: u.dayResetsAt,
+      limit: l.rpd === null ? null : { left: formatNumber(rpdLeft), total: `${formatNumber(l.rpd)} 次`, ratio: l.rpd > 0 ? rpdLeft / l.rpd : 0 },
+      reset: day,
     },
-    {
-      key: 'daily',
-      label: '今日消费',
-      used: money(u.dailySpent),
-      limit: l.dailySpend === null ? null : money(l.dailySpend),
-      ratio: l.dailySpend === null ? null : amountRatio(u.dailySpent, l.dailySpend),
-      resetsAt: u.dayResetsAt,
-    },
-    {
-      key: 'monthly',
-      label: '本月消费',
-      used: money(u.monthlySpent),
-      limit: l.monthlySpend === null ? null : money(l.monthlySpend),
-      ratio: l.monthlySpend === null ? null : amountRatio(u.monthlySpent, l.monthlySpend),
-      resetsAt: u.monthResetsAt,
-    },
+    { key: 'daily', label: '今日消费', used: money(u.dailySpent), limit: spend(u.dailySpent, l.dailySpend), reset: day },
+    { key: 'monthly', label: '本月消费', used: money(u.monthlySpent), limit: spend(u.monthlySpent, l.monthlySpend), reset: month },
   ]
 })
-const limitedKeys = computed(() => (data.value?.keys ?? []).filter(k => k.spendLimit))
+const keyRows = computed(() => (data.value?.keys ?? []).filter(k => k.spendLimit).map((k) => {
+  const left = amountLeft(k.spent, k.spendLimit!.amount)
+  const reset: ResetInfo | null = k.spendLimit!.window === 'total' ? { text: '不重置，用完为止' } : k.resetsAt ? resetAt(k.resetsAt) : null
+  return { id: k.id, name: k.name, left: money(left.amount), ratio: left.ratio, total: spendLimitText(k.spendLimit!, money), reset }
+}))
 const multiplier = computed(() => data.value?.group.priceMultiplier ?? null)
 const description = computed(() => {
   const tz = data.value?.group.timezone
-  return `由所在用户组决定，按每位用户计算${tz ? `（按 ${tz} 计日 / 月）` : ''}。消费只统计平台渠道的计费金额，自有 / 共享渠道不受消费限额约束；达到上限后网关返回 429。`
+  return `由用户组决定${tz ? `，按 ${tz} 时间计日和月` : ''}。只统计平台渠道的费用，用完后请求返回 429。`
 })
 </script>
 
@@ -101,10 +100,9 @@ const description = computed(() => {
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0 space-y-1.5">
           <CardTitle class="flex flex-wrap items-center gap-2 text-base">
-            <Gauge class="size-4" />
-            用量限额
+            账户限额
             <Badge v-if="data?.group.name" variant="secondary" class="font-normal" data-testid="limits-group">
-              分组：{{ data.group.name }}
+              {{ data.group.name }}
             </Badge>
             <Badge v-if="multiplier && isNonUnitMultiplier(multiplier)" variant="outline" class="font-normal tabular-nums" :class="MULTIPLIER_TONE_CLASSES[multiplierTone(multiplier)]">
               价格 {{ multiplierLabel(multiplier) }}
@@ -126,49 +124,31 @@ const description = computed(() => {
       </div>
       <template v-else>
         <div class="grid gap-x-8 gap-y-5 md:grid-cols-3">
-          <QuotaWindow
-            v-for="r in rows"
-            :key="r.key"
-            :title="r.label"
-            :used="r.used"
-            :limit="r.limit ?? '不限'"
-            :ratio="r.ratio"
-            :level="r.ratio === null ? 'ok' : levelOf(r.ratio)"
-            :bar-label="`${r.label}用量`"
-            :data-testid="`limit-${r.key}`"
-          >
-            <span v-if="r.resetsAt" :title="formatDateTime(r.resetsAt)">{{ formatUntil(r.resetsAt) }}重置</span>
-            <template v-else>
-              {{ r.key === 'monthly' ? '每月 1 日零点重置' : '每天零点重置' }}
-            </template>
-          </QuotaWindow>
+          <template v-for="r in rows" :key="r.key">
+            <QuotaMeter v-if="r.limit" :title="r.label" :remaining="r.limit.ratio" :left="r.limit.left" :total="r.limit.total" :reset="r.reset" :data-testid="`limit-${r.key}`" />
+            <div v-else class="space-y-1 text-sm" :data-testid="`limit-${r.key}`">
+              <p class="font-medium">
+                {{ r.label }}
+              </p>
+              <p class="text-muted-foreground tabular-nums">
+                已用 {{ r.used }} · 不限
+              </p>
+            </div>
+          </template>
         </div>
         <p v-if="data.group.limits.rpm !== null" class="text-muted-foreground text-xs" data-testid="limit-rpm">
           每分钟最多 {{ formatNumber(data.group.limits.rpm) }} 次请求（所有 API Key 合计）。
         </p>
 
-        <div class="space-y-2">
+        <div v-if="keyRows.length" class="space-y-4 border-t pt-4">
           <p class="text-sm font-medium">
             API Key 消费上限
           </p>
-          <ul v-if="limitedKeys.length" class="divide-y rounded-lg border" data-testid="limits-keys">
-            <li v-for="k in limitedKeys" :key="k.id" class="grid gap-2 p-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] sm:items-center">
-              <span class="truncate text-sm font-medium" :title="k.name">{{ k.name }}</span>
-              <div class="min-w-0 space-y-1">
-                <div class="flex items-baseline justify-between gap-2 text-xs tabular-nums">
-                  <span>{{ money(k.spent) }} / {{ spendLimitText(k.spendLimit!, money) }}</span>
-                  <span class="text-muted-foreground">{{ percentText(amountRatio(k.spent, k.spendLimit!.amount)) }}</span>
-                </div>
-                <QuotaBar :ratio="amountRatio(k.spent, k.spendLimit!.amount)" :level="levelOf(amountRatio(k.spent, k.spendLimit!.amount))" size="sm" :label="`${k.name} 消费上限用量`" />
-              </div>
-              <span class="text-muted-foreground text-xs whitespace-nowrap" :title="k.resetsAt ? formatDateTime(k.resetsAt) : undefined">
-                {{ k.spendLimit!.window === 'total' ? '不重置' : k.resetsAt ? `${formatUntil(k.resetsAt)}重置` : '' }}
-              </span>
+          <ul class="grid gap-x-8 gap-y-5 md:grid-cols-3" data-testid="limits-keys">
+            <li v-for="k in keyRows" :key="k.id" class="min-w-0">
+              <QuotaMeter :title="k.name" :remaining="k.ratio" :left="k.left" :total="k.total" :reset="k.reset" />
             </li>
           </ul>
-          <p v-else class="text-muted-foreground rounded-lg border border-dashed p-3 text-xs">
-            没有设置消费上限的 API Key。可以在「API Keys」中为单个 Key 设置每天 / 每周 / 每月 / 总计的消费上限。
-          </p>
         </div>
       </template>
     </CardContent>

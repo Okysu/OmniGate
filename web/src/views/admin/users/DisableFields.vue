@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { DisableForm } from '@/lib/userAdmin'
 import { computed } from 'vue'
+import DateTimePicker from '@/components/DateTimePicker.vue'
 import FormField from '@/components/FormField.vue'
-import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { toLocalInput } from '@/lib/timeRange'
 import { DISABLE_REASON_MAX, UNTIL_PRESETS } from '@/lib/userAdmin'
@@ -11,7 +11,6 @@ import { DISABLE_REASON_MAX, UNTIL_PRESETS } from '@/lib/userAdmin'
 defineProps<{ errors: Record<string, string>, idPrefix: string }>()
 const form = defineModel<DisableForm>({ required: true })
 
-const minLocal = computed(() => toLocalInput(new Date(Date.now() + 60_000)))
 const reasonLength = computed(() => [...form.value.reason.trim()].length)
 
 function preset(hours: number | null) {
@@ -37,11 +36,11 @@ function preset(hours: number | null) {
     </FormField>
     <FormField label="到期自动启用" :for="`${idPrefix}-until`" :error="errors.disabledUntil ?? errors.until" hint="留空表示永久停用，需管理员手动启用（按你的本地时区）。">
       <div class="space-y-2">
-        <Input
+        <DateTimePicker
           :id="`${idPrefix}-until`"
           :model-value="form.until"
-          type="datetime-local"
-          :min="minLocal"
+          placeholder="永久停用"
+          future
           :aria-invalid="!!(errors.disabledUntil ?? errors.until)"
           @update:model-value="(v) => form = { ...form, until: String(v) }"
         />

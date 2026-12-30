@@ -6,8 +6,8 @@ import { APPROVAL_LABELS } from '@/lib/labels'
 defineProps<{ approval: PluginApproval | string }>()
 
 const CLASSES: Record<string, string> = {
-  pending: 'border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300',
-  approved: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
+  pending: 'border-warning/50 bg-warning/10 text-warning',
+  approved: 'border-success/40 text-success',
   rejected: 'text-muted-foreground line-through decoration-muted-foreground/50',
 }
 </script>

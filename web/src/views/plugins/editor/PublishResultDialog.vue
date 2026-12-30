@@ -41,8 +41,8 @@ function goDetail() {
     <DialogContent class="max-h-[90svh] overflow-y-auto sm:max-w-lg">
       <DialogHeader>
         <DialogTitle class="flex items-center gap-2">
-          <Hourglass v-if="pending" class="size-5 text-amber-600 dark:text-amber-400" />
-          <CircleCheck v-else class="size-5 text-emerald-600 dark:text-emerald-400" />
+          <Hourglass v-if="pending" class="size-5 text-warning" />
+          <CircleCheck v-else class="size-5 text-success" />
           已发布 v{{ version?.version }}
           <ApprovalBadge v-if="version" :approval="version.approval" />
         </DialogTitle>

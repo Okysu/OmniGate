@@ -34,7 +34,7 @@ const note = computed(() => scheduleNote(props.price, now.value, browserTimezone
     <span
       v-if="variant === 'badge'"
       class="focus-visible:ring-ring/50 relative z-10 inline-flex h-4 shrink-0 cursor-help items-center gap-0.5 rounded-sm px-1 text-[10px] font-medium whitespace-nowrap tabular-nums outline-none focus-visible:ring-3"
-      :class="note.active ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300' : 'bg-muted text-muted-foreground'"
+      :class="note.active ? 'bg-action/15 text-action' : 'bg-muted text-muted-foreground'"
       data-testid="schedule-note"
       v-bind="$attrs"
       :data-active="note.active"
@@ -44,7 +44,7 @@ const note = computed(() => scheduleNote(props.price, now.value, browserTimezone
     <p
       v-else
       class="focus-visible:ring-ring/50 relative z-10 flex w-fit max-w-full cursor-help items-start gap-1 rounded-sm text-[11px] leading-snug outline-none focus-visible:ring-3"
-      :class="note.active ? 'text-sky-700 dark:text-sky-400' : 'text-muted-foreground'"
+      :class="note.active ? 'text-action' : 'text-muted-foreground'"
       data-testid="schedule-note"
       v-bind="$attrs"
       :data-active="note.active"

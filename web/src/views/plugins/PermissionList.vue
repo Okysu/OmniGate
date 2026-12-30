@@ -32,20 +32,20 @@ const ICONS = { route: Waypoints, network: Globe, secret: KeyRound, schedule: Cl
           :key="item.key + item.status"
           class="rounded-md border px-2.5 py-1.5 text-sm"
           :class="{
-            'border-amber-500/50 bg-amber-500/10': item.status === 'added' && diff,
+            'border-warning/50 bg-warning/10': item.status === 'added' && diff,
             'text-muted-foreground border-dashed': item.status === 'removed',
           }"
         >
           <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span :class="item.status === 'removed' ? 'line-through' : 'font-medium'">{{ item.label }}</span>
-            <span v-if="item.status === 'added' && diff" class="text-xs font-medium text-amber-700 dark:text-amber-300">新增</span>
+            <span v-if="item.status === 'added' && diff" class="text-xs font-medium text-warning">新增</span>
             <span v-else-if="item.status === 'removed'" class="text-xs">已移除</span>
             <code class="text-muted-foreground ml-auto font-mono text-[11px]">{{ item.key }}</code>
           </div>
           <p v-if="item.detail && item.status !== 'removed'" class="text-muted-foreground mt-0.5 text-xs">
             {{ item.detail }}
           </p>
-          <p v-if="item.warning && item.status !== 'removed'" class="mt-0.5 text-xs text-amber-700 dark:text-amber-400">
+          <p v-if="item.warning && item.status !== 'removed'" class="mt-0.5 text-xs text-warning">
             {{ item.warning }}
           </p>
         </li>

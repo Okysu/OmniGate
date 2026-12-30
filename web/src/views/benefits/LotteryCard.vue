@@ -76,7 +76,7 @@ async function draw(count: number) {
             查询或重试本次 {{ pending.count }} 抽
           </Button>
           <template v-else>
-            <Button v-for="count in [1, 5, 10, 20]" :key="count" :disabled="busy || status.available < count" @click="draw(count)">
+            <Button v-for="count in [1, 5, 10, 20]" :key="count" :variant="count === 1 ? 'default' : 'outline'" :disabled="busy || status.available < count" @click="draw(count)">
               {{ count === 1 ? '单抽' : count + ' 连抽' }}
             </Button>
           </template>

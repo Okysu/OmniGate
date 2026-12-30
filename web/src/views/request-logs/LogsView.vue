@@ -91,8 +91,8 @@ function freeTier(l: RequestLog): 'own' | 'shared' | null {
   return l.channelTier === 'own' || l.channelTier === 'shared' ? l.channelTier : null
 }
 const TIER_BADGES = {
-  own: { label: '自有渠道', cls: 'border-emerald-500/50 text-emerald-700 dark:text-emerald-400', title: '由该用户自己的渠道提供服务：不计费、不计入套餐额度' },
-  shared: { label: '共享渠道', cls: 'border-sky-500/50 text-sky-700 dark:text-sky-400', title: '由其他用户共享的渠道提供服务：不计费、不计入套餐额度' },
+  own: { label: '自有渠道', cls: '', title: '由该用户自己的渠道提供服务：不计费、不计入套餐额度' },
+  shared: { label: '共享渠道', cls: '', title: '由其他用户共享的渠道提供服务：不计费、不计入套餐额度' },
 } as const
 function tierBadge(l: RequestLog) {
   const t = freeTier(l)
@@ -197,8 +197,8 @@ function statusClass(code: number): string {
   if (code >= 500)
     return 'border-destructive/50 text-destructive'
   if (code >= 400)
-    return 'border-amber-500/50 text-amber-700 dark:text-amber-400'
-  return 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
+    return 'border-warning/50 text-warning'
+  return 'border-transparent px-0 text-muted-foreground'
 }
 
 const choices = computed(() => availableColumns(seeAll.value))
@@ -245,7 +245,7 @@ function toggleColumn(id: ColumnId) {
         <label class="flex items-center gap-2 text-sm">
           <Switch v-model="autoRefresh" aria-label="自动刷新" />
           <span class="flex items-center gap-1">
-            <Radio v-if="autoRefresh" class="size-3.5 animate-pulse text-emerald-600 dark:text-emerald-400" />
+            <Radio v-if="autoRefresh" class="size-3.5 animate-pulse text-success" />
             自动刷新（10 秒）
           </span>
         </label>
@@ -320,7 +320,7 @@ function toggleColumn(id: ColumnId) {
                     <Badge
                       v-if="isRouted(l)"
                       variant="outline"
-                      class="mt-0.5 h-4 max-w-48 border-violet-500/50 px-1 font-sans text-[10px] text-violet-700 dark:text-violet-400"
+                      class="mt-0.5 h-4 max-w-48 border-border px-1 font-sans text-[10px] text-foreground"
                       :title="`请求 ${l.model}，实际由 ${l.servedModel} 提供服务并计价`"
                       data-testid="served-model"
                     >
@@ -350,7 +350,7 @@ function toggleColumn(id: ColumnId) {
                         ×{{ l.attempts }}
                       </Badge>
                       <Badge
-                        v-if="isOutcome(l.affinity)"
+                        v-if="isOutcome(l.affinity) && l.affinity !== 'hit'"
                         variant="outline"
                         class="h-4 shrink-0 px-1 text-[10px]"
                         :class="OUTCOME_CLASSES[l.affinity]"
@@ -392,13 +392,13 @@ function toggleColumn(id: ColumnId) {
                   </TableCell>
                   <TableCell v-if="selected.has('tokens')" class="text-right whitespace-nowrap tabular-nums">
                     <span :title="`不含缓存 ${formatNumber(l.usage.input)} · 缓存读 ${formatNumber(l.usage.cacheRead)} · 缓存写 ${formatNumber(l.usage.cacheWrite)}`">{{ formatNumber(inputTokens(l.usage)) }}</span> / {{ formatNumber(l.usage.output) }}
-                    <Badge v-if="l.usage.estimated && !audioUsageEstimated(l)" variant="outline" class="ml-1 h-4 border-amber-500/50 px-1 text-[10px] text-amber-700 dark:text-amber-400" title="上游未返回用量，Token 数为网关估算">
+                    <Badge v-if="l.usage.estimated && !audioUsageEstimated(l)" variant="outline" class="ml-1 h-4 border-warning/50 px-1 text-[10px] text-warning" title="上游未返回用量，Token 数为网关估算">
                       估
                     </Badge>
                     <Badge
                       v-if="imageCount(l)"
                       variant="outline"
-                      class="ml-1 h-4 border-pink-500/50 px-1 text-[10px] text-pink-700 dark:text-pink-400"
+                      class="ml-1 h-4 border-border px-1 text-[10px] text-foreground"
                       :title="`输出 ${imageCount(l)} 张图片${l.usage.imageInputTokens ? `；图片输入 ${formatNumber(l.usage.imageInputTokens)} tokens` : ''}`"
                       data-testid="image-count"
                     >
@@ -407,7 +407,7 @@ function toggleColumn(id: ColumnId) {
                     <Badge
                       v-if="audioSeconds(l)"
                       variant="outline"
-                      class="ml-1 h-4 border-orange-500/50 px-1 text-[10px] text-orange-700 dark:text-orange-400"
+                      class="ml-1 h-4 px-1 text-[10px]"
                       :title="`输入音频 ${formatAudioSeconds(audioSeconds(l))}（${formatNumber(audioSeconds(l))} 秒）`"
                       data-testid="audio-seconds"
                     >
@@ -416,7 +416,7 @@ function toggleColumn(id: ColumnId) {
                     <Badge
                       v-if="audioUsageEstimated(l)"
                       variant="outline"
-                      class="ml-1 h-4 border-amber-500/50 px-1 text-[10px] text-amber-700 dark:text-amber-400"
+                      class="ml-1 h-4 border-warning/50 px-1 text-[10px] text-warning"
                       :title="USAGE_ESTIMATED_HINT"
                       data-testid="usage-estimated"
                     >
@@ -437,13 +437,13 @@ function toggleColumn(id: ColumnId) {
                       <PriceTierLogBadge v-if="l.priceTier" :above="l.priceTier" class="mr-1" />
                       <Tooltip v-if="logMultiplier(l)">
                         <TooltipTrigger as-child>
-                          <Badge variant="outline" class="mr-1 h-4 cursor-help border-violet-500/50 px-1 text-[10px] text-violet-700 tabular-nums dark:text-violet-400" tabindex="0" data-testid="price-multiplier" @click.stop>
+                          <Badge variant="outline" class="mr-1 h-4 cursor-help border-border px-1 text-[10px] text-foreground tabular-nums" tabindex="0" data-testid="price-multiplier" @click.stop>
                             {{ logMultiplier(l)!.short }}
                           </Badge>
                         </TooltipTrigger>
                         <TooltipContent>{{ logMultiplier(l)!.detail }}</TooltipContent>
                       </Tooltip>
-                      <Badge variant="outline" class="mr-1 h-4 border-sky-500/50 px-1 text-[10px] text-sky-700 dark:text-sky-400">
+                      <Badge variant="outline" class="text-muted-foreground mr-1 h-4 px-1 text-[10px]">
                         套餐
                       </Badge>
                       <span class="text-muted-foreground">{{ money(l.quotaCharge) }}</span>
@@ -452,7 +452,7 @@ function toggleColumn(id: ColumnId) {
                       <PriceTierLogBadge v-if="l.priceTier" :above="l.priceTier" class="mr-1" />
                       <Tooltip v-if="logMultiplier(l)">
                         <TooltipTrigger as-child>
-                          <Badge variant="outline" class="mr-1 h-4 cursor-help border-violet-500/50 px-1 text-[10px] text-violet-700 tabular-nums dark:text-violet-400" tabindex="0" data-testid="price-multiplier" @click.stop>
+                          <Badge variant="outline" class="mr-1 h-4 cursor-help border-border px-1 text-[10px] text-foreground tabular-nums" tabindex="0" data-testid="price-multiplier" @click.stop>
                             {{ logMultiplier(l)!.short }}
                           </Badge>
                         </TooltipTrigger>
@@ -561,7 +561,7 @@ function toggleColumn(id: ColumnId) {
                           输入（不含缓存） {{ formatNumber(l.usage.input) }} · 输出 {{ formatNumber(l.usage.output) }} · 缓存读 {{ formatNumber(l.usage.cacheRead) }} · 缓存写 {{ formatNumber(l.usage.cacheWrite) }}
                           · 推理 {{ l.fallbackPath?.at(-1)?.reasoningReported === false ? '未上报' : formatNumber(l.usage.reasoning) }}
                           <span v-if="!l.usage.reasoning && l.fallbackPath?.at(-1)?.reasoningReported == null" class="text-muted-foreground">（未知）</span>
-                          <span v-if="l.usage.estimated && !audioUsageEstimated(l)" class="text-amber-700 dark:text-amber-400">（估算）</span>
+                          <span v-if="l.usage.estimated && !audioUsageEstimated(l)" class="text-warning">（估算）</span>
                         </dd>
                         <template v-if="isImageRequest(l)">
                           <dt class="text-muted-foreground">
@@ -589,7 +589,7 @@ function toggleColumn(id: ColumnId) {
                           <dt class="text-muted-foreground">
                             用量
                           </dt>
-                          <dd class="text-amber-700 dark:text-amber-400" data-testid="usage-estimated-detail">
+                          <dd class="text-warning" data-testid="usage-estimated-detail">
                             {{ USAGE_ESTIMATED_HINT }}。
                           </dd>
                         </template>
@@ -699,7 +699,7 @@ function toggleColumn(id: ColumnId) {
                               {{ a.entryNode }} → {{ a.executionNode }}
                             </Badge>
                             <span v-if="a.upstreamEffort" class="text-muted-foreground">推理 {{ effortLabel(a.upstreamEffort) }}</span>
-                            <Badge v-if="a.effortRejected" variant="outline" class="text-amber-700 dark:text-amber-400">
+                            <Badge v-if="a.effortRejected" variant="outline" class="text-warning">
                               档位不支持
                             </Badge>
                             <Badge variant="outline" class="tabular-nums" :class="statusClass(a.statusCode)">

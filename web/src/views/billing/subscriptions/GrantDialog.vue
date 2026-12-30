@@ -143,7 +143,7 @@ async function submit() {
           </p>
         </div>
       </form>
-      <DialogFooter class="items-center">
+      <DialogFooter class="sm:items-center">
         <p v-if="formError" class="text-destructive mr-auto text-xs" role="alert">
           {{ formError }}
         </p>

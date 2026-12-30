@@ -16,7 +16,7 @@ defineProps<{
 <template>
   <ScheduleHoverCard :schedule="schedule" :timezone="timezone" :lead="lead">
     <span
-      class="focus-visible:ring-ring/50 relative z-10 inline-flex h-4 shrink-0 cursor-help items-center gap-0.5 rounded-4xl border border-sky-500/50 px-1 text-[10px] leading-none font-normal whitespace-nowrap text-sky-700 outline-none focus-visible:ring-3 data-[state=open]:bg-sky-500/10 dark:text-sky-400"
+      class="focus-visible:ring-ring/50 relative z-10 inline-flex h-4 shrink-0 cursor-help items-center gap-0.5 rounded-4xl border border-action/50 px-1 text-[10px] leading-none font-normal whitespace-nowrap text-action outline-none focus-visible:ring-3 data-[state=open]:bg-action/10"
       data-testid="schedule-badge"
       v-bind="$attrs"
     >

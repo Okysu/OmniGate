@@ -3,7 +3,7 @@ import type { Plan, PlanScope, PlanStatus, PlanSummary } from '@/lib/types'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { watchDebounced } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
-import { Archive, ArchiveRestore, MoreHorizontal, Package, Pencil, Plus, RefreshCw, Search, Users, X } from '@lucide/vue'
+import { Archive, ArchiveRestore, MoreHorizontal, Package, Pencil, Plus, RefreshCw, Users } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import DataPagination from '@/components/DataPagination.vue'
@@ -14,8 +14,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterSelect from '@/components/filters/FilterSelect.vue'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -224,47 +224,15 @@ async function applyStatus() {
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <div class="flex flex-wrap items-center gap-2">
-          <InputGroup class="w-full sm:max-w-sm sm:min-w-52 sm:flex-1">
-            <InputGroupAddon><Search /></InputGroupAddon>
-            <InputGroupInput v-model="search" type="search" placeholder="搜索套餐名称、分组或描述" aria-label="搜索套餐" />
-          </InputGroup>
-          <Select :model-value="groupSelection" @update:model-value="v => changeGroup(String(v))">
-            <SelectTrigger class="min-w-28 flex-1 sm:w-44 sm:flex-none" aria-label="按分组筛选">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem :value="ALL">
-                全部分组
-              </SelectItem>
-              <SelectItem v-for="g in groups" :key="g.name" :value="g.name ? 'g:' + g.name : 'ungrouped'">
-                {{ g.name || '未分组' }} <span class="text-muted-foreground text-xs tabular-nums">{{ g.count }}</span>
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <Select :model-value="status" @update:model-value="(v) => setQuery({ status: String(v), page: undefined })">
-            <SelectTrigger class="w-28 sm:w-32" aria-label="按状态过滤">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem :value="ALL">
-                全部状态
-              </SelectItem>
-              <SelectItem value="active">
-                上架中
-              </SelectItem>
-              <SelectItem value="archived">
-                已下架
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <Button v-if="filtered" variant="ghost" size="sm" @click="resetFilters()">
-            <X />清除筛选
-          </Button>
-          <Button variant="ghost" size="icon-sm" class="ml-auto" aria-label="刷新" :disabled="loading" @click="load">
-            <RefreshCw :class="loading ? 'animate-spin' : ''" />
-          </Button>
-        </div>
+        <FilterBar v-model:search="search" placeholder="搜索名称、分组或描述" :active="filtered" @clear="resetFilters()">
+          <FilterSelect label="分组" :none="ALL" :model-value="groupSelection" :options="groups.map(g => ({ value: g.name ? 'g:' + g.name : 'ungrouped', label: g.name || '未分组', hint: String(g.count) }))" @update:model-value="v => changeGroup(String(v))" />
+          <FilterSelect label="状态" :none="ALL" :model-value="status" :options="[{ value: 'active', label: '上架中' }, { value: 'archived', label: '已下架' }]" @update:model-value="v => setQuery({ status: String(v), page: undefined })" />
+          <template #end>
+            <Button variant="ghost" size="icon-sm" aria-label="刷新" :disabled="loading" @click="load">
+              <RefreshCw :class="loading ? 'animate-spin' : ''" />
+            </Button>
+          </template>
+        </FilterBar>
 
         <ErrorState v-if="loadError" :error="loadError" @retry="load" />
         <div v-else-if="loading && plans.length === 0" class="space-y-2">
@@ -353,7 +321,7 @@ async function applyStatus() {
                   {{ p.stackable ? '可叠加' : '续期' }}
                 </TableCell>
                 <TableCell>
-                  <Badge :variant="p.status === 'active' ? 'default' : 'secondary'">
+                  <Badge variant="outline" :class="p.status === 'active' ? 'border-success/40 text-success' : 'text-muted-foreground'">
                     {{ PLAN_STATUS_LABELS[p.status] ?? p.status }}
                   </Badge>
                 </TableCell>

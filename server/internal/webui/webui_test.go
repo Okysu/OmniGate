@@ -3,6 +3,7 @@ package webui
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"io"
@@ -64,7 +65,7 @@ func do(h http.Handler, method, target string, hdr ...string) *httptest.Response
 }
 
 func TestFallbackRules(t *testing.T) {
-	h := newHandler(testFS(t), SourceEmbedded, http.HandlerFunc(apiNotFound))
+	h := newHandler(testFS(t), SourceEmbedded, Options{NotFound: http.HandlerFunc(apiNotFound)})
 	cases := []struct {
 		method, path string
 		status       int
@@ -142,7 +143,7 @@ func TestFallbackRules(t *testing.T) {
 }
 
 func TestHeaders(t *testing.T) {
-	h := newHandler(testFS(t), SourceEmbedded, nil)
+	h := newHandler(testFS(t), SourceEmbedded, Options{})
 
 	t.Run("hashed assets are immutable", func(t *testing.T) {
 		rec := do(h, "GET", "/assets/index-def456.css")
@@ -244,7 +245,7 @@ func TestHeaders(t *testing.T) {
 }
 
 func TestPlaceholder(t *testing.T) {
-	h := newHandler(fstest.MapFS{".gitkeep": {}}, SourcePlaceholder, nil)
+	h := newHandler(fstest.MapFS{".gitkeep": {}}, SourcePlaceholder, Options{})
 	for _, p := range []string{"/", "/console/channels"} {
 		rec := do(h, "GET", p)
 		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "前端未构建") {
@@ -315,5 +316,24 @@ func TestAcceptsEncoding(t *testing.T) {
 		if got := acceptsEncoding(req, c.token); got != c.want {
 			t.Errorf("acceptsEncoding(%q, %q) = %v", c.header, c.token, got)
 		}
+	}
+}
+
+func TestSiteNameInTitle(t *testing.T) {
+	name := "My <Gate>"
+	files := testFS(t)
+	files["index.html"].Data = []byte(strings.Replace(indexHTML, "<head>", "<head><title>OmniGate</title>", 1))
+	h := newHandler(files, SourceEmbedded, Options{SiteName: func(context.Context) string { return name }})
+	first := do(h, http.MethodGet, "/console")
+	if !strings.Contains(first.Body.String(), "<title>My &lt;Gate&gt;</title>") {
+		t.Fatalf("title not replaced or not escaped: %s", first.Body.String())
+	}
+	etag := first.Header().Get("ETag")
+	if got := do(h, http.MethodGet, "/", "If-None-Match", etag); got.Code != http.StatusNotModified {
+		t.Fatalf("unchanged name: status %d", got.Code)
+	}
+	name = "Renamed"
+	if got := do(h, http.MethodGet, "/", "If-None-Match", etag); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "<title>Renamed</title>") {
+		t.Fatalf("renamed site: status %d body %s", got.Code, got.Body.String())
 	}
 }

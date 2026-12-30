@@ -11,15 +11,15 @@ const props = withDefaults(defineProps<{ capabilities: ModelCapabilities, size?:
 
 const ICONS: Record<ModelCapability, Component> = { vision: Eye, tools: Wrench, reasoning: Brain, embedding: Binary, rerank: ListOrdered, imageGeneration: ImagePlus, audioInput: Mic, audioOutput: Volume2, completions: TextCursorInput }
 const COLORS: Record<ModelCapability, string> = {
-  vision: 'text-sky-700 bg-sky-500/10 dark:text-sky-300',
-  tools: 'text-amber-700 bg-amber-500/10 dark:text-amber-300',
-  reasoning: 'text-violet-700 bg-violet-500/10 dark:text-violet-300',
-  rerank: 'text-indigo-700 bg-indigo-500/10 dark:text-indigo-300',
-  embedding: 'text-teal-700 bg-teal-500/10 dark:text-teal-300',
-  imageGeneration: 'text-pink-700 bg-pink-500/10 dark:text-pink-300',
-  audioInput: 'text-orange-700 bg-orange-500/10 dark:text-orange-300',
-  audioOutput: 'text-cyan-700 bg-cyan-500/10 dark:text-cyan-300',
-  completions: 'text-lime-700 bg-lime-500/10 dark:text-lime-300',
+  vision: 'text-foreground bg-muted',
+  tools: 'text-foreground bg-muted',
+  reasoning: 'text-foreground bg-muted',
+  rerank: 'text-foreground bg-muted',
+  embedding: 'text-foreground bg-muted',
+  imageGeneration: 'text-foreground bg-muted',
+  audioInput: 'text-foreground bg-muted',
+  audioOutput: 'text-foreground bg-muted',
+  completions: 'text-foreground bg-muted',
 }
 const active = computed(() => CAPABILITIES.filter(c => props.capabilities[c.key]))
 </script>

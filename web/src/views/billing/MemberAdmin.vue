@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterSelect from '@/components/filters/FilterSelect.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import PageHeader from '@/components/PageHeader.vue'
 import SettingGroup from '@/components/settings/SettingGroup.vue'
@@ -173,22 +175,9 @@ onMounted(() => run('load'))
       <SectionTabs v-model="tab" :sections="sections" label="成长体系设置" :inert="busy">
         <template #members>
           <SettingGroup :title="ready ? '会员预览' : '会员列表'" :description="'共 ' + shown.length + ' 个账号，' + shown.filter(m => m.state.level > 0).length + ' 人已获得会员等级。'">
-            <div class="flex flex-wrap gap-2 px-4 py-3">
-              <Input v-model="search" class="min-w-36 flex-1" placeholder="搜索会员名称或用户 ID" aria-label="搜索会员" />
-              <Select v-model="rank">
-                <SelectTrigger class="w-40" aria-label="筛选会员等级">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">
-                    全部等级
-                  </SelectItem>
-                  <SelectItem v-for="(l, i) in config.levels" :key="i" :value="String(i)">
-                    Lv.{{ i }} {{ l.name }} ({{ shown.filter(m => m.state.level === i).length }})
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            <FilterBar v-model:search="search" class="px-6 py-4" placeholder="搜索会员名称或用户 ID" :active="rank !== 'all'" @clear="rank = 'all'">
+              <FilterSelect v-model="rank" label="等级" none="all" :options="config.levels.map((l, i) => ({ value: String(i), label: `Lv.${i} ${l.name}`, hint: String(shown.filter(m => m.state.level === i).length) }))" />
+            </FilterBar>
             <Table class="tabular-nums">
               <TableHeader>
                 <TableRow>
@@ -236,7 +225,7 @@ onMounted(() => run('load'))
                 </TableRow>
               </TableBody>
             </Table>
-            <DataPagination v-model:page="page" class="px-4 py-3" :page-size="size" :total="filtered.length" />
+            <DataPagination v-model:page="page" class="px-6 py-3" :page-size="size" :total="filtered.length" />
           </SettingGroup>
         </template>
         <template #levels>
@@ -270,7 +259,7 @@ onMounted(() => run('load'))
         </template>
         <template #rates>
           <SettingGroup v-if="level" title="套餐折扣" description="按分组填写实付百分比，95 表示原价的 95%。活动价更低时优先使用活动价。">
-            <div class="flex flex-wrap justify-between gap-2 px-4 py-3">
+            <div class="flex flex-wrap justify-between gap-2 px-6 py-4">
               <Select :model-value="String(active)" @update:model-value="active = Number($event)">
                 <SelectTrigger aria-label="选择会员等级">
                   <SelectValue />
@@ -320,39 +309,10 @@ onMounted(() => run('load'))
         </template>
         <template #sources>
           <SettingGroup title="充值来源" description="默认只显示已计入成长的记录。补偿、奖励和迁移余额请勿计入。">
-            <div class="flex flex-wrap gap-2 px-4 py-3">
-              <Input v-model="query" class="min-w-36 flex-1" placeholder="搜索用户、备注或 ID" aria-label="搜索充值来源" />
-              <Select v-model="kind">
-                <SelectTrigger aria-label="来源类型">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">
-                    全部来源
-                  </SelectItem>
-                  <SelectItem v-for="(label, key) in kinds" :key="key" :value="String(key)">
-                    {{ label }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-              <Select v-model="status">
-                <SelectTrigger aria-label="计入状态">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="included">
-                    已计入
-                  </SelectItem><SelectItem value="pending">
-                    未计入
-                  </SelectItem>
-                  <SelectItem value="selected">
-                    本次选择
-                  </SelectItem><SelectItem value="all">
-                    全部状态
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            <FilterBar v-model:search="query" class="px-6 py-4" placeholder="搜索用户、备注或 ID" :active="kind !== 'all' || status !== 'included'" @clear="kind = 'all'; status = 'included'">
+              <FilterSelect v-model="kind" label="来源" none="all" :options="Object.entries(kinds).map(([value, label]) => ({ value, label }))" />
+              <FilterSelect v-model="status" label="计入状态" required :options="[{ value: 'included', label: '已计入' }, { value: 'pending', label: '未计入' }, { value: 'selected', label: '本次选择' }, { value: 'all', label: '全部状态' }]" />
+            </FilterBar>
             <Table class="tabular-nums">
               <TableHeader>
                 <TableRow>
@@ -397,7 +357,7 @@ onMounted(() => run('load'))
                 </TableRow>
               </TableBody>
             </Table>
-            <DataPagination v-model:page="page" class="px-4 py-3" :page-size="size" :total="filteredSources.length" />
+            <DataPagination v-model:page="page" class="px-6 py-3" :page-size="size" :total="filteredSources.length" />
             <SettingRow label="本次新增" description="余额码按面额，套餐码按单次实收。选中的批次会计入历史和未来兑换。">
               <span class="text-sm">{{ Object.keys(data.batches).length }} 个批次 · {{ data.manual.length }} 笔人工充值</span>
             </SettingRow>

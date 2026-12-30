@@ -2,30 +2,25 @@
 import type { NormalizedLimits } from '@/lib/limits'
 import type { QuotaOverflow, StatsSummary, Wallet as WalletInfo } from '@/lib/types'
 import { computed, onMounted, ref } from 'vue'
-import { Activity, ArrowRight, Boxes, CircleCheck, Coins, KeyRound, ScrollText, Timer, Wallet } from '@lucide/vue'
+import { ArrowRight, KeyRound } from '@lucide/vue'
 import WorkspacePanel from '@/components/WorkspacePanel.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import AccountSummaryCard from '@/components/quota/AccountSummaryCard.vue'
 import AlertsSummaryCard from '@/components/notifications/AlertsSummaryCard.vue'
+import StatStrip from '@/components/StatStrip.vue'
 import StatTile from '@/components/StatTile.vue'
-import UserAvatar from '@/components/UserAvatar.vue'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
 import { useCurrency } from '@/composables/useCurrency'
 import { useMySubscriptions } from '@/composables/useMySubscriptions'
 import { errorMessage } from '@/lib/api'
 import { billingApi, logsApi } from '@/lib/endpoints'
-import { formatCompact, formatDateTime, formatMs, formatNumber, formatPercent, ROLE_LABELS } from '@/lib/format'
+import { formatCompact, formatMs, formatNumber, formatPercent } from '@/lib/format'
 import { normalizeBillingLimits } from '@/lib/limits'
 import { isQuotaOverflow } from '@/lib/quota'
 import { presetRange } from '@/lib/timeRange'
 import { useAuthStore } from '@/stores/auth'
-import { useSystemStore } from '@/stores/system'
 
 const auth = useAuthStore()
-const system = useSystemStore()
 const { money } = useCurrency()
 
 const canStats = computed(() => auth.can('stats.own'))
@@ -74,7 +69,6 @@ async function loadPlanUsage() {
 const activeSubs = computed(() => subscriptions.value?.filter(s => s.status === 'active') ?? null)
 
 onMounted(() => {
-  void system.ensureLoaded()
   if (canStats.value)
     void loadStats()
   if (canBilling.value) {
@@ -84,8 +78,6 @@ onMounted(() => {
 })
 
 const totals = computed(() => stats.value?.totals ?? null)
-
-const REGISTRATION_LABELS = { open: '开放注册', restricted: '受限注册（名单）', closed: '关闭注册' } as const
 
 const greeting = computed(() => {
   const h = new Date().getHours()
@@ -97,55 +89,39 @@ const greeting = computed(() => {
     return '下午好'
   return '晚上好'
 })
-
-const quickLinks = computed(() => [
-  { to: '/console/plaza', title: '模型广场', desc: '查看实时模型与定价', icon: Boxes, show: true },
-  { to: '/console/keys', title: 'API Keys', desc: '创建与管理访问密钥', icon: KeyRound, show: auth.can('keys.own') },
-  { to: '/console/logs', title: '请求日志', desc: '追溯耗时与 Token 明细', icon: ScrollText, show: canStats.value },
-  { to: '/console/billing', title: '钱包与订阅', desc: '余额充值与套餐额度', icon: Wallet, show: canBilling.value },
-].filter(item => item.show))
 </script>
 
 <template>
-  <div class="space-y-7">
-    <PageHeader :title="`${greeting}，${auth.user?.displayName ?? ''}`" description="OmniGate 控制台概览" />
+  <div class="space-y-8">
+    <PageHeader :title="`${greeting}，${auth.user?.displayName ?? ''}`">
+      <template v-if="auth.can('keys.own')" #actions>
+        <Button variant="outline" size="sm" as-child>
+          <RouterLink to="/console/plaza">
+            查看可用模型
+          </RouterLink>
+        </Button>
+        <Button size="sm" as-child>
+          <RouterLink to="/console/keys">
+            <KeyRound />
+            管理 API Key
+          </RouterLink>
+        </Button>
+      </template>
+    </PageHeader>
 
     <WorkspacePanel />
-
-    <!-- Quick command strip -->
-    <nav v-if="quickLinks.length" class="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="快捷入口">
-      <RouterLink
-        v-for="item in quickLinks"
-        :key="item.to"
-        :to="item.to"
-        class="m-card-lift surface-card-highlight group bg-card border-border flex items-center gap-3.5 rounded-xl border p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <span class="bg-muted border-border text-foreground group-hover:border-action/35 group-hover:bg-action/10 group-hover:text-action flex size-9 shrink-0 items-center justify-center rounded-lg border transition-colors">
-          <component :is="item.icon" class="size-4" aria-hidden="true" />
-        </span>
-        <div class="min-w-0 flex-1">
-          <p class="truncate text-sm font-medium">
-            {{ item.title }}
-          </p>
-          <p class="text-muted-foreground truncate text-xs">
-            {{ item.desc }}
-          </p>
-        </div>
-        <ArrowRight class="m-arrow text-muted-foreground/70 hidden size-4 shrink-0 sm:block" aria-hidden="true" />
-      </RouterLink>
-    </nav>
 
     <AccountSummaryCard v-if="canBilling" :wallet="wallet" :wallet-error="walletError" :subscriptions="activeSubs" :limits="limits" :overflow="overflow" />
 
     <section v-if="canStats" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-[15px] font-semibold tracking-tight">
-          近 24 小时{{ auth.can('stats.all') ? '（全部用户）' : '' }}
+        <h2 class="text-base font-semibold">
+          近 24 小时{{ auth.can('stats.all') ? ' · 全部用户' : '' }}
         </h2>
         <Button variant="ghost" size="sm" as-child>
           <RouterLink to="/console/stats?range=24h">
             查看统计
-            <ArrowRight class="m-arrow" />
+            <ArrowRight />
           </RouterLink>
         </Button>
       </div>
@@ -155,131 +131,20 @@ const quickLinks = computed(() => [
           重试
         </Button>
       </p>
-      <div v-if="!statsError" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <template v-if="canStats">
-          <StatTile label="请求数" :icon="Activity" :value="formatNumber(totals?.requests)" :hint="totals ? `4xx 拒绝 ${formatNumber(totals.rejected ?? 0)} · 5xx 失败 ${formatNumber(totals.errors)}` : undefined" :loading="statsLoading && !totals" />
-          <StatTile label="服务失败率" hint="仅统计 5xx，占全部请求的比例" :icon="CircleCheck" :value="totals && totals.requests > 0 ? formatPercent(totals.errors / totals.requests) : '—'" :loading="statsLoading && !totals" />
-          <StatTile label="P95 延迟" :icon="Timer" :value="formatMs(totals?.latencyP95Ms)" :loading="statsLoading && !totals" />
-          <StatTile
-            label="Tokens 入 / 出"
-            :icon="Coins"
-            :value="totals ? `${formatCompact(totals.inputTokens)} / ${formatCompact(totals.outputTokens)}` : '—'"
-            :hint="totals ? `收费 ${money(totals.charge)}` : undefined"
-            :loading="statsLoading && !totals"
-          />
-        </template>
-      </div>
+      <StatStrip v-else columns="grid-cols-2 lg:grid-cols-4">
+        <StatTile label="请求数" :value="formatNumber(totals?.requests)" :hint="totals ? `4xx 拒绝 ${formatNumber(totals.rejected ?? 0)} · 5xx 失败 ${formatNumber(totals.errors)}` : undefined" :loading="statsLoading && !totals" />
+        <StatTile label="服务失败率" hint="只算 5xx" :value="totals && totals.requests > 0 ? formatPercent(totals.errors / totals.requests) : '—'" :loading="statsLoading && !totals" />
+        <StatTile label="P95 延迟" :value="formatMs(totals?.latencyP95Ms)" hint="95% 的请求快于此" :loading="statsLoading && !totals" />
+        <StatTile
+          label="Tokens 入 / 出"
+          :value="totals ? `${formatCompact(totals.inputTokens)} / ${formatCompact(totals.outputTokens)}` : '—'"
+          :hint="totals ? `费用 ${money(totals.charge)}` : undefined"
+          :loading="statsLoading && !totals"
+        />
+      </StatStrip>
     </section>
 
     <!-- Hidden for users who manage no channels. -->
     <AlertsSummaryCard :expect-channels="auth.can('channels.manage')" />
-
-    <div class="grid gap-4 md:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle>当前账号</CardTitle>
-        </CardHeader>
-        <CardContent v-if="auth.user" class="space-y-4">
-          <div class="flex items-center gap-3">
-            <UserAvatar :name="auth.user.displayName" :src="auth.user.avatarUrl" size="lg" />
-            <div class="min-w-0">
-              <p class="truncate font-medium">
-                {{ auth.user.displayName }}
-              </p>
-              <p class="text-muted-foreground truncate text-sm">
-                {{ auth.user.email ?? '未设置邮箱' }}
-              </p>
-            </div>
-            <Badge variant="secondary" class="ml-auto">
-              {{ ROLE_LABELS[auth.user.role] }}
-            </Badge>
-          </div>
-          <dl class="divide-border/60 divide-y text-sm">
-            <div class="flex items-center justify-between gap-4 py-2">
-              <dt class="text-muted-foreground">
-                上次登录
-              </dt>
-              <dd class="tabular-nums">
-                {{ formatDateTime(auth.user.lastLoginAt) }}
-              </dd>
-            </div>
-            <div class="flex items-center justify-between gap-4 py-2">
-              <dt class="text-muted-foreground">
-                注册时间
-              </dt>
-              <dd class="tabular-nums">
-                {{ formatDateTime(auth.user.createdAt) }}
-              </dd>
-            </div>
-            <div class="flex items-center justify-between gap-4 py-2">
-              <dt class="text-muted-foreground">
-                权限数量
-              </dt>
-              <dd class="font-mono tabular-nums">
-                {{ auth.permissions.length }}
-              </dd>
-            </div>
-          </dl>
-          <Button variant="outline" size="sm" as-child>
-            <RouterLink to="/console/settings/profile">
-              个人设置
-            </RouterLink>
-          </Button>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>系统信息</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <dl v-if="system.info" class="divide-border/60 divide-y text-sm">
-            <div class="flex items-center justify-between gap-4 py-2">
-              <dt class="text-muted-foreground">
-                名称
-              </dt>
-              <dd class="font-medium">
-                {{ system.info.name }}
-              </dd>
-            </div>
-            <div class="flex items-center justify-between gap-4 py-2">
-              <dt class="text-muted-foreground">
-                版本
-              </dt>
-              <dd class="font-mono">
-                {{ system.info.version }}
-              </dd>
-            </div>
-            <div class="flex items-center justify-between gap-4 py-2">
-              <dt class="text-muted-foreground">
-                计费货币
-              </dt>
-              <dd>
-                {{ system.info.currency.code }}（{{ system.info.currency.symbol }}）
-              </dd>
-            </div>
-            <div class="flex items-center justify-between gap-4 py-2">
-              <dt class="text-muted-foreground">
-                注册模式
-              </dt>
-              <dd>{{ REGISTRATION_LABELS[system.info.registrationMode] ?? system.info.registrationMode }}</dd>
-            </div>
-          </dl>
-          <div v-else-if="system.status === 'error'" class="space-y-2 text-sm">
-            <p class="text-destructive">
-              无法获取系统信息{{ system.error ? `：${system.error.message}` : '' }}
-            </p>
-            <Button variant="outline" size="sm" @click="system.load()">
-              重试
-            </Button>
-          </div>
-          <div v-else class="space-y-2">
-            <Skeleton class="h-4 w-2/3" />
-            <Skeleton class="h-4 w-1/2" />
-            <Skeleton class="h-4 w-3/5" />
-          </div>
-        </CardContent>
-      </Card>
-    </div>
   </div>
 </template>

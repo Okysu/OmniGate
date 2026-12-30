@@ -61,8 +61,8 @@ export function multiplierTone(m: string | null | undefined): MultiplierTone {
 
 /** Badge classes per tone (light / dark). */
 export const MULTIPLIER_TONE_CLASSES: Record<MultiplierTone, string> = {
-  discount: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
-  markup: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
+  discount: 'border-success/40 text-success',
+  markup: 'border-warning/50 text-warning',
   list: 'text-muted-foreground',
 }
 

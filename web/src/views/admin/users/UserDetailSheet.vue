@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { AdminUserDetail, GroupRef, Plan, Role, Subscription, User } from '@/lib/types'
 import { computed, ref, watch } from 'vue'
-import { Ban, Cable, CalendarClock, Coins, ExternalLink, Hash, KeyRound, LogOut, Plus, RefreshCw, ShieldCheck, Sigma, UsersRound, Wallet } from '@lucide/vue'
+import { Ban, CalendarClock, ExternalLink, KeyRound, LogOut, Plus, RefreshCw, ShieldCheck, UsersRound, Wallet } from '@lucide/vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import Disclosure from '@/components/Disclosure.vue'
 import { toast } from 'vue-sonner'
@@ -11,6 +11,7 @@ import CopyButton from '@/components/CopyButton.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import RuleUsageItem from '@/components/quota/RuleUsageItem.vue'
 import SubscriptionStatusBadge from '@/components/quota/SubscriptionStatusBadge.vue'
+import StatStrip from '@/components/StatStrip.vue'
 import StatTile from '@/components/StatTile.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { Badge } from '@/components/ui/badge'
@@ -344,12 +345,12 @@ function onGranted(s: Subscription, renewed: boolean) {
             <h3 id="ud-usage" class="text-sm font-semibold">
               近 30 天
             </h3>
-            <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <StatTile label="请求数" :value="formatNumber(detail.usage30d.requests)" :icon="Hash" />
-              <StatTile label="钱包扣费" :value="money(detail.usage30d.charge)" :icon="Coins" />
-              <StatTile label="Tokens" :value="formatCompact(detail.usage30d.tokens)" :title="formatNumber(detail.usage30d.tokens)" :icon="Sigma" />
-              <StatTile label="自有渠道" :value="formatNumber(detail.channels.own)" :icon="Cable" hint="该用户自己创建的渠道" />
-            </div>
+            <StatStrip columns="grid-cols-2 md:grid-cols-4">
+              <StatTile label="请求数" :value="formatNumber(detail.usage30d.requests)" />
+              <StatTile label="钱包扣费" :value="money(detail.usage30d.charge)" />
+              <StatTile label="Tokens" :value="formatCompact(detail.usage30d.tokens)" :title="formatNumber(detail.usage30d.tokens)" />
+              <StatTile label="自有渠道" :value="formatNumber(detail.channels.own)" hint="该用户自己创建的渠道" />
+            </StatStrip>
           </section>
 
           <div class="grid gap-6 lg:grid-cols-2">
@@ -478,7 +479,7 @@ function onGranted(s: Subscription, renewed: boolean) {
                     {{ formatDateTime(s.startsAt) }} 至 {{ formatDateTime(s.endsAt) }}
                   </span>
                 </div>
-                <div v-if="s.status === 'active' && s.rules.length" class="grid gap-2 sm:grid-cols-2">
+                <div v-if="s.status === 'active' && s.rules.length" class="grid gap-x-6 gap-y-3 sm:grid-cols-2">
                   <RuleUsageItem v-for="r in s.rules" :key="r.id" :rule="r" compact live />
                 </div>
               </li>
@@ -532,7 +533,7 @@ function onGranted(s: Subscription, renewed: boolean) {
                       </p>
                     </TableCell>
                     <TableCell class="px-3 whitespace-normal">
-                      <Badge variant="outline" :class="k.status === 'enabled' ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'">
+                      <Badge variant="outline" :class="k.status === 'enabled' ? 'border-success/40 text-success' : 'text-muted-foreground'">
                         {{ k.status === 'enabled' ? '启用' : '已禁用' }}
                       </Badge>
                     </TableCell>

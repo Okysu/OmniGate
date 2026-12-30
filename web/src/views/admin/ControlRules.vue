@@ -32,7 +32,7 @@ const ACTION_HINTS: Record<ControlRule['action'], string> = {
 }
 const ACTION_CLASSES: Record<ControlRule['action'], string> = {
   audit: 'text-muted-foreground',
-  block: 'border-amber-500/40 text-amber-700 dark:text-amber-400',
+  block: 'border-warning/40 text-warning',
   notify: 'border-action/30 bg-action/10 text-action',
   ban: 'border-destructive/40 text-destructive',
   review_ban: 'border-destructive/40 text-destructive',

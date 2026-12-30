@@ -61,8 +61,8 @@ async function save() {
               <Plus />
               添加奖项
             </Button>
-            <Progress :model-value="Math.min(100, sum ?? 0)" aria-label="概率合计" class="h-1.5 flex-1" :class="sum === 100 ? '*:data-[slot=progress-indicator]:bg-action' : '*:data-[slot=progress-indicator]:bg-amber-500'" />
-            <span class="text-sm tabular-nums" :class="sum === 100 ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-400'">合计 {{ sum }}%</span>
+            <Progress :model-value="Math.min(100, sum ?? 0)" aria-label="概率合计" class="h-1.5 flex-1" :class="sum === 100 ? '*:data-[slot=progress-indicator]:bg-action' : '*:data-[slot=progress-indicator]:bg-warning'" />
+            <span class="text-sm tabular-nums" :class="sum === 100 ? 'text-muted-foreground' : 'text-warning'">合计 {{ sum }}%</span>
           </div>
         </div>
       </SettingRow>

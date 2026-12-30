@@ -57,25 +57,25 @@ function setPrior(value: unknown) {
         </div>
       </div>
       <svg v-if="choices.length === 2" viewBox="0 0 200 22" preserveAspectRatio="none" aria-hidden="true" class="-my-2 h-6 w-full" fill="none" stroke-width="1.5">
-        <path d="M100 0 V4 Q100 11 93 11 H57 Q50 11 50 18 V22" vector-effect="non-scaling-stroke" :class="result.advanced ? 'stroke-border' : 'stroke-emerald-600'" />
-        <path d="M100 0 V4 Q100 11 107 11 H143 Q150 11 150 18 V22" vector-effect="non-scaling-stroke" :class="result.advanced ? 'stroke-emerald-600' : 'stroke-border'" />
+        <path d="M100 0 V4 Q100 11 93 11 H57 Q50 11 50 18 V22" vector-effect="non-scaling-stroke" :class="result.advanced ? 'stroke-border' : 'stroke-success'" />
+        <path d="M100 0 V4 Q100 11 107 11 H143 Q150 11 150 18 V22" vector-effect="non-scaling-stroke" :class="result.advanced ? 'stroke-success' : 'stroke-border'" />
       </svg>
-      <ArrowDown v-else class="size-4 text-emerald-600" />
+      <ArrowDown v-else class="size-4 text-success" />
       <div class="grid w-full gap-2" :class="choices.length === 2 ? 'grid-cols-2' : 'grid-cols-1'">
         <div
           v-for="(choice, i) in choices" :key="i" class="bg-background min-w-0 rounded-lg border px-3 py-2.5 shadow-xs"
-          :class="Number(result.advanced) === i && 'border-emerald-600/60 ring-1 ring-emerald-600/15'"
+          :class="Number(result.advanced) === i && 'border-success/60 ring-1 ring-success/15'"
         >
           <div class="text-muted-foreground flex items-center justify-between text-xs">
             {{ choice.title }}
-            <Check v-if="Number(result.advanced) === i" class="size-3.5 text-emerald-600" />
+            <Check v-if="Number(result.advanced) === i" class="size-3.5 text-success" />
           </div>
           <div class="mt-1 font-mono text-[13px] font-medium break-all">
             {{ choice.model || '待选择' }}
           </div>
         </div>
       </div>
-      <div aria-live="polite" class="mt-1 text-center text-xs font-medium text-emerald-700 dark:text-emerald-400">
+      <div aria-live="polite" class="mt-1 text-center text-xs font-medium text-success">
         {{ result.reason }} · {{ result.advanced ? '进阶' : '首选' }}模型
       </div>
     </div>
@@ -107,7 +107,7 @@ function setPrior(value: unknown) {
           </FieldLabel>
         </Field>
       </div>
-      <Alert v-if="cold" class="border-amber-500/30 bg-amber-500/5 text-amber-700 dark:text-amber-400">
+      <Alert v-if="cold" class="border-warning/30 bg-warning/5 text-warning">
         <TriangleAlert />
         <AlertDescription class="text-xs leading-relaxed text-inherit">
           本轮将切换模型，历史上下文可能按非缓存输入重新计费。

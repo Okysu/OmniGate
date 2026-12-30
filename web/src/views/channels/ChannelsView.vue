@@ -2,7 +2,7 @@
 import type { Channel, ChannelScope, ChannelType, ChannelView, EnabledStatus, HealthState } from '@/lib/types'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Cable, Eye, Loader2, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Trash2, Zap } from '@lucide/vue'
+import { Cable, Eye, Loader2, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2, Zap } from '@lucide/vue'
 import { useDocumentVisibility, useIntervalFn, watchDebounced } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -15,9 +15,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterSelect from '@/components/filters/FilterSelect.vue'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -268,13 +268,13 @@ async function confirmDelete() {
 }
 
 const HEALTH_CLASSES: Record<HealthState, string> = {
-  healthy: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
-  degraded: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
+  healthy: 'border-transparent px-0',
+  degraded: 'border-warning/50 text-warning',
   open: 'border-destructive/50 text-destructive',
 }
 const HEALTH_DOT: Record<HealthState, string> = {
-  healthy: 'bg-emerald-500',
-  degraded: 'bg-amber-500',
+  healthy: 'bg-success',
+  degraded: 'bg-warning',
   open: 'bg-destructive',
 }
 </script>
@@ -310,56 +310,11 @@ const HEALTH_DOT: Record<HealthState, string> = {
       <TabsContent value="all" class="pt-2">
         <Card>
           <CardContent class="space-y-4">
-            <div class="flex flex-col gap-2 lg:flex-row lg:items-center">
-              <div class="relative w-full lg:max-w-xs">
-                <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-                <Input v-model="search" placeholder="搜索名称或模型" class="pl-8" aria-label="搜索渠道" />
-              </div>
-              <div class="grid grid-cols-3 gap-2 lg:flex">
-                <Select :model-value="typeFilter" @update:model-value="(v) => setQuery({ type: String(v), page: undefined })">
-                  <SelectTrigger class="w-full lg:w-36" aria-label="按类型过滤">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem :value="ALL">
-                      全部类型
-                    </SelectItem>
-                    <SelectItem v-for="(label, t) in CHANNEL_TYPE_LABELS" :key="t" :value="t">
-                      {{ label }}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-                <Select :model-value="scopeFilter" @update:model-value="(v) => setQuery({ scope: String(v), page: undefined })">
-                  <SelectTrigger class="w-full lg:w-32" aria-label="按范围过滤">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem :value="ALL">
-                      全部范围
-                    </SelectItem>
-                    <SelectItem v-for="(label, s) in SCOPE_LABELS" :key="s" :value="s">
-                      {{ label }}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-                <Select :model-value="statusFilter" @update:model-value="(v) => setQuery({ status: String(v), page: undefined })">
-                  <SelectTrigger class="w-full lg:w-32" aria-label="按状态过滤">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem :value="ALL">
-                      全部状态
-                    </SelectItem>
-                    <SelectItem value="enabled">
-                      已启用
-                    </SelectItem>
-                    <SelectItem value="disabled">
-                      已停用
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+            <FilterBar v-model:search="search" placeholder="搜索名称或模型" :active="typeFilter !== ALL || scopeFilter !== ALL || statusFilter !== ALL" @clear="setQuery({ type: undefined, scope: undefined, status: undefined, q: undefined, page: undefined })">
+              <FilterSelect label="类型" :none="ALL" :model-value="typeFilter" :options="Object.entries(CHANNEL_TYPE_LABELS).map(([value, label]) => ({ value, label }))" @update:model-value="v => setQuery({ type: String(v), page: undefined })" />
+              <FilterSelect label="范围" :none="ALL" :model-value="scopeFilter" :options="Object.entries(SCOPE_LABELS).map(([value, label]) => ({ value, label }))" @update:model-value="v => setQuery({ scope: String(v), page: undefined })" />
+              <FilterSelect label="状态" :none="ALL" :model-value="statusFilter" :options="[{ value: 'enabled', label: '已启用' }, { value: 'disabled', label: '已停用' }]" @update:model-value="v => setQuery({ status: String(v), page: undefined })" />
+            </FilterBar>
 
             <ErrorState v-if="loadError" :error="loadError" @retry="load" />
 

@@ -58,7 +58,7 @@ async function confirm() {
   >
     <p>将永久删除该插件的<strong>全部已发布版本、草稿和插件存储数据</strong>，无法恢复。需要时请先在详情页导出各版本的 ZIP。</p>
     <p>仍被渠道使用（固定在任一版本上）的插件不能删除，请先删除这些渠道或改用其他插件。</p>
-    <p v-if="plugin && plugin.channels > 0 && !conflict" class="text-amber-700 dark:text-amber-300">
+    <p v-if="plugin && plugin.channels > 0 && !conflict" class="text-warning">
       当前有 {{ plugin.channels }} 个渠道使用该插件，删除会被拒绝。
     </p>
     <p v-if="conflict" role="alert" class="border-destructive/40 bg-destructive/5 text-destructive rounded-md border px-3 py-2">

@@ -13,11 +13,13 @@ package webui
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"mime"
@@ -25,6 +27,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +48,9 @@ type Options struct {
 	// NotFound answers backend paths (see IsBackendPath) that reach this handler,
 	// e.g. /healthz/ or /metrics on the main port. Defaults to a JSON 404.
 	NotFound http.Handler
+	// SiteName returns the configured display name, written into the page title so a
+	// renamed site never shows the default name while the app loads. Optional.
+	SiteName func(context.Context) string
 }
 
 // Source describes where the handler serves files from (for startup logs).
@@ -61,6 +67,7 @@ type Handler struct {
 	fsys     fs.FS
 	source   Source
 	notFound http.Handler
+	siteName func(context.Context) string
 
 	mu    sync.Mutex
 	etags map[etagKey]string
@@ -75,6 +82,7 @@ type etagKey struct {
 
 type indexDoc struct {
 	key  etagKey
+	site string
 	body []byte
 	etag string
 	csp  string
@@ -91,23 +99,24 @@ func New(opts Options) (*Handler, error) {
 		if _, err := fs.Stat(fsys, "index.html"); err != nil {
 			return nil, fmt.Errorf("web dir %q has no index.html", opts.Dir)
 		}
-		return newHandler(fsys, SourceDir, opts.NotFound), nil
+		return newHandler(fsys, SourceDir, opts), nil
 	}
 	sub, err := fs.Sub(embedded, "dist")
 	if err != nil {
 		return nil, err
 	}
 	if _, err := fs.Stat(sub, "index.html"); err != nil {
-		return newHandler(sub, SourcePlaceholder, opts.NotFound), nil
+		return newHandler(sub, SourcePlaceholder, opts), nil
 	}
-	return newHandler(sub, SourceEmbedded, opts.NotFound), nil
+	return newHandler(sub, SourceEmbedded, opts), nil
 }
 
-func newHandler(fsys fs.FS, src Source, notFound http.Handler) *Handler {
+func newHandler(fsys fs.FS, src Source, opts Options) *Handler {
+	notFound := opts.NotFound
 	if notFound == nil {
 		notFound = http.HandlerFunc(jsonNotFound)
 	}
-	return &Handler{fsys: fsys, source: src, notFound: notFound, etags: map[etagKey]string{}}
+	return &Handler{fsys: fsys, source: src, notFound: notFound, siteName: opts.SiteName, etags: map[etagKey]string{}}
 }
 
 // Source reports where files are served from.
@@ -238,7 +247,14 @@ func (h *Handler) serveFile(w http.ResponseWriter, r *http.Request, name string,
 }
 
 func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
-	doc, err := h.loadIndex()
+	site := ""
+	if h.siteName != nil {
+		// The page shell must load even when the settings store hangs.
+		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+		site = h.siteName(ctx)
+		cancel()
+	}
+	doc, err := h.loadIndex(site)
 	if err != nil {
 		http.Error(w, "web ui unavailable", http.StatusInternalServerError)
 		return
@@ -252,9 +268,22 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "index.html", doc.key.mod, bytes.NewReader(doc.body))
 }
 
-// loadIndex reads index.html once per version (re-read from disk when it
-// changes in Dir mode) and derives the CSP for its inline scripts.
-func (h *Handler) loadIndex() (*indexDoc, error) {
+// pageTitle is the first <title> of index.html.
+var pageTitle = regexp.MustCompile(`<title>[^<]*</title>`)
+
+// withSiteName puts the site name into the page title (” = unchanged).
+func withSiteName(body []byte, site string) []byte {
+	loc := pageTitle.FindIndex(body)
+	if site == "" || loc == nil {
+		return body
+	}
+	title := []byte("<title>" + html.EscapeString(site) + "</title>")
+	return slices.Concat(body[:loc[0]], title, body[loc[1]:])
+}
+
+// loadIndex reads index.html once per version and site name (re-read from disk
+// when it changes in Dir mode) and derives the CSP for its inline scripts.
+func (h *Handler) loadIndex(site string) (*indexDoc, error) {
 	key := etagKey{name: "index.html"}
 	var body []byte
 	if h.source == SourcePlaceholder {
@@ -268,7 +297,7 @@ func (h *Handler) loadIndex() (*indexDoc, error) {
 		key.size, key.mod = st.Size(), st.ModTime()
 	}
 	h.mu.Lock()
-	if doc := h.index; doc != nil && doc.key == key {
+	if doc := h.index; doc != nil && doc.key == key && doc.site == site {
 		h.mu.Unlock()
 		return doc, nil
 	}
@@ -279,8 +308,9 @@ func (h *Handler) loadIndex() (*indexDoc, error) {
 			return nil, err
 		}
 	}
+	body = withSiteName(body, site)
 	sum := sha256.Sum256(body)
-	doc := &indexDoc{key: key, body: body, etag: `"` + hex.EncodeToString(sum[:16]) + `"`, csp: contentSecurityPolicy(body)}
+	doc := &indexDoc{key: key, site: site, body: body, etag: `"` + hex.EncodeToString(sum[:16]) + `"`, csp: contentSecurityPolicy(body)}
 	h.mu.Lock()
 	h.index = doc
 	h.mu.Unlock()

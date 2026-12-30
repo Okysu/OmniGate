@@ -88,7 +88,7 @@ async function submit() {
     <DialogContent class="max-h-[90svh] overflow-y-auto sm:max-w-xl" data-testid="adjust-quota-dialog">
       <DialogHeader>
         <DialogTitle>调整已有订阅额度</DialogTitle>
-        <DialogDescription>修改已开通订阅的额度上限或当前余量，保留原刷新时间与到期时间。只改上限时保留已用量；填写余量时调整当前窗口用量。操作写入审计。</DialogDescription>
+        <DialogDescription>修改已开通订阅的额度上限或当前余量，保留原重置时间与到期时间。只改上限时保留已用量；填写余量时调整当前窗口用量。操作写入审计。</DialogDescription>
       </DialogHeader>
       <form id="adjust-quota-form" class="space-y-4" @submit.prevent="submit">
         <BulkTargetFields v-model:filter="audience" v-model:mode="mode" v-model:plan-ids="planIds" v-model:group-ids="groupIds" :selected-count="selected.length" :plans="plans" :single="single" id-prefix="adjust" />

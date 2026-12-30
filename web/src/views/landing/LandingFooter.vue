@@ -9,7 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useSystemStore } from '@/stores/system'
 import { LANDING_NAV } from './nav'
 
-/** Closing CTA + directory footer of the public site (landing page and `/models`). */
+/** Closing call to action and links of the public site (landing page and `/models`). */
 const auth = useAuthStore()
 const system = useSystemStore()
 const { siteName, docsUrl } = useSite()
@@ -19,48 +19,29 @@ const year = new Date().getFullYear()
 </script>
 
 <template>
-  <footer class="bg-card border-border border-t">
-    <div class="mx-auto w-full max-w-[1280px] px-5 sm:px-10">
-      <!-- Row 1: Typographic closing band -->
-      <div class="border-border/80 flex flex-col gap-6 border-b py-14 sm:py-20 lg:flex-row lg:items-end lg:justify-between">
-        <div class="max-w-2xl space-y-3">
-          <h2 class="text-3xl leading-[1.15] font-semibold tracking-tight text-balance sm:text-4xl">
-            改一个 Base URL，<br>
-            <span class="text-muted-foreground">把所有大模型统一到一个入口。</span>
-          </h2>
-        </div>
-        <div class="flex shrink-0 flex-wrap items-center gap-3">
-          <Button v-if="user" size="lg" class="h-11 px-6 text-[15px]" as-child>
-            <RouterLink :to="CONSOLE_BASE">
-              进入控制台
-              <ArrowRight class="m-arrow" />
-            </RouterLink>
-          </Button>
-          <Button v-else size="lg" class="h-11 px-6 text-[15px]" as-child>
-            <RouterLink :to="loginTo">
-              <LogIn />
-              立即登录接入
-            </RouterLink>
-          </Button>
-          <Button variant="outline" size="lg" class="h-11 px-5 text-[15px]" as-child>
-            <RouterLink to="/models">
-              浏览模型广场
-              <ArrowRight class="m-arrow" />
-            </RouterLink>
-          </Button>
-        </div>
+  <footer class="bg-sidebar">
+    <div class="landing-field dark text-foreground">
+      <div class="mx-auto flex w-full max-w-[1200px] flex-col items-start gap-8 px-5 py-20 sm:px-8 sm:py-28 md:flex-row md:items-end md:justify-between">
+        <h2 class="landing-title">
+          现在就把地址换过来
+        </h2>
+        <Button size="lg" class="h-12 px-6 text-base" as-child>
+          <RouterLink :to="user ? CONSOLE_BASE : loginTo">
+            <LogIn v-if="!user" />
+            {{ user ? '进入控制台' : '登录并创建 Key' }}
+            <ArrowRight v-if="user" class="m-arrow" />
+          </RouterLink>
+        </Button>
       </div>
+    </div>
 
-      <!-- Row 2: Directory & legal row -->
+    <div class="mx-auto w-full max-w-[1200px] px-5 sm:px-8">
       <div class="text-muted-foreground flex flex-col gap-6 py-10 text-sm md:flex-row md:items-center md:justify-between">
         <div class="space-y-1.5">
           <div class="text-foreground flex items-center gap-2.5">
             <AppLogo :show-name="false" />
-            <span class="text-[15px] font-semibold tracking-tight">{{ siteName }}</span>
+            <span class="text-[15px] font-semibold">{{ siteName }}</span>
           </div>
-          <p class="text-[13px]">
-            一个 Key，接入所有大模型 · OpenAI 与 Anthropic 协议兼容
-          </p>
         </div>
 
         <nav class="flex flex-wrap gap-x-6 gap-y-2 text-[14px]" aria-label="页脚导航">
@@ -73,7 +54,7 @@ const year = new Date().getFullYear()
           </RouterLink>
         </nav>
 
-        <p class="font-mono text-xs">
+        <p class="text-xs">
           © {{ year }} {{ siteName }}<template v-if="system.info?.version">
             · {{ system.info.version }}
           </template>

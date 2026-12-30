@@ -4,7 +4,7 @@ import type { PurchaseIntent } from '@/lib/purchase'
 import type { PurchaseInsights, PurchaseOptions, PurchaseRecord, PurchaseResult } from '@/lib/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowRight, ArrowUpCircle, CircleAlert, CircleCheck, Loader2, Package, ReceiptText, RefreshCw, ShoppingCart, Ticket, Wallet, X } from '@lucide/vue'
+import { ArrowRight, ArrowUpCircle, CircleAlert, CircleCheck, Loader2, Package, ReceiptText, RefreshCw, ShoppingCart, Ticket, X } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import DataPagination from '@/components/DataPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -41,8 +41,7 @@ import {
 } from '@/lib/purchase'
 import { planFits } from '@/lib/purchaseInsights'
 import { isAbortError, queryInt } from '@/lib/query'
-import { formatDuration, modelsSummary, rulesSummary } from '@/lib/quota'
-import PlanCoverage from './PlanCoverage.vue'
+import { formatDuration, formatMeterValue, modelsSummary, rulesSummary, ruleTitle } from '@/lib/quota'
 import StoreInsights from './StoreInsights.vue'
 
 const PAGE_SIZE = 10
@@ -68,6 +67,7 @@ async function loadInsights(signal: AbortSignal) {
       insights.value = data
   }
   catch {
+    // A recommendation is optional; the plans work without it.
     if (!signal.aborted)
       insightsFailed.value = true
   }
@@ -107,6 +107,16 @@ const cards = computed(() => buildPurchaseCards(options.value))
 const cardGroups = computed(() => groupCards(cards.value))
 const owned = computed(() => new Set(options.value?.subscriptions?.map(s => s.planId)))
 const fits = computed(() => planFits(cards.value, insights.value?.plans ?? []))
+/** Why there is no usage-based recommendation; '' while loading or when there is one. */
+const noInsights = computed(() => {
+  if (insightsFailed.value)
+    return '暂时无法按用量推荐，不影响购买。'
+  if (!insights.value || fits.value.size)
+    return ''
+  return insights.value.tooMany
+    ? '近 30 天请求超过 10 万次，不做逐次估算，可按各档额度自行选择。'
+    : '还没有可用于估算的用量记录，使用几天后会按你的实际用量推荐。'
+})
 const available = computed(() => options.value?.available ?? null)
 
 /** Long descriptions collapse behind 展开 / 收起. */
@@ -237,17 +247,20 @@ function recordTitle(r: PurchaseRecord): string {
 
 <template>
   <div class="space-y-6">
-    <PageHeader title="购买套餐" description="使用钱包余额购买、续费套餐，或补差价升级到更高档位。金额以系统结算币种计。">
+    <PageHeader title="购买套餐" description="用余额购买或续费套餐，也可以补差价升级。">
       <template #actions>
+        <p class="text-muted-foreground mr-1 text-sm">
+          可用余额
+          <span class="text-foreground font-semibold tabular-nums" :class="options && amountSign(options.available) < 0 ? 'text-destructive' : ''" data-testid="store-available">{{ options ? money(options.available) : '—' }}</span>
+        </p>
         <Button variant="outline" size="sm" as-child>
           <RouterLink :to="BILLING_PATH">
-            <Wallet />
-            钱包与订阅
+            <Ticket />
+            兑换码充值
           </RouterLink>
         </Button>
-        <Button variant="outline" size="sm" :disabled="optionsLoading || recordsLoading" @click="refresh">
+        <Button variant="ghost" size="icon-sm" aria-label="刷新" :disabled="optionsLoading || recordsLoading" @click="refresh">
           <RefreshCw :class="optionsLoading || recordsLoading ? 'animate-spin' : ''" />
-          刷新
         </Button>
       </template>
     </PageHeader>
@@ -255,10 +268,10 @@ function recordTitle(r: PurchaseRecord): string {
     <div
       v-if="lastResult"
       role="status"
-      class="flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 text-sm"
+      class="flex items-start gap-3 rounded-xl border border-success/30 bg-success/5 p-4 text-sm"
       data-testid="purchase-success"
     >
-      <CircleCheck class="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+      <CircleCheck class="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
       <div class="min-w-0 flex-1 space-y-1">
         <p class="font-medium">
           {{ purchaseSuccessText(lastResult, money).title }}
@@ -276,34 +289,6 @@ function recordTitle(r: PurchaseRecord): string {
       </Button>
     </div>
 
-    <Card>
-      <CardContent class="flex flex-wrap items-center justify-between gap-4">
-        <div class="space-y-1">
-          <p class="text-muted-foreground text-xs">
-            钱包可用余额
-          </p>
-          <Skeleton v-if="!options && !optionsError" class="h-9 w-32" />
-          <p v-else-if="options" class="text-3xl font-semibold tabular-nums" :class="amountSign(options.available) < 0 ? 'text-destructive' : ''" data-testid="store-available">
-            {{ money(options.available) }}
-          </p>
-          <p v-else class="text-muted-foreground text-sm">
-            —
-          </p>
-        </div>
-        <div class="flex flex-col items-start gap-1 sm:items-end">
-          <Button variant="outline" size="sm" as-child>
-            <RouterLink :to="BILLING_PATH">
-              <Ticket />
-              使用兑换码充值
-            </RouterLink>
-          </Button>
-          <p class="text-muted-foreground text-xs">
-            余额不足时，可在「钱包与订阅」中兑换余额兑换码。
-          </p>
-        </div>
-      </CardContent>
-    </Card>
-
     <ErrorState v-if="optionsError" :error="optionsError" @retry="loadOptions" />
     <div v-else-if="!options" class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       <Skeleton v-for="i in 3" :key="i" class="h-72 w-full rounded-xl" />
@@ -317,11 +302,8 @@ function recordTitle(r: PurchaseRecord): string {
     />
     <div v-else class="space-y-8">
       <StoreInsights v-if="fits.size" :groups="cardGroups" :fits="fits" :owned="owned" />
-      <p v-else-if="insightsFailed || insights?.tooMany" class="text-muted-foreground text-xs" role="status">
-        {{ insights?.tooMany ? '近 30 天请求超过 10 万次，已跳过用量回放。' : '暂时无法估算个人用量，可正常购买或稍后刷新。' }}
-      </p>
-      <p v-else-if="insights" class="text-muted-foreground text-xs">
-        暂无可用于估算的计费记录。使用套餐适用的模型后，这里会按你的用量推荐。
+      <p v-else-if="noInsights" class="text-muted-foreground text-sm">
+        {{ noInsights }}
       </p>
       <section v-for="g in cardGroups" :key="g.key" class="space-y-3" :aria-label="g.label">
         <h2 v-if="cardGroups.length > 1" class="text-lg font-semibold">
@@ -333,7 +315,7 @@ function recordTitle(r: PurchaseRecord): string {
             :id="'offer-'+c.option.plan.id"
             :key="c.option.plan.id"
             tabindex="-1"
-            class="bg-card text-card-foreground ring-foreground/10 flex min-w-0 scroll-mt-20 flex-col gap-4 rounded-xl p-5 ring-1 outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            class="bg-card text-card-foreground flex min-w-0 scroll-mt-20 flex-col gap-4 rounded-xl border p-5 outline-none focus-visible:ring-2 focus-visible:ring-action"
             :aria-label="`套餐：${c.option.plan.name}`"
           >
             <div class="space-y-2">
@@ -359,20 +341,44 @@ function recordTitle(r: PurchaseRecord): string {
               <p v-else class="text-muted-foreground text-sm">
                 暂不支持余额购买 · 每份 {{ formatDuration(c.option.plan.duration) }}
               </p>
-              <p v-if="c.value" class="text-xs font-medium text-emerald-700 dark:text-emerald-400" data-testid="plan-value">
-                每份理论上限 {{ currency?.symbol ?? '' }}{{ c.value.total }} · 标价的 {{ c.value.ratio }} 倍
+              <p v-if="c.value && Number(c.value.ratio) >= 1" class="text-xs font-medium text-success" data-testid="plan-value">
+                额度用满可达 {{ currency?.symbol ?? '' }}{{ c.value.total }}，是标价的 {{ c.value.ratio }} 倍
               </p>
             </div>
 
             <div class="space-y-2 text-sm">
-              <p>{{ rulesSummary(c.option.plan.rules, money) }}</p>
+              <dl class="space-y-1.5">
+                <div v-for="r in c.option.plan.rules" :key="r.id" class="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <dt class="text-muted-foreground min-w-0 truncate">
+                    {{ ruleTitle(r) }}
+                  </dt>
+                  <dd class="shrink-0 font-medium tabular-nums">
+                    {{ r.window.kind === 'flow' ? '最多储存 ' : '' }}{{ r.meter === 'charge' ? money(r.limit) : formatMeterValue(r.meter, r.limit, money, r) }}
+                  </dd>
+                  <dd v-if="r.window.kind === 'flow'" class="text-muted-foreground w-full text-xs tabular-nums">
+                    初始 {{ money(r.window.initial ?? '0') }}，每小时恢复 {{ money(r.window.perHour ?? '0') }}，每 {{ formatDuration(r.window.every) }}补满
+                  </dd>
+                </div>
+              </dl>
               <div class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs">
                 <span :title="c.option.plan.models.join('\n') || '全部模型'">适用模型：{{ modelsSummary(c.option.plan.models, 3) }}</span>
                 <span>{{ c.option.plan.stackable ? '可叠加' : '重复购买将续期' }}</span>
               </div>
             </div>
 
-            <PlanCoverage v-if="fits.has(c.option.plan.id)" :fit="fits.get(c.option.plan.id)!" />
+            <div v-if="fits.has(c.option.plan.id)" class="bg-muted/50 space-y-1 rounded-lg px-3 py-2.5 text-xs" data-testid="plan-fit">
+              <p>
+                按你近 {{ fits.get(c.option.plan.id)!.replay.days.length }} 天的{{ fits.get(c.option.plan.id)!.unmatched > 0 ? '适用模型' : '' }}用量，{{ fits.get(c.option.plan.id)!.short ? `${fits.get(c.option.plan.id)!.active} 个活跃日中有 ${fits.get(c.option.plan.id)!.short} 天不够用` : '每天都够用' }}<template v-if="fits.get(c.option.plan.id)!.bottleneck">
+                  ，主要受「{{ fits.get(c.option.plan.id)!.bottleneck }}」限制
+                </template>
+              </p>
+              <p v-if="fits.get(c.option.plan.id)!.unmatched > 0" class="text-warning">
+                另有 {{ fits.get(c.option.plan.id)!.unmatched.toLocaleString() }} 次请求用的模型不在本档范围内
+              </p>
+              <p v-for="e in fits.get(c.option.plan.id)!.estimates" :key="e.id" class="text-muted-foreground" title="按你近 7 天的使用习惯折算，已计入缓存和模型倍率">
+                {{ e.title }}约可用 {{ e.tokens }} Token
+              </p>
+            </div>
 
             <div v-if="c.option.plan.description" class="text-muted-foreground text-xs">
               <p
@@ -396,7 +402,7 @@ function recordTitle(r: PurchaseRecord): string {
             </div>
 
             <div class="mt-auto space-y-2 border-t pt-4">
-              <p v-if="c.requirementText" class="text-xs leading-relaxed" :class="c.option.purchaseRequirement?.met ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'" data-testid="purchase-requirement">
+              <p v-if="c.requirementText" class="text-xs leading-relaxed" :class="c.option.purchaseRequirement?.met ? 'text-success' : 'text-muted-foreground'" data-testid="purchase-requirement">
                 {{ c.requirementText }}
               </p>
               <p v-if="c.direct?.action === 'renew' && c.direct.currentEndsAt" class="text-muted-foreground text-xs tabular-nums">
@@ -437,7 +443,7 @@ function recordTitle(r: PurchaseRecord): string {
         <CardTitle class="text-base">
           购买记录
         </CardTitle>
-        <CardDescription>用余额购买、续费与升级套餐的记录（倒序）；扣款同时记入「钱包与订阅」的资金流水。</CardDescription>
+        <CardDescription>用余额购买、续费和升级的记录。</CardDescription>
       </CardHeader>
       <CardContent class="space-y-4">
         <ErrorState v-if="recordsError" :error="recordsError" @retry="loadRecords" />
@@ -568,7 +574,7 @@ function recordTitle(r: PurchaseRecord): string {
         <div
           v-if="pendingParallelWarning"
           role="alert"
-          class="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300"
+          class="flex gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning"
           data-testid="parallel-warning"
         >
           <CircleAlert class="mt-0.5 size-4 shrink-0" />

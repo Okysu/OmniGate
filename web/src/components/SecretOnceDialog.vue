@@ -30,8 +30,8 @@ const open = defineModel<boolean>('open', { required: true })
           <code class="min-w-0 flex-1 font-mono text-xs break-all select-all" data-testid="secret-value">{{ secret }}</code>
           <CopyButton :value="secret" show-label variant="outline" />
         </div>
-        <div class="flex gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-xs">
-          <TriangleAlert class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <div class="flex gap-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs">
+          <TriangleAlert class="mt-0.5 size-4 shrink-0 text-warning" />
           <p>
             这是<strong>唯一一次</strong>显示完整密钥。请立即复制并妥善保存；关闭后无法再次查看，遗失只能轮换或重新创建。
             不要把密钥提交到代码仓库或分享给他人。

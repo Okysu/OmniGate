@@ -64,8 +64,8 @@ function statusOf(userId: string): SelectionStatus | null {
 }
 const STATUS_CLASS: Record<SelectionStatus, string> = {
   ...SHARE_STATUS_CLASSES,
-  new: 'border-sky-500/40 text-sky-700 dark:text-sky-300',
-  reinvite: 'border-sky-500/40 text-sky-700 dark:text-sky-300',
+  new: 'border-action/40 text-action',
+  reinvite: 'border-action/40 text-action',
 }
 function invitedAgain(userId: string) {
   model.value = reinvite(model.value, userId)
@@ -129,7 +129,7 @@ const memberTotal = computed(() => model.value.groups.reduce((n, id) => n + (gro
       >
         <span
           class="inline-flex h-4 shrink-0 items-center gap-0.5 rounded-sm px-1 text-[10px] font-medium"
-          :class="c.kind === 'group' ? 'bg-teal-500/15 text-teal-700 dark:text-teal-300' : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'"
+          :class="c.kind === 'group' ? 'bg-muted text-foreground' : 'bg-action/15 text-action'"
         >
           <UsersRound v-if="c.kind === 'group'" class="size-3" />
           <UserIcon v-else class="size-3" />

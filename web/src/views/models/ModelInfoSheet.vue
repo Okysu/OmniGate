@@ -251,7 +251,7 @@ async function reloadLatest() {
           <p class="text-muted-foreground text-xs">
             价格取当前售价；可用协议与覆盖套餐由渠道和套餐决定，保存后在模型广场中显示。
             <template v-if="form.hidden">
-              <span class="text-amber-700 dark:text-amber-400">已设置隐藏：该模型不会出现在模型广场中。</span>
+              <span class="text-warning">已设置隐藏：该模型不会出现在模型广场中。</span>
             </template>
           </p>
         </aside>

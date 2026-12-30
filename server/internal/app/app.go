@@ -227,7 +227,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 	r5.routesH = routing.NewHandler(r5.routes, users, gw)
 	var web http.Handler
 	if cfg.WebEnabled {
-		ui, err := webui.New(webui.Options{Dir: cfg.WebDir, NotFound: http.HandlerFunc(notFound)})
+		ui, err := webui.New(webui.Options{Dir: cfg.WebDir, NotFound: http.HandlerFunc(notFound), SiteName: r5.settings.SiteName})
 		if err != nil {
 			return nil, fmt.Errorf("OMNIGATE_WEB_DIR: %w", err)
 		}

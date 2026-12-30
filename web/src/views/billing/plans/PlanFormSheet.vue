@@ -504,7 +504,7 @@ async function reloadLatest() {
           </template>
 
           <template v-if="isEdit" #sync>
-            <SettingGroup title="同步到已有订阅" description="默认只影响之后的新订阅。开启的项目会在保存时更新这个套餐现有的有效订阅，已用额度、刷新时间和到期时间都会保留。">
+            <SettingGroup title="同步到已有订阅" description="默认只影响之后的新订阅。开启的项目会在保存时更新这个套餐现有的有效订阅，已用额度、重置时间和到期时间都会保留。">
               <SettingRow layout="switch" label="模型列表" for="plan-sync-models" data-testid="plan-sync-models" description="现有的有效订阅也改用新的模型列表，例如新加的模型老用户也能用；配额规则不变。">
                 <Switch id="plan-sync-models" v-model="syncModels" />
               </SettingRow>

@@ -176,7 +176,7 @@ async function exportZip() {
           <!-- approval -->
           <section
             v-if="version.approval === 'pending'"
-            class="space-y-3 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3"
+            class="space-y-3 rounded-lg border border-warning/40 bg-warning/5 p-3"
           >
             <div class="space-y-1 text-sm">
               <p class="font-medium">
@@ -232,7 +232,7 @@ async function exportZip() {
                 概览
               </TabsTrigger>
               <TabsTrigger value="permissions">
-                权限<span v-if="hasDiff && added.length" class="ml-1 text-amber-700 dark:text-amber-300">+{{ added.length }}</span>
+                权限<span v-if="hasDiff && added.length" class="ml-1 text-warning">+{{ added.length }}</span>
               </TabsTrigger>
               <TabsTrigger value="risk">
                 风险 {{ version.riskCount > 0 ? version.riskCount : '' }}
@@ -402,7 +402,7 @@ async function exportZip() {
             </TabsContent>
 
             <TabsContent value="risk" class="space-y-2 pt-2">
-              <p v-if="custom" class="rounded-md border border-violet-500/40 bg-violet-500/5 px-2.5 py-1.5 text-xs" data-testid="custom-protocol-risk-note">
+              <p v-if="custom" class="rounded-md border border-border bg-muted px-2.5 py-1.5 text-xs" data-testid="custom-protocol-risk-note">
                 插件第一个声明 protocol: "custom" 的版本总是需要审批（即使静态扫描没有发现风险、权限也未变化）；之后的自定义协议版本权限不变时自动批准。
               </p>
               <RiskList :risk="version.risk ?? []" />

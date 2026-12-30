@@ -148,10 +148,10 @@ function useAccountEmail() {
       <CardDescription>每封邮件都带一键退订链接（关闭该事件的邮件通知）与设置页链接。</CardDescription>
     </CardHeader>
     <CardContent class="space-y-4">
-      <div v-if="smtpUnavailable" class="flex gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-xs" role="status" data-testid="smtp-unavailable">
-        <MailWarning class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+      <div v-if="smtpUnavailable" class="flex gap-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs" role="status" data-testid="smtp-unavailable">
+        <MailWarning class="mt-0.5 size-4 shrink-0 text-warning" />
         <div class="space-y-0.5">
-          <p class="font-medium text-amber-800 dark:text-amber-300">
+          <p class="font-medium text-warning">
             邮件服务尚未配置
           </p>
           <p class="text-muted-foreground">
@@ -173,10 +173,10 @@ function useAccountEmail() {
               </template>
             </p>
           </div>
-          <Badge v-if="target && verifiedKnown && verified" variant="outline" class="border-emerald-500/40 text-emerald-700 dark:text-emerald-400" data-testid="email-verified">
+          <Badge v-if="target && verifiedKnown && verified" variant="outline" class="border-success/40 text-success" data-testid="email-verified">
             <BadgeCheck />已验证
           </Badge>
-          <Badge v-else-if="target && verifiedKnown" variant="outline" class="border-amber-500/40 text-amber-700 dark:text-amber-400">
+          <Badge v-else-if="target && verifiedKnown" variant="outline" class="border-warning/40 text-warning">
             <CircleAlert />未验证
           </Badge>
         </div>

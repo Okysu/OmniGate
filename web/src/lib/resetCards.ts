@@ -17,8 +17,8 @@ export const RESET_CARD_KIND_LABELS: Record<ResetCardKind, string> = {
 
 /** What a card resets (window length decides, not the rule id). */
 export const RESET_CARD_KIND_HINTS: Record<ResetCardKind, string> = {
-  '5h': '清零 5 小时额度，保持原刷新时间',
-  'weekly': '清零每周（7 天）额度，保持原刷新时间',
+  '5h': '清零 5 小时额度，保持原重置时间',
+  'weekly': '清零每周（7 天）额度，保持原重置时间',
   'both': '同时清零 5 小时与每周额度',
 }
 

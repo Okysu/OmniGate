@@ -118,7 +118,7 @@ async function test() {
         <div v-if="!editingSecret" class="flex flex-wrap items-center gap-2 rounded-lg border p-3" data-testid="webhook-secret">
           <KeyRound class="text-muted-foreground size-4 shrink-0" />
           <span class="flex-1 text-sm">
-            <Badge v-if="secretSet" variant="outline" class="border-emerald-500/40 text-emerald-700 dark:text-emerald-400">已设置</Badge>
+            <Badge v-if="secretSet" variant="outline" class="border-success/40 text-success">已设置</Badge>
             <span v-else class="text-muted-foreground">未设置</span>
           </span>
           <Button variant="outline" size="xs" @click="editingSecret = true">
@@ -158,8 +158,8 @@ async function test() {
           <span v-if="!savedUrl" class="text-muted-foreground text-xs">保存 Webhook 地址后可以发送测试消息。</span>
           <span v-else-if="dirty" class="text-muted-foreground text-xs">测试使用已保存的配置，请先保存修改。</span>
         </div>
-        <div v-if="testResult" class="flex items-start gap-2 rounded-lg border p-2.5 text-xs" :class="testResult.ok ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-destructive/40 bg-destructive/5'" role="status" data-testid="webhook-test-result">
-          <CircleCheck v-if="testResult.ok" class="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <div v-if="testResult" class="flex items-start gap-2 rounded-lg border p-2.5 text-xs" :class="testResult.ok ? 'border-success/40 bg-success/5' : 'border-destructive/40 bg-destructive/5'" role="status" data-testid="webhook-test-result">
+          <CircleCheck v-if="testResult.ok" class="mt-0.5 size-4 shrink-0 text-success" />
           <CircleX v-else class="text-destructive mt-0.5 size-4 shrink-0" />
           <p class="min-w-0 break-words">
             <template v-if="testResult.ok">

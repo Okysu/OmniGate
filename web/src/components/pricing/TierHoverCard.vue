@@ -31,7 +31,7 @@ const showCacheWrite = computed(() => props.rows.some(r => r.cacheWritePerM != n
     testid="tier-card"
   >
     <template #icon>
-      <Layers class="size-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+      <Layers class="size-3.5 shrink-0 text-foreground" aria-hidden="true" />
     </template>
     <template #trigger>
       <slot />

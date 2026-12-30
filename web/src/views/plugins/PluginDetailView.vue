@@ -6,6 +6,7 @@ import { ArrowLeft, Code2, Download, ExternalLink, Eye, Gauge, Loader2, RefreshC
 import { toast } from 'vue-sonner'
 import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import StatStrip from '@/components/StatStrip.vue'
 import StatTile from '@/components/StatTile.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -187,11 +188,11 @@ async function exportZip(v: PluginVersionSummary) {
         <span>更新于 {{ formatRelative(plugin.updatedAt) }}</span>
       </div>
 
-      <div class="grid gap-3 sm:grid-cols-3">
+      <StatStrip columns="sm:grid-cols-3">
         <StatTile label="最新已批准版本" :value="plugin.latest ? `v${plugin.latest.version}` : '—'" :hint="plugin.latest ? `发布于 ${formatDateTime(plugin.latest.publishedAt)}` : '尚无可供渠道使用的版本'" />
         <StatTile label="待审批" :value="plugin.pending ? `v${plugin.pending.version}` : '无'" :hint="plugin.pending ? '批准前渠道不能使用该版本' : undefined" />
         <StatTile label="使用中的渠道" :value="String(plugin.channels)" />
-      </div>
+      </StatStrip>
 
       <Card v-if="custom" data-testid="custom-protocol-card">
         <CardHeader>
@@ -297,7 +298,7 @@ async function exportZip(v: PluginVersionSummary) {
                     <ApprovalBadge :approval="v.approval" />
                   </TableCell>
                   <TableCell>
-                    <span v-if="v.riskCount > 0" class="text-amber-700 tabular-nums dark:text-amber-400">{{ v.riskCount }} 项提示</span>
+                    <span v-if="v.riskCount > 0" class="text-warning tabular-nums">{{ v.riskCount }} 项提示</span>
                     <span v-else class="text-muted-foreground">无</span>
                   </TableCell>
                   <TableCell class="hidden sm:table-cell" :title="formatDateTime(v.publishedAt)">

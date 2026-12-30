@@ -10,6 +10,8 @@
   --font-sans: "Plus Jakarta Sans", "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --font-heading: "Plus Jakarta Sans", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-action: var(--action);
   --color-action-foreground: var(--action-foreground);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -49,86 +51,84 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/*
+ * Colour carries meaning, never decoration:
+ *   action       blue   what you can click, what is selected, what is still available
+ *   success      green  healthy, succeeded
+ *   warning      amber  works, but look at it
+ *   destructive  red    failed, used up, cannot be undone
+ * Everything else is neutral. Do not use palette colours (amber-500 …) in views.
+ */
 :root {
-  /* Sharp-soft developer tool radius family */
   --radius: 0.625rem;
-  /* Warm-neutral architectural paper ground (#f5f5f2) + pure white elevated cards */
-  --background: oklch(0.968 0.003 95);
-  --foreground: oklch(0.165 0.006 85);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.205 0.012 262);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.165 0.006 85);
+  --card-foreground: oklch(0.205 0.012 262);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.165 0.006 85);
-  /* Primary ink button (90%+ monochrome discipline) */
-  --primary: oklch(0.185 0.006 85);
-  --primary-foreground: oklch(0.985 0.002 95);
-  /* Single non-violet signature accent: Blueprint Cobalt (hue ~252) */
-  --action: oklch(0.51 0.19 252);
-  --action-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.945 0.004 95);
-  --secondary-foreground: oklch(0.2 0.006 85);
-  --muted: oklch(0.942 0.004 95);
-  --muted-foreground: oklch(0.47 0.008 85);
-  --accent: oklch(0.942 0.004 95);
-  --accent-foreground: oklch(0.185 0.006 85);
-  --destructive: oklch(0.56 0.22 25);
-  --border: oklch(0.165 0.006 85 / 11%);
-  --input: oklch(0.165 0.006 85 / 15%);
-  --ring: oklch(0.51 0.19 252);
-  /* Harmonized non-violet data viz palette: Cobalt, Emerald, Warm Amber, Slate Teal, Coral */
-  --chart-1: oklch(0.51 0.19 252);
-  --chart-2: oklch(0.58 0.15 162);
-  --chart-3: oklch(0.72 0.15 72);
-  --chart-4: oklch(0.52 0.11 215);
-  --chart-5: oklch(0.62 0.19 24);
-  /* Sidebar sits cleanly on warm paper */
-  --sidebar: oklch(0.982 0.002 95);
-  --sidebar-foreground: oklch(0.165 0.006 85);
-  --sidebar-primary: oklch(0.185 0.006 85);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.942 0.004 95);
-  --sidebar-accent-foreground: oklch(0.165 0.006 85);
-  --sidebar-border: oklch(0.165 0.006 85 / 10%);
-  --sidebar-ring: oklch(0.51 0.19 252);
+  --popover-foreground: oklch(0.205 0.012 262);
+  --action: oklch(0.52 0.19 259);
+  --action-foreground: oklch(0.99 0 0);
+  --primary: var(--action);
+  --primary-foreground: var(--action-foreground);
+  --success: oklch(0.51 0.12 158);
+  --warning: oklch(0.55 0.12 68);
+  --destructive: oklch(0.54 0.2 26);
+  --secondary: oklch(0.955 0.004 262);
+  --secondary-foreground: oklch(0.26 0.012 262);
+  --muted: oklch(0.965 0.003 262);
+  --muted-foreground: oklch(0.49 0.014 262);
+  --accent: oklch(0.955 0.004 262);
+  --accent-foreground: oklch(0.205 0.012 262);
+  --border: oklch(0.205 0.012 262 / 10%);
+  --input: oklch(0.205 0.012 262 / 17%);
+  --ring: var(--action);
+  --chart-1: oklch(0.52 0.19 259);
+  --chart-2: oklch(0.6 0.13 165);
+  --chart-3: oklch(0.72 0.14 72);
+  --chart-4: oklch(0.56 0.1 215);
+  --chart-5: oklch(0.6 0.19 24);
+  /* The ground around the white content sheet. */
+  --sidebar: oklch(0.962 0.005 262);
+  --sidebar-foreground: oklch(0.33 0.014 262);
+  --sidebar-primary: var(--action);
+  --sidebar-primary-foreground: var(--action-foreground);
+  --sidebar-accent: oklch(0.205 0.012 262 / 7%);
+  --sidebar-accent-foreground: oklch(0.205 0.012 262);
+  --sidebar-border: oklch(0.205 0.012 262 / 9%);
+  --sidebar-ring: var(--action);
 }
 
 .dark {
-  /* Deep obsidian ground (#0a0a0c) + stepped #141417 cards (x.ai / Linear contrast) */
-  --background: oklch(0.13 0.004 260);
-  --foreground: oklch(0.96 0.003 95);
-  --card: oklch(0.178 0.005 260);
-  --card-foreground: oklch(0.96 0.003 95);
-  --popover: oklch(0.195 0.005 260);
-  --popover-foreground: oklch(0.96 0.003 95);
-  --primary: oklch(0.96 0.003 95);
-  --primary-foreground: oklch(0.14 0.004 260);
-  /* Blueprint Cobalt accent in dark mode (crisp, non-violet) */
-  --action: oklch(0.66 0.17 248);
-  --action-foreground: oklch(0.12 0.004 260);
-  --secondary: oklch(0.23 0.006 260);
-  --secondary-foreground: oklch(0.95 0.003 95);
-  --muted: oklch(0.22 0.005 260);
-  --muted-foreground: oklch(0.68 0.008 260);
-  --accent: oklch(0.24 0.006 260);
-  --accent-foreground: oklch(0.96 0.003 95);
-  --destructive: oklch(0.68 0.19 22);
+  --background: oklch(0.195 0.008 262);
+  --foreground: oklch(0.95 0.004 262);
+  --card: oklch(0.195 0.008 262);
+  --card-foreground: oklch(0.95 0.004 262);
+  --popover: oklch(0.235 0.01 262);
+  --popover-foreground: oklch(0.95 0.004 262);
+  --action: oklch(0.7 0.145 257);
+  --action-foreground: oklch(0.16 0.02 262);
+  --success: oklch(0.76 0.13 160);
+  --warning: oklch(0.8 0.13 78);
+  --destructive: oklch(0.71 0.17 24);
+  --secondary: oklch(0.265 0.01 262);
+  --secondary-foreground: oklch(0.95 0.004 262);
+  --muted: oklch(0.25 0.009 262);
+  --muted-foreground: oklch(0.7 0.012 262);
+  --accent: oklch(0.275 0.01 262);
+  --accent-foreground: oklch(0.95 0.004 262);
   --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.66 0.17 248);
-  /* Dark data viz palette — zero violet/purple */
-  --chart-1: oklch(0.66 0.17 248);
-  --chart-2: oklch(0.68 0.16 162);
-  --chart-3: oklch(0.77 0.16 74);
-  --chart-4: oklch(0.64 0.12 208);
-  --chart-5: oklch(0.66 0.19 22);
-  --sidebar: oklch(0.152 0.004 260);
-  --sidebar-foreground: oklch(0.94 0.003 95);
-  --sidebar-primary: oklch(0.66 0.17 248);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.225 0.006 260);
-  --sidebar-accent-foreground: oklch(0.96 0.003 95);
+  --input: oklch(1 0 0 / 17%);
+  --chart-1: oklch(0.7 0.145 257);
+  --chart-2: oklch(0.72 0.13 165);
+  --chart-3: oklch(0.8 0.13 78);
+  --chart-4: oklch(0.7 0.09 215);
+  --chart-5: oklch(0.71 0.17 24);
+  --sidebar: oklch(0.145 0.007 262);
+  --sidebar-foreground: oklch(0.82 0.008 262);
+  --sidebar-accent: oklch(1 0 0 / 8%);
+  --sidebar-accent-foreground: oklch(0.96 0.004 262);
   --sidebar-border: oklch(1 0 0 / 9%);
-  --sidebar-ring: oklch(0.66 0.17 248);
 }
 
 @layer base {
@@ -150,10 +150,94 @@
   }
   h1, h2, h3, h4 {
     font-family: var(--font-heading);
-    letter-spacing: -0.02em;
   }
   :focus-visible {
     outline: 2px solid var(--action);
     outline-offset: 2px;
   }
+}
+
+/*
+ * A table inside a card is the card: rows run edge to edge and line up with the
+ * card's own padding, so there is never a box inside a box.
+ */
+[data-slot="card-content"]:not(.px-0, .p-0) > .overflow-x-auto:has(> [data-slot="table-container"]) {
+  margin-inline: -1.5rem;
+}
+[data-slot="card-content"]:not(.px-0, .p-0) > [data-slot="table-container"] {
+  margin-inline: -1.5rem;
+  width: calc(100% + 3rem);
+}
+[data-slot="card-content"] :is(th, td):first-child {
+  padding-left: 1.5rem;
+}
+[data-slot="card-content"] :is(th, td):last-child {
+  padding-right: 1.5rem;
+}
+[data-slot="card-content"] [data-slot="table-header"] {
+  border-top: 1px solid var(--border);
+  background: color-mix(in oklch, var(--muted) 60%, transparent);
+}
+[data-slot="card"]:has(> [data-slot="card-content"]:first-child > :is(.overflow-x-auto, [data-slot="table-container"]):first-child [data-slot="table"]) {
+  padding-top: 0;
+}
+[data-slot="card"]:has(> [data-slot="card-content"]:first-child > :is(.overflow-x-auto, [data-slot="table-container"]):first-child) [data-slot="table-header"] {
+  border-top: 0;
+}
+[data-slot="card"]:has(> [data-slot="card-content"]:last-child > :is(.overflow-x-auto, [data-slot="table-container"]):last-child [data-slot="table"]) {
+  padding-bottom: 0;
+}
+
+/* Long dialogs scroll; their actions stay in reach. */
+[data-slot="dialog-content"].overflow-y-auto > [data-slot="dialog-footer"] {
+  position: sticky;
+  bottom: -1.5rem;
+  z-index: 10;
+  margin: 0 -1.5rem -1.5rem;
+  padding: 1rem 1.5rem;
+  border-top: 1px solid var(--border);
+  background: var(--popover);
+}
+
+/* Public site: the brand's blue as a full field. Used with .dark, so text tokens are light. */
+.landing-title {
+  font-size: clamp(2rem, 5vw, 3.75rem);
+  line-height: 1.12;
+  font-weight: 600;
+  text-wrap: balance;
+}
+.landing-field {
+  --gate-far: oklch(0.43 0.19 262);
+  --gate-near: oklch(0.6 0.19 257);
+  --gate-light: oklch(1 0 0);
+  --gate-light-far: oklch(0.93 0.035 255);
+  --foreground: oklch(1 0 0);
+  --muted-foreground: oklch(0.93 0.03 258);
+  --accent: oklch(1 0 0 / 14%);
+  --accent-foreground: oklch(1 0 0);
+  --background: transparent;
+  --card: oklch(1 0 0 / 12%);
+  --popover: oklch(1 0 0 / 12%);
+  --secondary: oklch(1 0 0 / 14%);
+  --input: oklch(1 0 0 / 35%);
+  --ring: oklch(1 0 0);
+  --primary: oklch(1 0 0);
+  --primary-foreground: oklch(0.38 0.17 262);
+  background: var(--gate-far);
+}
+html.dark .landing-field {
+  --gate-far: oklch(0.27 0.115 264);
+  --gate-near: oklch(0.52 0.18 259);
+  --gate-light: oklch(0.96 0.02 255);
+  --gate-light-far: oklch(0.86 0.06 255);
+}
+.landing-field-bar {
+  background: transparent;
+}
+.landing-door {
+  --foreground: oklch(0.25 0.06 262);
+  --muted-foreground: oklch(0.42 0.06 262);
+  --accent: oklch(0.25 0.06 262 / 10%);
+  --accent-foreground: oklch(0.25 0.06 262);
+  color: var(--foreground);
 }

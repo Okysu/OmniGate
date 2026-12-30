@@ -88,7 +88,7 @@ async function confirm() {
 <template>
   <div class="space-y-4" data-testid="incoming-shares">
     <div class="bg-muted/40 text-muted-foreground flex gap-2.5 rounded-lg border p-3 text-sm">
-      <ShieldAlert class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+      <ShieldAlert class="mt-0.5 size-4 shrink-0 text-warning" />
       <div class="space-y-1">
         <p>
           其他用户可以邀请你使用他们的渠道。<strong class="text-foreground font-medium">接受后</strong>，该渠道会在平台渠道<strong class="text-foreground font-medium">之前</strong>被尝试，且不计费（上游费用由所有者承担）。

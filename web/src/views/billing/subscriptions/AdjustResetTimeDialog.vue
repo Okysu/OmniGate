@@ -5,6 +5,7 @@ import type { ResetTimeForm } from '@/lib/resetTime'
 import { computed, ref, watch } from 'vue'
 import { Clock3, Loader2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
+import DateTimePicker from '@/components/DateTimePicker.vue'
 import FormField from '@/components/FormField.vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -153,7 +154,7 @@ async function submit() {
           </div>
           <template v-if="form.mode === 'fixed'">
             <FormField for="reset-time-at" label="新重置时间（北京时间）" required hint="应晚于当前时间且早于订阅到期时间。">
-              <Input id="reset-time-at" v-model="form.fixed" type="datetime-local" step="1" required />
+              <DateTimePicker id="reset-time-at" v-model="form.fixed" seconds future time-zone="Asia/Shanghai" default-time="00:00:00" required />
             </FormField>
             <div class="flex items-start gap-2">
               <Checkbox id="reset-time-unstarted" v-model="form.includeUnstarted" />
@@ -199,7 +200,7 @@ async function submit() {
             <div v-if="preview.noMatchingRule || preview.unstarted || preview.outOfRange || preview.unchanged" class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1" role="status">
               <span v-if="preview.noMatchingRule">{{ preview.noMatchingRule }} 份订阅无匹配窗口</span>
               <span v-if="preview.unstarted">{{ preview.unstarted }} 个窗口尚未开启</span>
-              <span v-if="preview.outOfRange" class="text-amber-700 dark:text-amber-400">{{ preview.outOfRange }} 个窗口的目标时间已过或达到订阅到期时间，已跳过</span>
+              <span v-if="preview.outOfRange" class="text-warning">{{ preview.outOfRange }} 个窗口的目标时间已过或达到订阅到期时间，已跳过</span>
               <span v-if="preview.unchanged">{{ preview.unchanged }} 个窗口时间相同</span>
             </div>
             <div v-if="preview.changes.length" class="max-h-56 overflow-auto rounded-lg border">

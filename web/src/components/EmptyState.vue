@@ -12,7 +12,7 @@ withDefaults(defineProps<{ title: string, description?: string, icon?: Component
 <template>
   <Empty class="px-4 py-12">
     <EmptyHeader>
-      <EmptyMedia variant="icon" class="text-action bg-action/10 size-11 rounded-xl">
+      <EmptyMedia variant="icon" class="text-muted-foreground bg-muted size-11 rounded-full">
         <component :is="icon" />
       </EmptyMedia>
       <EmptyTitle>{{ title }}</EmptyTitle>

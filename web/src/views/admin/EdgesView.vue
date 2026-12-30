@@ -200,7 +200,7 @@ function confirmRemove(row: Edge) {
               </div>
             </TableCell>
             <TableCell>{{ row.enabled ? '启用' : '停用' }}</TableCell>
-            <TableCell :title="new Date(row.status.checkedAt).toLocaleString()" :class="row.status.online ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'">
+            <TableCell :title="new Date(row.status.checkedAt).toLocaleString()" :class="row.status.online ? 'text-success' : 'text-muted-foreground'">
               {{ !row.baseUrl ? '未探测' : row.status.online ? '在线' : '离线' }}
             </TableCell>
             <TableCell class="tabular-nums">
@@ -238,8 +238,7 @@ function confirmRemove(row: Edge) {
             <TableCell class="tabular-nums">
               <HoverCard v-if="row.status.traffic" :open-delay="150">
                 <HoverCardTrigger as-child>
-                  <Button type="button" variant="link" class="h-auto p-0 tabular-nums" :class="total(row.status.traffic) > 0 ? 'text-emerald-600' : 'text-foreground'">
-                    0 }">
+                  <Button type="button" variant="link" class="h-auto p-0 tabular-nums" :class="total(row.status.traffic) > 0 ? 'text-success' : 'text-foreground'">
                     {{ bytes(total(row.status.traffic)) }}
                   </Button>
                 </HoverCardTrigger>
@@ -258,7 +257,7 @@ function confirmRemove(row: Edge) {
               </HoverCard>
               <span v-else>—</span>
             </TableCell>
-            <TableCell class="tabular-nums" :class="{ 'text-amber-600': row.status.pending }">
+            <TableCell class="tabular-nums" :class="{ 'text-warning': row.status.pending }">
               {{ row.status.pending ?? '未知' }}
             </TableCell>
             <TableCell class="max-w-64 whitespace-normal">
@@ -342,13 +341,13 @@ function confirmRemove(row: Edge) {
           <FormField label="授权渠道" hint="留空允许全部符合条件的渠道，选择后仅允许所选渠道。私有渠道还需所有者开启直连。签名 Hook 和自定义协议仍由主站执行。">
             <MultiSelect v-model="form.channelIds" :options="options" :max-visible-tags="5" placeholder="搜索渠道名称或域名" :empty-label="`全部符合条件的渠道（${options.length}）`" />
           </FormField>
-          <p v-if="!form.channelIds.length" class="text-sm text-amber-600">
+          <p v-if="!form.channelIds.length" class="text-sm text-warning">
             包括今后新增的渠道。节点可接触请求正文和上游凭据。
           </p>
-          <p v-if="data.channels.some(c => c.host.startsWith('http://') && (!form.channelIds.length || form.channelIds.includes(c.id)))" class="text-sm text-amber-600">
+          <p v-if="data.channels.some(c => c.host.startsWith('http://') && (!form.channelIds.length || form.channelIds.includes(c.id)))" class="text-sm text-warning">
             已包含 HTTP 渠道，节点到上游的请求正文和凭据将明文传输。
           </p>
-          <p v-if="changed.length" class="text-sm text-amber-600">
+          <p v-if="changed.length" class="text-sm text-warning">
             原授权的渠道已失效或上游地址有变化，请核对后重新选择。
           </p>
           <label class="flex items-center gap-2 text-sm"><Switch v-model="form.enabled" />启用节点，在线后在 API Keys 展示</label>

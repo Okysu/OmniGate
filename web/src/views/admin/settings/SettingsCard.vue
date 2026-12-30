@@ -24,7 +24,7 @@ defineEmits<{ save: [], discard: [] }>()
   <SettingGroup :data-section="section" :description="description">
     <template #title>
       {{ title }}
-      <Badge v-if="dirty" variant="outline" class="border-amber-500/40 text-amber-700 dark:text-amber-400">
+      <Badge v-if="dirty" variant="outline" class="border-warning/40 text-warning">
         未保存
       </Badge>
     </template>

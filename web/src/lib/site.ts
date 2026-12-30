@@ -4,10 +4,18 @@ import type { SystemInfo } from './types'
 
 export const DEFAULT_SITE_NAME = 'OmniGate'
 
+/**
+ * Name to show until `/api/system/info` answers. The server writes the configured name into
+ * the page title, so a renamed site never flashes the default. Read before the router runs.
+ */
+const BOOT_SITE_NAME = (typeof document === 'undefined' ? '' : document.title.trim()) || DEFAULT_SITE_NAME
+
 type InfoLike = Pick<SystemInfo, 'name' | 'siteName' | 'announcement' | 'landingEnabled' | 'docsUrl' | 'publicModelPlaza'> | null | undefined
 
 /** Display name of this deployment: `siteName`, else "OmniGate". */
 export function siteNameOf(info: InfoLike): string {
+  if (!info)
+    return BOOT_SITE_NAME
   const s = typeof info?.siteName === 'string' ? info.siteName.trim() : ''
   return s || DEFAULT_SITE_NAME
 }

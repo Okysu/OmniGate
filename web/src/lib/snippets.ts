@@ -100,7 +100,7 @@ function speechCurlSnippet(baseUrl: string, key: string, modelJson: string): str
   -H "Content-Type: application/json" \\
   -d ${shellJson(`{
     "model": ${modelJson},
-    "input": "你好，欢迎使用 OmniGate。",
+    "input": "你好，很高兴见到你。",
     "voice": "alloy"
   }`)} \\
   --output speech.mp3`
@@ -118,7 +118,7 @@ client = OpenAI(
 with client.audio.speech.with_streaming_response.create(
     model=${modelJson},
     voice="alloy",
-    input="你好，欢迎使用 OmniGate。",
+    input="你好，很高兴见到你。",
 ) as response:
     response.stream_to_file("speech.mp3")`
 }

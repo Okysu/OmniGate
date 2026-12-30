@@ -6,6 +6,7 @@ import type { BulkSubscriptionResult, Plan, ResetCardBatch, ResetCardIssueInput,
 import { computed, reactive, ref, watch } from 'vue'
 import { Loader2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
+import DateTimePicker from '@/components/DateTimePicker.vue'
 import FormField from '@/components/FormField.vue'
 import MultiSelect from '@/components/MultiSelect.vue'
 import UserPicker from '@/components/UserPicker.vue'
@@ -140,7 +141,7 @@ async function submit() {
       <DialogHeader>
         <DialogTitle>发放重置卡</DialogTitle>
         <DialogDescription>
-          用户在「钱包与订阅」中对自己的订阅使用重置卡：对应额度立即清零，5 小时 / 每周窗口保持原刷新时间。卡按窗口时长匹配规则，与规则 ID 无关。
+          用户在「钱包与订阅」中对自己的订阅使用重置卡：对应额度立即清零，5 小时 / 每周窗口保持原重置时间。卡按窗口时长匹配规则，与规则 ID 无关。
         </DialogDescription>
       </DialogHeader>
 
@@ -160,7 +161,7 @@ async function submit() {
             <Input id="card-qty" v-model="form.quantity" type="number" min="1" :max="CARD_QUANTITY_MAX" step="1" class="tabular-nums" />
           </FormField>
           <FormField label="过期时间" for="card-exp" :error="errors.expiresAt" hint="留空表示永不过期">
-            <Input id="card-exp" v-model="form.expiresAt" type="datetime-local" />
+            <DateTimePicker id="card-exp" v-model="form.expiresAt" default-time="23:59" />
           </FormField>
         </div>
 
@@ -203,7 +204,7 @@ async function submit() {
         />
       </form>
 
-      <DialogFooter class="items-center">
+      <DialogFooter class="sm:items-center">
         <p v-if="formError" class="text-destructive mr-auto text-xs" role="alert">
           {{ formError }}
         </p>

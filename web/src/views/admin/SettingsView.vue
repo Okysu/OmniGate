@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_SITE_NAME } from '@/lib/site'
 import type { SettingsForm } from '@/lib/settingsForm'
 import type { SectionTab } from '@/components/settings/SectionTabs.vue'
 import type { SettingsResponse, SettingsSection } from '@/lib/types'
@@ -345,7 +346,7 @@ const registrationOptions = REGISTRATION_MODES.map(m => ({ value: m, title: REGI
       <template #site>
         <SettingsCard v-bind="card('site')" title="站点" description="名称、公告与对外公开的页面。" @save="save('site')" @discard="discard('site')">
           <SettingField v-bind="field('site.name')" label="站点名称" for="set-site-name" :hint="`显示在顶栏、侧边栏、浏览器标题和首页，最多 ${LIMITS.nameMax} 个字符。`">
-            <Input id="set-site-name" v-model="form.site.name" :maxlength="LIMITS.nameMax" placeholder="OmniGate" :aria-invalid="!!errors['site.name']" />
+            <Input id="set-site-name" v-model="form.site.name" :maxlength="LIMITS.nameMax" :placeholder="DEFAULT_SITE_NAME" :aria-invalid="!!errors['site.name']" />
           </SettingField>
           <SettingField v-bind="field('site.docsUrl')" label="文档链接" for="set-site-docs">
             <Input id="set-site-docs" v-model="form.site.docsUrl" type="url" placeholder="https://docs.example.com" class="font-mono text-xs" :aria-invalid="!!errors['site.docsUrl']" />
@@ -390,7 +391,7 @@ const registrationOptions = REGISTRATION_MODES.map(m => ({ value: m, title: REGI
               <div class="bg-background self-start overflow-hidden rounded-lg border" data-testid="announcement-preview">
                 <div class="bg-muted/60 flex h-8 items-center gap-2 border-b px-3">
                   <span class="bg-primary size-3 rounded-sm" />
-                  <span class="truncate text-xs font-semibold">{{ form.site.name.trim() || 'OmniGate' }}</span>
+                  <span class="truncate text-xs font-semibold">{{ form.site.name.trim() || DEFAULT_SITE_NAME }}</span>
                   <span class="text-muted-foreground ml-auto text-xs">预览</span>
                 </div>
                 <AnnouncementBanner v-if="form.site.announcement.trim()" :text="form.site.announcement" preview />
@@ -415,7 +416,7 @@ const registrationOptions = REGISTRATION_MODES.map(m => ({ value: m, title: REGI
           <SettingField v-if="form.auth.registrationMode === 'restricted'" v-bind="field('auth.allowedEmailDomains')" layout="stacked" label="允许的邮箱域名" for="set-auth-domains">
             <DomainTagsInput id="set-auth-domains" v-model="form.auth.allowedEmailDomains" :invalid="!!errors['auth.allowedEmailDomains']" />
             <template #hint>
-              <span v-if="restrictedWithoutDomains" class="text-amber-700 dark:text-amber-400">列表为空时，只有 OMNIGATE_AUTH_ALLOWED_IDENTITIES 中列出的用户可以自动注册。</span>
+              <span v-if="restrictedWithoutDomains" class="text-warning">列表为空时，只有 OMNIGATE_AUTH_ALLOWED_IDENTITIES 中列出的用户可以自动注册。</span>
               <template v-else>
                 域名完全相同才会自动创建账号，不含子域名，不区分大小写。可粘贴多个。
               </template>
@@ -435,7 +436,7 @@ const registrationOptions = REGISTRATION_MODES.map(m => ({ value: m, title: REGI
               <template v-else>
                 只记录费用，不拦截请求，适合个人自用。
               </template>
-              <span v-if="enforceTurningOn" class="mt-1 block text-amber-700 dark:text-amber-400">保存后立即生效，请确认用户已有足够余额。</span>
+              <span v-if="enforceTurningOn" class="mt-1 block text-warning">保存后立即生效，请确认用户已有足够余额。</span>
               <span class="mt-1 block">与「兑换码」页面中的「余额强制」是同一个设置。</span>
             </template>
           </SettingField>
@@ -528,7 +529,7 @@ const registrationOptions = REGISTRATION_MODES.map(m => ({ value: m, title: REGI
                 </SelectContent>
               </Select>
               <template #hint>
-                <span :class="form.notifications.security === 'none' ? 'text-amber-700 dark:text-amber-400' : ''">
+                <span :class="form.notifications.security === 'none' ? 'text-warning' : ''">
                   {{ SMTP_SECURITY_HINTS[form.notifications.security] }}<template v-if="form.notifications.security === 'none' && isProduction">
                     当前为生产环境，保存会被拒绝。
                   </template>
@@ -566,7 +567,7 @@ const registrationOptions = REGISTRATION_MODES.map(m => ({ value: m, title: REGI
               </div>
             </SettingField>
             <SettingField v-bind="field('notifications.smtp.from')" label="发件人" for="set-smtp-from" hint="需与 SMTP 账号允许的发件地址一致。">
-              <Input id="set-smtp-from" v-model="form.notifications.from" placeholder="OmniGate <noreply@example.com>" class="font-mono text-xs" :aria-invalid="!!errors['notifications.smtp.from']" data-testid="smtp-from" />
+              <Input id="set-smtp-from" v-model="form.notifications.from" :placeholder="`${form.site.name.trim() || DEFAULT_SITE_NAME} <noreply@example.com>`" class="font-mono text-xs" :aria-invalid="!!errors['notifications.smtp.from']" data-testid="smtp-from" />
             </SettingField>
             <SettingField v-bind="field('notifications.emailRateLimitPerHour')" label="每用户邮件上限" for="set-ntf-rate" hint="超出的邮件合并为一封摘要，默认 20。">
               <UnitInput id="set-ntf-rate" v-model="form.notifications.emailRateLimitPerHour" type="number" min="1" :max="LIMITS.emailRateLimitPerHour[1]" step="1" suffix="封 / 小时" :aria-invalid="!!errors['notifications.emailRateLimitPerHour']" data-testid="smtp-rate" />

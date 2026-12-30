@@ -2,16 +2,15 @@
 import type { NormalizedLimits } from '@/lib/limits'
 import type { QuotaOverflow, Subscription, Wallet } from '@/lib/types'
 import { computed } from 'vue'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useCurrency } from '@/composables/useCurrency'
 import { useDeadlineClock } from '@/composables/useDeadlineClock'
 import { formatDateTime } from '@/lib/format'
-import { availableWeeklyFlex, isDepletedPack, QUOTA_OVERFLOW_BADGE, weeklyFlexDeadline } from '@/lib/quota'
-import SubscriptionUsage from './SubscriptionUsage.vue'
+import { availableWeeklyFlex, isDepletedPack, weeklyFlexDeadline } from '@/lib/quota'
+import RuleUsageItem from './RuleUsageItem.vue'
 import WalletPanel from './WalletPanel.vue'
 
-/** Overview: wallet balance beside the quota windows of the plan used first. */
+/** Overview: every plan with what is left and when it resets, beside the wallet. */
 const props = defineProps<{
   wallet: Wallet | null
   walletError?: string | null
@@ -23,10 +22,15 @@ const props = defineProps<{
 
 const { money } = useCurrency()
 const visible = computed(() => props.subscriptions?.filter(s => !isDepletedPack(s)) ?? [])
-const current = computed(() => visible.value[0])
-const now = useDeadlineClock(() => [weeklyFlexDeadline(current.value?.rules[0])])
-const offer = computed(() => availableWeeklyFlex(current.value?.rules[0], now.value))
-const others = computed(() => visible.value.length - 1)
+/** Without a plan the wallet pays; the overflow preference only matters once a plan is used up. */
+const emptyNote = computed(() => {
+  if (!props.subscriptions?.length)
+    return '请求从钱包余额扣费。'
+  if (props.overflow === 'block')
+    return '套餐额度已用完，套餐内模型的请求会被拒绝，可在「钱包与订阅」中改为从余额扣费。'
+  return props.overflow === 'wallet' ? '套餐额度已用完，请求从钱包余额扣费。' : '套餐额度已用完。'
+})
+const now = useDeadlineClock(() => visible.value.map(s => weeklyFlexDeadline(s.rules[0])))
 const details = computed(() => {
   if (props.limits) {
     return [
@@ -39,49 +43,51 @@ const details = computed(() => {
 </script>
 
 <template>
-  <section class="bg-card text-card-foreground grid overflow-hidden rounded-xl border lg:grid-cols-[minmax(16rem,4fr)_11fr]" aria-label="账户余额与套餐额度">
-    <WalletPanel :wallet="wallet" :error="walletError" :details="details" />
-    <div class="@container flex min-w-0 flex-col justify-center gap-4 p-5 sm:p-6">
-      <template v-if="current">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex min-w-0 flex-wrap items-center gap-2">
-            <h2 class="truncate font-semibold">
-              {{ current.plan.name }}
+  <section class="bg-card text-card-foreground grid overflow-hidden rounded-xl border lg:grid-cols-[minmax(0,1fr)_18rem]" aria-label="套餐额度与余额">
+    <div class="min-w-0 divide-y">
+      <template v-if="visible.length">
+        <article v-for="s in visible" :key="s.id" class="@container space-y-4 p-5 sm:px-6" :aria-label="`订阅：${s.plan.name}`">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 class="min-w-0 truncate font-semibold">
+              {{ s.plan.name }}
             </h2>
-            <Badge v-if="overflow" class="bg-action/10 text-action border-transparent font-normal">
-              {{ QUOTA_OVERFLOW_BADGE[overflow] }}
-            </Badge>
-            <RouterLink v-if="others > 0" to="/console/billing" class="text-muted-foreground hover:text-foreground text-sm underline-offset-4 hover:underline">
-              另有 {{ others }} 个订阅
-            </RouterLink>
+            <span class="text-muted-foreground text-sm tabular-nums" :title="formatDateTime(s.endsAt)">{{ formatDateTime(s.endsAt).slice(0, 10) }} 到期</span>
           </div>
-          <span class="text-muted-foreground text-sm tabular-nums" :title="formatDateTime(current.endsAt)">{{ formatDateTime(current.endsAt).slice(0, 10) }} 到期</span>
-        </div>
-        <SubscriptionUsage :rules="current.rules" :now="now" :overflow="overflow" />
-        <Button v-if="offer" variant="link" class="h-auto justify-start p-0 text-left whitespace-normal" as-child>
-          <RouterLink to="/console/billing">
-            可开启弹性周额度，最多提前使用 {{ money(offer.cap) }} →
-          </RouterLink>
-        </Button>
+          <div class="grid gap-x-8 gap-y-5" :class="s.rules.length > 1 ? '@md:grid-cols-2' : ''">
+            <RuleUsageItem v-for="r in s.rules" :key="r.id" :rule="r" :now="now" />
+          </div>
+          <Button v-if="availableWeeklyFlex(s.rules[0], now)" variant="link" class="h-auto justify-start p-0 text-left whitespace-normal" as-child>
+            <RouterLink to="/console/billing">
+              可开启弹性周额度，最多提前使用 {{ money(availableWeeklyFlex(s.rules[0], now)!.cap) }}
+            </RouterLink>
+          </Button>
+        </article>
       </template>
-      <div v-else-if="subscriptions" class="flex flex-wrap items-center justify-between gap-3">
+      <div v-else-if="subscriptions" class="flex h-full flex-wrap items-center justify-between gap-3 p-5 sm:px-6">
         <div class="space-y-1">
           <h2 class="font-semibold">
-            暂无可用套餐
+            没有可用的套餐
           </h2>
           <p class="text-muted-foreground text-sm">
-            {{ overflow === 'wallet' ? '请求按钱包余额计费。' : '可前往「钱包与订阅」查看套餐和计费设置。' }}
+            {{ emptyNote }}
           </p>
         </div>
-        <Button variant="outline" size="sm" as-child>
+        <Button size="sm" as-child>
           <RouterLink to="/console/store">
             购买套餐
           </RouterLink>
         </Button>
       </div>
-      <p v-else class="text-muted-foreground text-sm">
+      <p v-else class="text-muted-foreground p-5 text-sm sm:px-6">
         套餐额度可在「钱包与订阅」中查看。
       </p>
     </div>
+    <WalletPanel class="border-t lg:border-t-0 lg:border-l" :wallet="wallet" :error="walletError" :details="details">
+      <Button variant="outline" size="sm" as-child>
+        <RouterLink to="/console/billing">
+          充值与明细
+        </RouterLink>
+      </Button>
+    </WalletPanel>
   </section>
 </template>

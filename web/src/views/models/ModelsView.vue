@@ -3,7 +3,7 @@ import type { PricePrefill } from './PriceDialog.vue'
 import type { Channel, ModelEntry, Price, PriceKind } from '@/lib/types'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Boxes, Plus, RefreshCw, Search, Tags } from '@lucide/vue'
+import { Boxes, Plus, RefreshCw, Tags } from '@lucide/vue'
 import DataPagination from '@/components/DataPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
@@ -11,8 +11,8 @@ import PageHeader from '@/components/PageHeader.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterSelect from '@/components/filters/FilterSelect.vue'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -25,7 +25,6 @@ import { isFullChannel } from '@/lib/types'
 import { useAuthStore } from '@/stores/auth'
 import ModelInfoTab from './ModelInfoTab.vue'
 import ScheduleBadge from '@/components/ScheduleBadge.vue'
-import SuggestInput from '@/components/SuggestInput.vue'
 import { hasSchedule } from '@/lib/priceSchedule'
 import { hasTiers, resolveTiers } from '@/lib/priceTiers'
 import TierBadge from '@/components/pricing/TierBadge.vue'
@@ -100,7 +99,6 @@ function isFuture(iso: string): boolean {
 const page = computed(() => queryInt(route.query.page, 1))
 const kindFilter = computed(() => queryStr(route.query.kind) || ALL)
 const modelFilter = computed(() => queryStr(route.query.model))
-const modelFilterInput = ref(modelFilter.value)
 
 const prices = ref<Price[]>([])
 const pricesTotal = ref(0)
@@ -143,9 +141,6 @@ function setPriceQuery(next: Record<string, string | number | undefined>) {
   for (const [k, v] of Object.entries(next))
     q[k] = v === undefined || v === '' || v === ALL || v === 1 ? undefined : String(v)
   void router.replace({ query: q as Record<string, string> })
-}
-function applyModelFilter() {
-  setPriceQuery({ model: modelFilterInput.value.trim(), page: undefined })
 }
 
 // Channels: names for cost prices and the channel picker in the dialog.
@@ -235,10 +230,7 @@ const modelNames = computed(() =>
       <TabsContent value="catalog">
         <Card>
           <CardContent class="space-y-4">
-            <div class="relative w-full sm:max-w-xs">
-              <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-              <Input v-model="modelSearch" placeholder="搜索模型" class="pl-8" aria-label="搜索模型" />
-            </div>
+            <FilterBar v-model:search="modelSearch" placeholder="搜索模型" />
 
             <ErrorState v-if="modelsError" :error="modelsError" @retry="loadModels" />
             <div v-else-if="modelsLoading && models.length === 0" class="space-y-2">
@@ -324,30 +316,10 @@ const modelNames = computed(() =>
       <TabsContent v-if="canManage" value="prices">
         <Card>
           <CardContent class="space-y-4">
-            <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Select :model-value="kindFilter" @update:model-value="(v) => setPriceQuery({ kind: String(v), page: undefined })">
-                <SelectTrigger class="w-full sm:w-36" aria-label="按类型过滤">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem :value="ALL">
-                    全部类型
-                  </SelectItem>
-                  <SelectItem value="sell">
-                    售价
-                  </SelectItem>
-                  <SelectItem value="cost">
-                    成本价
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-              <form class="flex w-full gap-2 sm:max-w-sm" @submit.prevent="applyModelFilter">
-                <SuggestInput v-model="modelFilterInput" :options="modelNames" placeholder="按模型名精确过滤" mono clearable class="flex-1" aria-label="按模型过滤" @select="applyModelFilter" @clear="applyModelFilter" />
-                <Button type="submit" variant="outline">
-                  过滤
-                </Button>
-              </form>
-            </div>
+            <FilterBar :active="kindFilter !== ALL || !!modelFilter" @clear="setPriceQuery({ kind: undefined, model: undefined, page: undefined })">
+              <FilterSelect label="模型" :model-value="modelFilter" :options="modelNames.map(m => ({ value: m, label: m }))" allow-custom @update:model-value="v => setPriceQuery({ model: String(v), page: undefined })" />
+              <FilterSelect label="类型" :none="ALL" :model-value="kindFilter" :options="[{ value: 'sell', label: '售价' }, { value: 'cost', label: '成本价' }]" @update:model-value="v => setPriceQuery({ kind: String(v), page: undefined })" />
+            </FilterBar>
 
             <ErrorState v-if="pricesError" :error="pricesError" @retry="loadPrices" />
             <div v-else-if="pricesLoading && prices.length === 0" class="space-y-2">
@@ -383,7 +355,7 @@ const modelNames = computed(() =>
                   <TableRow v-for="p in prices" :key="p.id">
                     <TableCell class="whitespace-nowrap">
                       {{ formatDateTime(p.effectiveAt) }}
-                      <Badge v-if="isFuture(p.effectiveAt)" variant="outline" class="ml-1 border-amber-500/50 text-amber-700 dark:text-amber-400">
+                      <Badge v-if="isFuture(p.effectiveAt)" variant="outline" class="ml-1 border-warning/50 text-warning">
                         待生效
                       </Badge>
                     </TableCell>

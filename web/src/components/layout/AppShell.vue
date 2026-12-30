@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { useAuthStore } from '@/stores/auth'
-import { announcementOf } from '@/lib/site'
+import { announcementOf, siteNameOf } from '@/lib/site'
 import { useSystemStore } from '@/stores/system'
 
 const auth = useAuthStore()
@@ -22,6 +22,7 @@ const requiredPermission = computed(() => {
   return typeof p === 'function' ? p(route.query) : p
 })
 const retrying = ref(false)
+const siteName = computed(() => siteNameOf(system.info))
 const announcement = computed(() => announcementOf(system.info))
 
 onMounted(() => {
@@ -51,7 +52,7 @@ async function retry() {
             <ServerCrash class="size-5" />
           </span>
           <div>
-            <CardTitle>无法连接到 OmniGate 服务</CardTitle>
+            <CardTitle>无法连接到 {{ siteName }}</CardTitle>
             <CardDescription>{{ auth.error.message }}</CardDescription>
           </div>
         </div>
@@ -68,29 +69,25 @@ async function retry() {
     </Card>
   </div>
 
-  <div v-else class="[--header-height:calc(--spacing(14))]">
-    <SidebarProvider class="flex flex-col">
+  <SidebarProvider v-else class="[--header-height:3rem] [--section-top:4rem] md:[--header-height:0px] md:[--section-top:1.5rem]">
+    <AppSidebar />
+    <SidebarInset class="min-w-0">
       <AppHeader />
-      <div class="flex flex-1">
-        <AppSidebar />
-        <SidebarInset class="bg-background min-w-0">
-          <AnnouncementBanner :text="announcement" />
-          <div :class="route.meta.fullBleed ? 'flex min-h-0 w-full flex-1 flex-col' : 'mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 sm:px-8 sm:py-8'">
-            <!-- Cosmetic gate: the backend enforces permissions; this just avoids rendering
-                 a page full of 403s when someone opens a URL they cannot use. -->
-            <ForbiddenPage
-              v-if="requiredPermission && auth.user && !auth.can(requiredPermission)"
-              :title="route.meta.title ?? ''"
-              :permission="requiredPermission"
-            />
-            <RouterView v-else v-slot="{ Component }">
-              <Transition name="page-enter" mode="out-in">
-                <component :is="Component" :key="route.path" />
-              </Transition>
-            </RouterView>
-          </div>
-        </SidebarInset>
+      <AnnouncementBanner :text="announcement" class="md:rounded-t-xl" />
+      <div :class="route.meta.fullBleed ? 'flex min-h-0 w-full flex-1 flex-col' : 'mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-8 sm:py-8'">
+        <!-- Cosmetic gate: the backend enforces permissions; this just avoids rendering
+             a page full of 403s when someone opens a URL they cannot use. -->
+        <ForbiddenPage
+          v-if="requiredPermission && auth.user && !auth.can(requiredPermission)"
+          :title="route.meta.title ?? ''"
+          :permission="requiredPermission"
+        />
+        <RouterView v-else v-slot="{ Component }">
+          <Transition name="page-enter" mode="out-in">
+            <component :is="Component" :key="route.path" />
+          </Transition>
+        </RouterView>
       </div>
-    </SidebarProvider>
-  </div>
+    </SidebarInset>
+  </SidebarProvider>
 </template>

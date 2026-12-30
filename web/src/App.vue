@@ -3,6 +3,7 @@ import { watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { TooltipProvider } from 'reka-ui'
 import { Toaster } from '@/components/ui/sonner'
+import ConfirmHost from '@/components/ConfirmHost.vue'
 import { useTheme } from '@/composables/useTheme'
 import { pageTitle, siteNameOf } from '@/lib/site'
 import { useSystemStore } from '@/stores/system'
@@ -23,5 +24,6 @@ watch(() => [siteNameOf(system.info), route.meta.title, route.name] as const, ([
   <TooltipProvider :delay-duration="300">
     <RouterView />
   </TooltipProvider>
+  <ConfirmHost />
   <Toaster :theme="resolved" position="bottom-right" close-button />
 </template>

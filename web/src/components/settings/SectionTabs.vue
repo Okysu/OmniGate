@@ -56,7 +56,7 @@ watch(model, () => {
           <span
             v-if="s.mark"
             class="size-1.5 shrink-0 rounded-full"
-            :class="[s.mark === 'error' ? 'bg-destructive' : 'bg-amber-500', vertical ? 'ml-auto' : '']"
+            :class="[s.mark === 'error' ? 'bg-destructive' : 'bg-warning', vertical ? 'ml-auto' : '']"
           >
             <span class="sr-only">{{ s.mark === 'error' ? '（有错误）' : '（未保存）' }}</span>
           </span>

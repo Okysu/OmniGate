@@ -2,7 +2,7 @@
 import type { AuthProvider } from '@/lib/types'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowLeft, ArrowRight, Ban, CircleAlert, Gift, KeyRound, Loader2, LogIn, Settings2, ShieldCheck, Wallet, Zap } from '@lucide/vue'
+import { ArrowLeft, ArrowRight, Ban, CircleAlert, Gift, KeyRound, Loader2, LogIn, Settings2 } from '@lucide/vue'
 import AccountAppeal from './AccountAppeal.vue'
 import AppLogo from '@/components/AppLogo.vue'
 import GithubIcon from '@/components/GithubIcon.vue'
@@ -64,12 +64,6 @@ const registrationHint = computed(() => {
   }
 })
 
-const HIGHLIGHTS = [
-  { icon: Zap, title: '多协议统一入口', detail: 'OpenAI Chat、Responses 与 Anthropic Messages 无缝互转。' },
-  { icon: ShieldCheck, title: '多上游自动故障切换', detail: '上游限流或异常自动熔断并切至健康通道。' },
-  { icon: Wallet, title: '逐条透明计费', detail: '每次请求的耗时、Token 与花费均可实时追溯。' },
-]
-
 async function loadProviders() {
   loading.value = true
   loadError.value = null
@@ -98,95 +92,26 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="bg-background text-foreground grid min-h-svh lg:grid-cols-12" data-enter>
-    <!-- Left editorial brand panel (bold deep obsidian architectural stage on desktop) -->
-    <aside class="login-stage relative hidden flex-col justify-between overflow-hidden border-r border-white/10 bg-[#0c0d10] p-10 text-zinc-100 lg:col-span-6 lg:flex xl:p-14">
-      <div class="login-blueprint pointer-events-none absolute inset-0 opacity-35" aria-hidden="true" />
-
-      <div class="relative z-10 flex items-center justify-between gap-4">
-        <RouterLink v-if="landingEnabled" to="/" class="focus-visible:ring-ring inline-flex items-center gap-2 rounded-md outline-none focus-visible:ring-2" :aria-label="`${siteName} 首页`">
-          <AppLogo class="text-base text-white" />
-        </RouterLink>
-        <AppLogo v-else class="text-base text-white" />
-
-        <RouterLink
-          v-if="landingEnabled"
-          to="/"
-          class="m-link inline-flex items-center gap-1.5 text-[13px] font-medium text-zinc-400 transition-colors hover:text-white"
-        >
-          <ArrowLeft class="size-3.5" />
+  <div class="bg-sidebar text-foreground relative flex min-h-svh flex-col" data-enter>
+    <div class="absolute top-4 right-4 flex items-center gap-1 sm:top-6 sm:right-6">
+      <Button v-if="landingEnabled" variant="ghost" size="sm" as-child>
+        <RouterLink to="/">
+          <ArrowLeft />
           返回首页
         </RouterLink>
-      </div>
-
-      <div class="relative z-10 my-auto max-w-lg space-y-8 py-12">
-        <div class="space-y-3.5">
-          <div class="enter-line inline-flex items-center gap-2 font-mono text-xs text-blue-400" style="--enter-delay: 0ms">
-            <span class="relative flex size-2">
-              <span class="m-live-ring absolute inline-flex h-full w-full rounded-full bg-blue-400" />
-              <span class="relative inline-flex size-2 rounded-full bg-blue-400" />
-            </span>
-            <span>UNIFIED AI GATEWAY</span>
-          </div>
-          <h1 class="enter-line text-4xl leading-[1.1] font-semibold tracking-tight text-balance text-white xl:text-[44px]" style="--enter-delay: 80ms">
-            一个入口，<br>
-            接入所有大模型。
-          </h1>
-          <p class="enter-item text-base leading-relaxed text-zinc-400" style="--enter-delay: 160ms">
-            登录后即可创建 API Key、查看模型广场实时定价、管理自有上游通道与订阅配额。
-          </p>
-        </div>
-
-        <ul class="enter-item divide-y divide-white/10 border-y border-white/10" style="--enter-delay: 240ms">
-          <li v-for="h in HIGHLIGHTS" :key="h.title" class="flex items-start gap-3.5 py-4">
-            <span class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-white/6 text-zinc-100">
-              <component :is="h.icon" class="size-4" aria-hidden="true" />
-            </span>
-            <div class="min-w-0 space-y-0.5">
-              <p class="text-sm font-medium text-white">
-                {{ h.title }}
-              </p>
-              <p class="text-[13px] leading-relaxed text-zinc-400">
-                {{ h.detail }}
-              </p>
-            </div>
-          </li>
-        </ul>
-
-        <!-- Mini live protocol status strip -->
-        <div class="enter-item flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-400" style="--enter-delay: 320ms">
-          <span class="rounded border border-white/12 bg-white/5 px-2.5 py-1 text-zinc-200">/v1/chat/completions</span>
-          <span class="rounded border border-white/12 bg-white/5 px-2.5 py-1 text-zinc-200">/v1/messages</span>
-          <span class="rounded border border-white/12 bg-white/5 px-2.5 py-1 text-zinc-200">/v1/responses</span>
-        </div>
-      </div>
-
-      <div class="relative z-10 flex items-center justify-between text-xs text-zinc-500">
-        <span>{{ siteName }}</span>
-        <span v-if="system.info?.version" class="font-mono">{{ system.info.version }}</span>
-      </div>
-    </aside>
-
-    <!-- Right authentication column -->
-    <main class="relative flex flex-col items-center justify-center p-5 sm:p-10 lg:col-span-6">
-      <div class="absolute top-4 right-4 left-4 flex items-center justify-between sm:top-6 sm:right-6 sm:left-6 lg:left-auto">
-        <RouterLink v-if="landingEnabled" to="/" class="lg:hidden" :aria-label="`${siteName} 首页`">
-          <AppLogo class="text-base" />
-        </RouterLink>
-        <div v-else class="lg:hidden">
-          <AppLogo class="text-base" />
-        </div>
-        <ThemeToggle />
-      </div>
-
-      <div class="enter-item flex w-full max-w-[400px] flex-col gap-6 pt-12 lg:pt-0" style="--enter-delay: 100ms">
+      </Button>
+      <ThemeToggle />
+    </div>
+    <main class="flex flex-1 flex-col items-center justify-center p-5 sm:p-10">
+      <div class="enter-item flex w-full max-w-[400px] flex-col gap-6">
+        <AppLogo class="self-center text-lg" />
         <Card class="p-0">
           <CardHeader class="space-y-1.5 px-6 pt-7 pb-2">
-            <CardTitle class="text-2xl font-semibold tracking-tight">
+            <CardTitle class="text-xl font-semibold">
               登录 {{ siteName }}
             </CardTitle>
             <CardDescription class="text-sm">
-              使用已配置的身份提供方登录控制台
+              选择一种方式继续
             </CardDescription>
           </CardHeader>
 
@@ -240,7 +165,7 @@ onMounted(() => {
                 管理员尚未配置登录方式
               </div>
               <p class="text-muted-foreground leading-relaxed">
-                OmniGate 仅支持通过外部身份提供方登录。请在服务端设置以下环境变量后重启服务：
+                本站仅支持通过外部身份提供方登录。请在服务端设置以下环境变量后重启服务：
               </p>
               <ul class="text-muted-foreground bg-muted/60 space-y-1 rounded-md p-2.5 font-mono text-xs break-all">
                 <li>OMNIGATE_AUTH_GITHUB_CLIENT_ID</li>
@@ -284,20 +209,10 @@ onMounted(() => {
           </CardFooter>
         </Card>
 
-        <p v-if="system.info" class="text-muted-foreground text-center font-mono text-xs lg:hidden">
-          {{ system.info.name }} · {{ system.info.version }}
+        <p v-if="system.info" class="text-muted-foreground text-center font-mono text-xs">
+          {{ system.info.version }}
         </p>
       </div>
     </main>
   </div>
 </template>
-
-<style scoped>
-.login-blueprint {
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
-  background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse 85% 75% at 25% 20%, black 25%, transparent 80%);
-}
-</style>

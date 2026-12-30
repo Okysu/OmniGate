@@ -73,7 +73,7 @@ export function compareGroup(cards: PurchaseCard[], fits: Map<string, PlanFit>, 
     const partial = candidates.every(c => c.fit.unmatched > 0)
     const reason = sparse ? '记录还少，满 3 个活跃日和 5 次请求再推荐。'
       : partial ? '没有一档能涵盖本组用过的全部模型。'
-        : '暂时没有单份能完整覆盖的月套餐，可对比下方额度不足的天数。'
+        : '暂时没有单份能完整覆盖的月套餐，可按各档额度自行选择。'
     return { requests, reason, choice: null, wallet: null }
   }
   const spent = choice.fit.replay.walletOnlyTotal

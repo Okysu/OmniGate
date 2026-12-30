@@ -142,10 +142,10 @@ function open(p: Plugin) {
 
     <div
       v-if="canTrust && pendingCount > 0"
-      class="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm"
+      class="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-sm"
       role="status"
     >
-      <Hourglass class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+      <Hourglass class="mt-0.5 size-4 shrink-0 text-warning" />
       <p>
         有 <span class="font-medium tabular-nums">{{ pendingCount }}</span> 个插件的新版本等待权限审批。批准前，渠道仍使用已批准的旧版本。
       </p>
@@ -215,7 +215,7 @@ function open(p: Plugin) {
                     <Badge
                       v-if="p.pending"
                       variant="outline"
-                      class="border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                      class="border-warning/50 bg-warning/10 text-warning"
                       :title="`v${p.pending.version} 等待权限审批`"
                     >
                       v{{ p.pending.version }} 待审批

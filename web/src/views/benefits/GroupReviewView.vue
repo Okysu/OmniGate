@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { RefreshCw, Search } from '@lucide/vue'
+import { RefreshCw } from '@lucide/vue'
+import DateTimePicker from '@/components/DateTimePicker.vue'
 import Disclosure from '@/components/Disclosure.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterSelect from '@/components/filters/FilterSelect.vue'
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import DataPagination from '@/components/DataPagination.vue'
@@ -104,25 +105,9 @@ async function decide(a: Application, action: string) {
         </Button>
       </template>
     </PageHeader>
-    <div class="flex flex-wrap gap-2">
-      <div class="relative w-full sm:w-72">
-        <Search aria-hidden="true" class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input v-model="search" class="pl-9" aria-label="搜索用户或申请资料" placeholder="搜索用户名、学号或申请资料" />
-      </div>
-      <Select v-model="status">
-        <SelectTrigger aria-label="筛选审核状态" class="w-36">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">
-            全部状态
-          </SelectItem>
-          <SelectItem v-for="(label, value) in applicationStatuses" :key="value" :value="value">
-            {{ label }}
-          </SelectItem>
-        </SelectContent>
-      </Select>
-    </div>
+    <FilterBar v-model:search="search" placeholder="搜索用户名、学号或申请资料" :active="status !== 'all'" @clear="status = 'all'">
+      <FilterSelect v-model="status" label="状态" none="all" :options="Object.entries(applicationStatuses).map(([value, label]) => ({ value, label }))" />
+    </FilterBar>
     <p v-if="error" role="alert" class="text-sm text-destructive">
       {{ error }}
     </p>
@@ -177,7 +162,7 @@ async function decide(a: Application, action: string) {
               </Disclosure>
             </TableCell>
             <TableCell>
-              <Input v-if="a.status === 'pending' && canDecide(a)" v-model="dates[a.userId]" type="date" class="h-8 w-36" :aria-label="a.name + ' 的资格有效至，可留空'" title="可留空" />
+              <DateTimePicker v-if="a.status === 'pending' && canDecide(a)" v-model="dates[a.userId]" date-only time-zone="Asia/Shanghai" placeholder="长期有效" class="h-8 w-36" :aria-label="a.name + ' 的资格有效至，可留空'" />
               <span v-else-if="a.validUntil">{{ new Date(a.validUntil).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) }}</span>
               <span v-else class="text-muted-foreground">—</span>
             </TableCell>

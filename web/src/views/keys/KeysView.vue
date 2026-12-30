@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { MultiSelectOption } from '@/components/MultiSelect.vue'
 import type { ChannelView, GatewayKey, KeyCreated, KeySpendUsage, QuotaOverflow, SpendLimit } from '@/lib/types'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { BarChart3, KeyRound, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCw, Trash2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -9,7 +10,7 @@ import CopyButton from '@/components/CopyButton.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/PageHeader.vue'
-import QuotaBar from '@/components/quota/QuotaBar.vue'
+import QuotaMeter from '@/components/quota/QuotaMeter.vue'
 import SecretOnceDialog from '@/components/SecretOnceDialog.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -23,8 +24,8 @@ import { errorMessage, isVersionConflict } from '@/lib/api'
 import { billingApi, fetchAllChannels, keysApi, modelsApi } from '@/lib/endpoints'
 import { formatDateTime, formatRelative } from '@/lib/format'
 import { CHANNEL_TYPE_LABELS } from '@/lib/labels'
-import { amountRatio, levelOf, normalizeBillingLimits, normalizeSpendLimit, percentText, spendLimitText } from '@/lib/limits'
-import { effectiveQuotaOverflow, isQuotaOverflow, KEY_QUOTA_OVERFLOW_LABELS, QUOTA_OVERFLOW_SHORT } from '@/lib/quota'
+import { amountLeft, normalizeBillingLimits, normalizeSpendLimit, spendLimitText } from '@/lib/limits'
+import { effectiveQuotaOverflow, isQuotaOverflow, KEY_QUOTA_OVERFLOW_LABELS, QUOTA_OVERFLOW_SHORT, resetAt } from '@/lib/quota'
 import { useAuthStore } from '@/stores/auth'
 import KeyFormDialog from './KeyFormDialog.vue'
 import KeyUsageDialog from './KeyUsageDialog.vue'
@@ -39,7 +40,8 @@ async function loadBases() {
     bases.value = (await keysApi.bases()).items
   }
   catch {
-    bases.value = bases.value.filter(b => b.id === 'master')
+    const master = bases.value.filter(b => b.id === 'master')
+    bases.value = master.length ? master : [{ id: 'master', baseUrl: `${location.origin}/v1` }]
   }
 }
 onMounted(() => {
@@ -87,18 +89,19 @@ async function loadSpend() {
 function spendLimitOf(k: GatewayKey): SpendLimit | null {
   return normalizeSpendLimit(k.policy.spendLimit) ?? spend.value.get(k.id)?.spendLimit ?? null
 }
-function spendTitle(k: GatewayKey): string {
-  const l = spendLimitOf(k)
-  if (!l)
-    return '不限（只统计平台渠道的计费金额）'
-  const u = spend.value.get(k.id)
-  const lines = [`上限：${spendLimitText(l, money)}`]
-  if (u)
-    lines.push(`已用：${money(u.spent)}`)
-  if (u?.resetsAt)
-    lines.push(`重置：${formatDateTime(u.resetsAt)}`)
-  lines.push('只统计平台渠道的计费金额')
-  return lines.join('\n')
+/** What is left of a key's spend limit; null without a limit or before usage is known. */
+function spendLeft(k: GatewayKey) {
+  const limit = spendLimitOf(k)
+  const usage = spend.value.get(k.id)
+  if (!limit || !usage)
+    return null
+  const left = amountLeft(usage.spent, limit.amount)
+  return {
+    remaining: left.ratio,
+    left: money(left.amount),
+    total: spendLimitText(limit, money),
+    reset: limit.window === 'total' ? { text: '不重置' } : usage.resetsAt ? { ...resetAt(usage.resetsAt), hint: undefined } : null,
+  }
 }
 
 // The account's 「套餐额度用完后」 setting, for keys that follow it (best effort).
@@ -153,6 +156,15 @@ function openCreate() {
   void ensureOptions()
   formOpen.value = true
 }
+// `?new=1` (command menu) opens the form once.
+const route = useRoute()
+const router = useRouter()
+onMounted(() => watch(() => route.query.new, (v) => {
+  if (v !== '1')
+    return
+  void router.replace({ query: { ...route.query, new: undefined } })
+  openCreate()
+}, { immediate: true }))
 function openEdit(k: GatewayKey) {
   editing.value = k
   void ensureOptions()
@@ -271,9 +283,6 @@ function policyBadges(k: GatewayKey): string[] {
     out.push(`${p.rpm} RPM`)
   if (p.compatMode === 'lenient')
     out.push('宽松兼容')
-  const spendLimit = normalizeSpendLimit(p.spendLimit)
-  if (spendLimit)
-    out.push(`消费上限 ${spendLimitText(spendLimit, money)}`)
   if (p.quotaOverflow === 'wallet')
     out.push('超额用钱包')
   else if (p.quotaOverflow === 'block')
@@ -307,7 +316,7 @@ function policyTitle(k: GatewayKey): string {
 
 <template>
   <div class="space-y-6">
-    <PageHeader title="API Keys" description="调用网关所用的密钥。完整密钥只在创建或轮换时显示一次。">
+    <PageHeader title="API Keys" description="完整密钥只在创建或轮换时显示一次。">
       <template #actions>
         <Button variant="outline" size="sm" :disabled="loading" @click="load">
           <RefreshCw :class="loading ? 'animate-spin' : ''" />
@@ -322,7 +331,7 @@ function policyTitle(k: GatewayKey): string {
     <section v-if="bases.length" class="divide-y rounded-lg border bg-card px-4" aria-label="API Base URL">
       <div v-for="base in bases" :key="base.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
         <span class="min-w-28 font-medium">{{ base.id === 'master' ? '主站' : base.id }}</span>
-        <span v-if="base.id !== 'master'" class="text-xs text-emerald-600 dark:text-emerald-400">Edge 在线</span>
+        <span v-if="base.id !== 'master'" class="text-xs text-success">Edge 在线</span>
         <code class="min-w-0 flex-1 basis-44 break-all text-xs">{{ base.baseUrl }}</code>
         <CopyButton :value="base.baseUrl" label="复制 Base URL" />
       </div>
@@ -396,19 +405,8 @@ function policyTitle(k: GatewayKey): string {
                     <span v-if="policyBadges(k).length === 0" class="text-muted-foreground text-xs">不限</span>
                   </div>
                 </TableCell>
-                <TableCell class="hidden md:table-cell" :title="spendTitle(k)" data-testid="key-spend">
-                  <div v-if="spendLimitOf(k) && spend.get(k.id)" class="w-40 space-y-1">
-                    <div class="flex items-baseline justify-between gap-2 text-xs tabular-nums">
-                      <span class="truncate">{{ money(spend.get(k.id)!.spent) }} / {{ spendLimitText(spendLimitOf(k)!, money) }}</span>
-                      <span class="text-muted-foreground shrink-0">{{ percentText(amountRatio(spend.get(k.id)!.spent, spendLimitOf(k)!.amount)) }}</span>
-                    </div>
-                    <QuotaBar
-                      :ratio="amountRatio(spend.get(k.id)!.spent, spendLimitOf(k)!.amount)"
-                      :level="levelOf(amountRatio(spend.get(k.id)!.spent, spendLimitOf(k)!.amount))"
-                      size="sm"
-                      :label="`${k.name} 消费上限用量`"
-                    />
-                  </div>
+                <TableCell class="hidden md:table-cell" title="只统计平台渠道的费用" data-testid="key-spend">
+                  <QuotaMeter v-if="spendLeft(k)" class="w-52" v-bind="spendLeft(k)!" title="消费上限" size="sm" />
                   <span v-else-if="spendLimitOf(k)" class="text-xs tabular-nums">{{ spendLimitText(spendLimitOf(k)!, money) }}</span>
                   <span v-else class="text-muted-foreground text-xs">不限</span>
                 </TableCell>

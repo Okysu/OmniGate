@@ -100,7 +100,7 @@ onMounted(load)
   <div class="space-y-6">
     <PageHeader title="管控系统" description="按渠道与模型审查请求，并按规则处理命中的账号。">
       <template v-if="tab === 'settings'" #actions>
-        <Badge v-if="dirty" variant="outline" class="border-amber-500/40 text-amber-700 dark:text-amber-400">
+        <Badge v-if="dirty" variant="outline" class="border-warning/40 text-warning">
           未保存
         </Badge>
         <Button v-if="dirty" type="button" variant="ghost" :disabled="saving" @click="discard">
@@ -227,7 +227,7 @@ onMounted(load)
         </SectionTabs>
       </TabsContent>
       <TabsContent value="events" force-mount class="data-[state=inactive]:hidden">
-        <ControlEvents ref="events" :can-replay="savedProviders > 0" />
+        <ControlEvents ref="events" :active="tab === 'events'" :can-replay="savedProviders > 0" />
       </TabsContent>
       <TabsContent value="checks">
         <ControlChecks />

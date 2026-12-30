@@ -9,8 +9,8 @@ const props = defineProps<{ source: ProtocolSource | null | undefined }>()
 const info = computed(() => protocolInfo(props.source))
 
 const CLASSES: Record<string, string> = {
-  custom: 'border-violet-500/50 bg-violet-500/10 text-violet-800 dark:text-violet-300',
-  billing: 'border-sky-500/50 bg-sky-500/10 text-sky-800 dark:text-sky-300',
+  custom: 'border-border bg-muted text-foreground',
+  billing: 'border-action/50 bg-action/10 text-action',
 }
 </script>
 

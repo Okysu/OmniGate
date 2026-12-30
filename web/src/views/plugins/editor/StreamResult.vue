@@ -19,9 +19,9 @@ const tab = ref<'timeline' | 'chunks'>('timeline')
 const chunksText = computed(() => chatChunksText(props.view.chatChunks))
 
 const EVENT_CLASSES: Record<string, string> = {
-  delta: 'border-sky-500/40 text-sky-800 dark:text-sky-300',
-  finish: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
-  usage: 'border-violet-500/40 text-violet-800 dark:text-violet-300',
+  delta: 'border-action/40 text-action',
+  finish: 'border-success/40 text-success',
+  usage: 'border-border text-foreground',
   error: 'border-destructive/50 text-destructive',
 }
 function eventClass(e: CanonicalEvent): string {
@@ -35,7 +35,7 @@ function eventClass(e: CanonicalEvent): string {
       <span class="text-muted-foreground">JS 总耗时</span>
       <span class="tabular-nums" :class="view.totalOverLimit ? 'text-destructive font-medium' : ''">{{ formatMs(view.totalMs) }} / {{ STREAM_TOTAL_LIMIT_MS / 1000 }} s</span>
       <span class="bg-muted relative h-1.5 w-24 overflow-hidden rounded-full" aria-hidden="true">
-        <span class="absolute inset-y-0 left-0 rounded-full" :class="view.totalOverLimit ? 'bg-destructive' : 'bg-emerald-500'" :style="{ width: `${Math.max(limitPercent(view.totalMs, STREAM_TOTAL_LIMIT_MS), view.totalMs > 0 ? 2 : 0)}%` }" />
+        <span class="absolute inset-y-0 left-0 rounded-full" :class="view.totalOverLimit ? 'bg-destructive' : 'bg-success'" :style="{ width: `${Math.max(limitPercent(view.totalMs, STREAM_TOTAL_LIMIT_MS), view.totalMs > 0 ? 2 : 0)}%` }" />
       </span>
       <span class="text-muted-foreground">{{ view.calls.length ? `${view.calls.length} 次调用 · ` : '' }}{{ view.events.length }} 个事件 · 单次调用上限 {{ STREAM_CALL_LIMIT_MS }} ms</span>
     </div>
@@ -71,7 +71,7 @@ function eventClass(e: CanonicalEvent): string {
             </p>
             <p class="flex items-center gap-1.5">
               <span class="bg-muted relative h-1.5 w-14 overflow-hidden rounded-full" aria-hidden="true">
-                <span class="absolute inset-y-0 left-0 rounded-full" :class="c.overLimit ? 'bg-destructive' : 'bg-emerald-500'" :style="{ width: `${Math.max(limitPercent(c.durationMs, STREAM_CALL_LIMIT_MS), c.durationMs > 0 ? 4 : 0)}%` }" />
+                <span class="absolute inset-y-0 left-0 rounded-full" :class="c.overLimit ? 'bg-destructive' : 'bg-success'" :style="{ width: `${Math.max(limitPercent(c.durationMs, STREAM_CALL_LIMIT_MS), c.durationMs > 0 ? 4 : 0)}%` }" />
               </span>
               <span class="tabular-nums" :class="c.overLimit ? 'text-destructive font-medium' : 'text-muted-foreground'" :title="`单次调用上限 ${STREAM_CALL_LIMIT_MS} ms`">{{ formatMs(c.durationMs) }}</span>
             </p>

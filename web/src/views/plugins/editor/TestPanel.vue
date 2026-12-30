@@ -247,13 +247,13 @@ const streamView = computed(() => normalizeStreamResult(result.value, { streamCa
       </div>
       <div v-else class="space-y-3">
         <div class="flex flex-wrap items-center gap-2 text-sm">
-          <CircleCheck v-if="result.ok" class="size-4 text-emerald-600 dark:text-emerald-400" />
+          <CircleCheck v-if="result.ok" class="size-4 text-success" />
           <CircleX v-else class="text-destructive size-4" />
           <span class="font-medium">{{ result.ok ? '通过' : '未通过' }}</span>
           <span class="text-muted-foreground">{{ lastName }}</span>
           <span class="text-muted-foreground ml-auto text-xs tabular-nums">{{ formatMs(result.durationMs) }}</span>
         </div>
-        <p v-if="result.expectation" class="rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-1.5 text-sm">
+        <p v-if="result.expectation" class="rounded-md border border-warning/40 bg-warning/5 px-2.5 py-1.5 text-sm">
           期望不符：{{ result.expectation }}
         </p>
         <p v-if="result.error" class="border-destructive/40 bg-destructive/5 text-destructive rounded-md border px-2.5 py-1.5 font-mono text-xs break-words whitespace-pre-wrap">
@@ -326,7 +326,7 @@ const streamView = computed(() => normalizeStreamResult(result.value, { streamCa
           </p>
           <ul v-else class="bg-muted/40 space-y-0.5 rounded-md border p-2 font-mono text-xs">
             <li v-for="(l, i) in result.logs" :key="i" class="flex gap-2">
-              <span class="w-10 shrink-0 uppercase" :class="l.level === 'error' ? 'text-destructive' : l.level === 'warn' ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'">{{ l.level }}</span>
+              <span class="w-10 shrink-0 uppercase" :class="l.level === 'error' ? 'text-destructive' : l.level === 'warn' ? 'text-warning' : 'text-muted-foreground'">{{ l.level }}</span>
               <span class="break-all whitespace-pre-wrap">{{ l.message }}</span>
             </li>
           </ul>

@@ -258,7 +258,7 @@ const currentVersionLabel = computed(() => versions.value.find(v => v.id === sta
         </AlertDescription>
       </Alert>
 
-      <div v-if="customProtocol" class="space-y-1 rounded-lg border border-violet-500/40 bg-violet-500/5 p-3 text-sm" data-testid="custom-protocol-channel-note">
+      <div v-if="customProtocol" class="space-y-1 rounded-lg border border-border bg-muted p-3 text-sm" data-testid="custom-protocol-channel-note">
         <p class="flex items-center gap-1.5 font-medium">
           <Workflow class="size-4" />
           自定义协议插件

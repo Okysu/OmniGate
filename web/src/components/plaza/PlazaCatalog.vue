@@ -2,16 +2,17 @@
 import type { CurrencyInfo } from '@/lib/money'
 import type { PlazaFilters, PlazaSort, SourceFilter } from '@/lib/plaza'
 import type { ModelCapability, PlazaModel } from '@/lib/types'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
-import { Boxes, Search, SearchX, X } from '@lucide/vue'
+import { ArrowUpDown, Boxes, SearchX } from '@lucide/vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import FilterBar from '@/components/filters/FilterBar.vue'
+import FilterSelect from '@/components/filters/FilterSelect.vue'
+import { queryStr } from '@/lib/query'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Switch } from '@/components/ui/switch'
 import {
   CAPABILITIES,
   EMPTY_FILTERS,
@@ -51,12 +52,14 @@ const props = withDefaults(defineProps<{
 })
 defineEmits<{ retry: [] }>()
 
-const ANY = '__any__'
-const filters = ref<PlazaFilters>({ ...EMPTY_FILTERS, capabilities: [] })
+const route = useRoute()
+const filters = ref<PlazaFilters>({ ...EMPTY_FILTERS, capabilities: [], q: queryStr(route.query.q) })
+watch(() => route.query.q, v => (filters.value.q = queryStr(v)))
 const sort = ref<PlazaSort>('default')
 
 const vendors = computed(() => vendorsOf(props.items))
 const protocols = computed(() => protocolsOf(props.items))
+const protocolOptions = computed(() => protocols.value.map(p => ({ value: p as string, label: PROTOCOL_DESCRIPTIONS[p]?.replace(/（.*）$/, '') ?? p })))
 const visible = computed(() => sortPlaza(filterPlaza(props.items, filters.value), sort.value))
 const filtered = computed(() => hasActiveFilters(filters.value))
 
@@ -73,18 +76,8 @@ const sourceCounts = computed<Record<SourceFilter, number>>(() => {
   return out
 })
 
-function toggleCapability(c: ModelCapability) {
-  const list = filters.value.capabilities
-  filters.value.capabilities = list.includes(c) ? list.filter(x => x !== c) : [...list, c]
-}
 function clearFilters() {
   filters.value = { ...EMPTY_FILTERS, capabilities: [] }
-}
-function onVendor(v: unknown) {
-  filters.value.vendor = v === ANY || typeof v !== 'string' ? '' : v
-}
-function onProtocol(v: unknown) {
-  filters.value.protocol = v === ANY || typeof v !== 'string' ? '' : v
 }
 function onSort(v: unknown) {
   if (v === 'default' || v === 'price' || v === 'context')
@@ -122,83 +115,21 @@ function openModel(m: PlazaModel) {
       </button>
     </div>
 
-    <!-- Search, selects, sort -->
-    <div class="flex flex-col gap-2 lg:flex-row lg:items-center" data-testid="plaza-toolbar">
-      <div class="relative w-full lg:max-w-xs">
-        <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-        <Input v-model="filters.q" placeholder="搜索模型名、厂商或标签" class="pl-8" aria-label="搜索模型" data-testid="plaza-search" />
-      </div>
-      <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-        <Select :model-value="filters.vendor || ANY" @update:model-value="onVendor">
-          <SelectTrigger class="w-full sm:w-40" aria-label="按厂商过滤" data-testid="vendor-filter">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem :value="ANY">
-              全部厂商
-            </SelectItem>
-            <SelectItem v-for="v in vendors" :key="v" :value="v">
-              {{ v }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-        <Select :model-value="filters.protocol || ANY" @update:model-value="onProtocol">
-          <SelectTrigger class="w-full sm:w-44" aria-label="按协议过滤" data-testid="protocol-filter">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem :value="ANY">
-              全部协议
-            </SelectItem>
-            <SelectItem v-for="p in protocols" :key="p" :value="p">
-              {{ PROTOCOL_DESCRIPTIONS[p]?.replace(/（.*）$/, '') ?? p }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-        <Select :model-value="sort" @update:model-value="onSort">
-          <SelectTrigger class="col-span-2 w-full sm:w-36" aria-label="排序" data-testid="plaza-sort">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem v-for="(label, key) in SORT_LABELS" :key="key" :value="key">
-              {{ label }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-    </div>
-
-    <!-- Capability chips, plan coverage, count -->
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="按能力过滤">
-        <button
-          v-for="c in CAPABILITIES"
-          :key="c.key"
-          type="button"
-          :aria-pressed="filters.capabilities.includes(c.key)"
-          class="focus-visible:ring-ring/50 h-7 rounded-full border px-3 text-xs transition-colors outline-none focus-visible:ring-3"
-          :class="filters.capabilities.includes(c.key) ? 'border-primary bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-muted'"
-          :title="c.description"
-          :data-capability="c.key"
-          @click="toggleCapability(c.key)"
-        >
-          {{ c.label }}
-        </button>
-      </div>
-      <label class="flex h-7 items-center gap-2 text-xs">
-        <Switch v-model="filters.coveredOnly" size="sm" data-testid="covered-only" />
-        {{ mode === 'mine' ? '仅显示有套餐 / 订阅覆盖' : '仅显示有套餐覆盖' }}
-      </label>
-      <div class="ml-auto flex h-7 items-center gap-2">
-        <Button v-if="filtered" variant="ghost" size="xs" @click="clearFilters">
-          <X />
-          清除过滤
-        </Button>
-        <span v-if="!loading || items.length" class="text-muted-foreground text-xs tabular-nums" data-testid="plaza-count">
-          {{ filtered ? `${visible.length} / ${items.length}` : items.length }} 个模型
-        </span>
-      </div>
-    </div>
+    <FilterBar v-model:search="filters.q" placeholder="搜索模型、厂商或标签" :active="filtered" data-testid="plaza-toolbar" @clear="clearFilters">
+      <FilterSelect v-model="filters.vendor" label="厂商" :options="vendors.map(v => ({ value: v, label: v }))" data-testid="vendor-filter" />
+      <FilterSelect label="能力" :model-value="filters.capabilities" :options="CAPABILITIES.map(c => ({ value: c.key, label: c.label }))" data-testid="capability-filter" @update:model-value="v => (filters.capabilities = v as ModelCapability[])" />
+      <FilterSelect v-model="filters.protocol" label="协议" :options="protocolOptions" data-testid="protocol-filter" />
+      <Button
+        variant="outline" size="sm" class="rounded-full font-normal" :class="filters.coveredOnly ? 'border-action/40 bg-action/7' : 'border-dashed'"
+        :aria-pressed="filters.coveredOnly" data-testid="covered-only" @click="filters.coveredOnly = !filters.coveredOnly"
+      >
+        套餐可用
+      </Button>
+      <template #end>
+        <span v-if="!loading || items.length" class="text-muted-foreground text-sm tabular-nums" data-testid="plaza-count">{{ filtered ? `${visible.length} / ${items.length}` : items.length }} 个</span>
+        <FilterSelect label="排序" :icon="ArrowUpDown" required :model-value="sort" :options="Object.entries(SORT_LABELS).map(([value, label]) => ({ value, label }))" data-testid="plaza-sort" @update:model-value="onSort" />
+      </template>
+    </FilterBar>
 
     <ErrorState v-if="error" :error="error" @retry="$emit('retry')" />
 
