@@ -54,7 +54,8 @@ export function ruleOptions(lists: readonly (readonly RuleLike[])[]): RuleOption
   }
   return [...byId.entries()].map(([id, v]) => ({
     id,
-    label: v.labels.join(' / '),
+    // Plans may name the same rule differently; a long list says no more than a few.
+    label: v.labels.length > 3 ? `${v.labels.slice(0, 3).join(' / ')} 等 ${v.labels.length} 种名称` : v.labels.join(' / '),
     lifetime: v.lifetime > 0,
     lifetimeOnly: v.lifetime === v.total,
   }))

@@ -57,6 +57,11 @@ describe('rule options', () => {
     ])
   })
 
+  it('shortens a rule that many plans name differently', () => {
+    const lists = ['甲', '乙', '丙', '丁'].map(label => [rule({ id: '5h', label })])
+    expect(ruleOptions(lists)[0]?.label).toBe('甲 / 乙 / 丙 等 4 种名称')
+  })
+
   it('uses the selected subscriptions or the chosen plan(s)', () => {
     const plans = [plan('p1', [r5h]), plan('p2', [weekly, total])]
     expect(ruleOptionsForTarget('plan', [], plans, []).map(o => o.id)).toEqual(['5h', 'weekly', 'total'])

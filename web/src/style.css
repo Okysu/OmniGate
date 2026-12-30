@@ -132,6 +132,11 @@
 }
 
 @layer base {
+  /* Grids that only set columns from a breakpoint up: below it, one column that long
+     unbroken content cannot stretch. Utilities still override this. */
+  .grid[class*=":grid-cols-"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
   * {
     @apply border-border outline-ring/50;
   }
