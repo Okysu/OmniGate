@@ -201,7 +201,7 @@ func (h *Handler) listPages(w http.ResponseWriter, r *http.Request, public bool,
 	httpx.WriteJSON(w, 200, map[string]any{"items": items})
 }
 
-// Only the authenticated workspace's posted wallet redemptions and granted
+// Only the authenticated person's real recharges and granted
 // lifetime quota are counted. Page content never determines entitlement.
 func (h *Handler) pageProgress(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -217,20 +217,31 @@ func (h *Handler) pageProgress(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, apperr.NotFound("专题"))
 		return
 	}
-	var recharge int64
 	var paid bool
 	start := time.Unix(0, 0)
 	if p.Starts != nil {
 		start = *p.Starts
 	}
-	err = h.svc.pool.QueryRow(ctx, `SELECT COALESCE(SUM(l.amount_nano),0), EXISTS(SELECT 1 FROM plan_purchases WHERE user_id=$1 AND price_nano>0)
- FROM redemptions d JOIN redeem_batches b ON b.id=d.batch_id AND b.kind='wallet_credit'
- JOIN ledger_entries l ON l.id=d.ledger_entry_id AND l.kind='grant' AND l.ref_type='redeem'
- JOIN wallets w ON w.id=l.wallet_id AND w.user_id=d.user_id
- WHERE l.amount_nano>0 AND d.user_id IN `+identity.WorkspaceIDs("$1")+` AND d.created_at>=$2 AND d.created_at<=$3`, uid, start, h.svc.now()).Scan(&recharge, &paid)
+	if err = h.svc.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM plan_purchases WHERE user_id=$1 AND price_nano>0)`, uid).Scan(&paid); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	list, err := recharges(ctx, h.svc.pool, uid)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
+	}
+	// The page shows the person's recharges in all of their workspaces.
+	var recharged money.Amount
+	now := h.svc.now()
+	for _, item := range list {
+		if item.at.Before(start) || item.at.After(now) {
+			continue
+		}
+		if recharged, err = recharged.Add(item.amount); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
 	}
 	rows, e := h.svc.pool.Query(ctx, `SELECT c.campaign_id,s.rules FROM benefit_claims c JOIN subscriptions s ON s.id=c.subscription_id WHERE c.user_id IN `+identity.WorkspaceIDs("$1"), uid)
 	if e != nil {
@@ -271,7 +282,7 @@ func (h *Handler) pageProgress(w http.ResponseWriter, r *http.Request) {
 		quota[k] = v.String()
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	httpx.WriteJSON(w, 200, map[string]any{"paid": paid, "recharge": money.Amount(recharge).String(), "quota": quota})
+	httpx.WriteJSON(w, 200, map[string]any{"paid": paid, "recharge": recharged.String(), "quota": quota})
 }
 
 const pageSelectBody = "SELECT v.body FROM benefit_pages p JOIN benefit_page_versions v ON v.slug=p.slug AND v.version=p.live_version WHERE p.slug=$1"

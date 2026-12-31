@@ -311,7 +311,7 @@ func (h *Handler) myCampaignClaims(w http.ResponseWriter, r *http.Request) {
 					httpx.WriteError(w, r, err)
 					return
 				}
-				byStart[start] = amount.String()
+				byStart[start] = amount.total.String()
 			}
 			totals[c.ID.String()] = byStart[start]
 		}

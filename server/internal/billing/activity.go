@@ -102,18 +102,16 @@ func (c *Campaign) rechargeStart() time.Time {
 	return c.StartsAt.UTC()
 }
 
-// Only posted wallet redemptions in this workspace count, never reward credits.
-func (c *Campaign) rechargeTotal(ctx context.Context, q db.Querier, user uuid.UUID, now time.Time) (money.Amount, error) {
-	var n int64
-	err := q.QueryRow(ctx, `SELECT COALESCE(SUM(l.amount_nano),0)
- FROM redemptions d JOIN redeem_batches b ON b.id=d.batch_id AND b.kind='wallet_credit'
- JOIN ledger_entries l ON l.id=d.ledger_entry_id AND l.kind='grant' AND l.ref_type='redeem'
- JOIN wallets w ON w.id=l.wallet_id AND w.user_id=d.user_id
- WHERE d.user_id=$1 AND l.amount_nano>0 AND d.created_at>=$2 AND d.created_at<=$3`, user, c.rechargeStart(), now).Scan(&n)
-	return money.Amount(n), err
+// Only real recharges in this workspace count, never reward credits.
+func (c *Campaign) rechargeTotal(ctx context.Context, q db.Querier, user uuid.UUID, now time.Time) (rechargeSum, error) {
+	list, err := recharges(ctx, q, user)
+	if err != nil {
+		return rechargeSum{}, err
+	}
+	return sumRecharges(list, user, c.rechargeStart(), now)
 }
 
-// Each group of qualifying payments earns one grant. Never count wallet adjustments,
+// Each group of qualifying payments earns one grant. Never count plain wallet adjustments,
 // campaign gifts or affiliate payments as recharges. First-ever tests include linked workspaces.
 func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now time.Time) (int, error) {
 	t := c.Trigger
@@ -167,7 +165,7 @@ func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now
 		if err != nil || threshold <= 0 {
 			return 0, err
 		}
-		return int(min(sum/threshold, money.Amount(c.PerUserLimit))), nil
+		return sum.grants(threshold, c.PerUserLimit), nil
 	}
 	matches := func(pid uuid.UUID) bool { return len(t.PlanIDs) == 0 || slices.Contains(t.PlanIDs, pid) }
 	if t.Kind == "paidActive" {
@@ -199,47 +197,44 @@ func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now
 		return 0, rows.Err()
 	}
 	first := strings.HasPrefix(t.Kind, "first")
-	var query string
-	if t.recharge() {
-		query = `SELECT d.user_id,d.created_at,l.amount_nano FROM redemptions d
- JOIN redeem_batches b ON b.id=d.batch_id AND b.kind='wallet_credit'
- JOIN ledger_entries l ON l.id=d.ledger_entry_id AND l.kind='grant' AND l.ref_type='redeem'
- JOIN wallets w ON w.id=l.wallet_id AND w.user_id=d.user_id
- WHERE l.amount_nano>0 AND d.user_id IN ` + identity.WorkspaceIDs("$1") + ` ORDER BY d.created_at,d.id`
-	} else {
-		query = `SELECT user_id,created_at,plan_id,action FROM plan_purchases WHERE price_nano>0 AND user_id IN ` + identity.WorkspaceIDs("$1") + ` ORDER BY created_at,id`
+	during := func(id uuid.UUID, at time.Time) bool {
+		return id == user && !at.Before(*c.StartsAt) && !at.After(now) && (c.EndsAt == nil || at.Before(*c.EndsAt))
 	}
-	rows, err := q.Query(ctx, query, user)
+	if t.recharge() {
+		list, err := recharges(ctx, q, user)
+		if err != nil {
+			return 0, err
+		}
+		if first && len(list) > 1 {
+			list = list[:1]
+		}
+		minAmount, err := money.Parse(t.Amount)
+		if err != nil {
+			return 0, err
+		}
+		count := 0
+		for _, r := range list {
+			if during(r.user, r.at) && r.settled == nil && r.amount >= minAmount {
+				count++
+			}
+		}
+		return min(count, c.PerUserLimit), nil
+	}
+	rows, err := q.Query(ctx, `SELECT user_id,created_at,plan_id,action FROM plan_purchases WHERE price_nano>0 AND user_id IN `+identity.WorkspaceIDs("$1")+` ORDER BY created_at,id`, user)
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
 	var count int
-
-	minAmount, _ := money.Parse(t.Amount)
 	for rows.Next() {
 		var id, pid uuid.UUID
 		var at time.Time
-		var amount money.Amount
 		var action string
-		if t.recharge() {
-			var n int64
-			err = rows.Scan(&id, &at, &n)
-			amount = money.Amount(n)
-		} else {
-			err = rows.Scan(&id, &at, &pid, &action)
-		}
-		if err != nil {
+		if err = rows.Scan(&id, &at, &pid, &action); err != nil {
 			return 0, err
 		}
-		if id == user && !at.Before(*c.StartsAt) && !at.After(now) && (c.EndsAt == nil || at.Before(*c.EndsAt)) {
-			if t.recharge() {
-				if amount >= minAmount {
-					count++
-				}
-			} else if matches(pid) && (t.Kind == "purchase" || first || action == t.Kind) {
-				count++
-			}
+		if during(id, at) && matches(pid) && (t.Kind == "purchase" || first || action == t.Kind) {
+			count++
 		}
 		if first {
 			break
@@ -248,11 +243,7 @@ func (c *Campaign) earned(ctx context.Context, q db.Querier, user uuid.UUID, now
 	if err = rows.Err(); err != nil {
 		return 0, err
 	}
-
-	if !t.recharge() {
-		count /= max(1, t.Count)
-	}
-	return min(count, c.PerUserLimit), nil
+	return min(count/max(1, t.Count), c.PerUserLimit), nil
 }
 
 // The preview is advisory. Every grant rechecks the rule, identity, stock and
@@ -267,7 +258,8 @@ func (s *Service) activityRecipients(ctx context.Context, c *Campaign) ([]sparkR
 	since := *c.StartsAt
 	if c.Trigger.recharge() {
 		since = c.rechargeStart()
-		candidates = `SELECT DISTINCT user_id FROM redemptions WHERE ledger_entry_id IS NOT NULL AND created_at>=$1 AND created_at<=$2`
+		candidates = `SELECT user_id FROM redemptions WHERE ledger_entry_id IS NOT NULL AND created_at>=$1 AND created_at<=$2
+ UNION SELECT m.user_id FROM ` + manualRecharges + ` AND m.created_at>=$1 AND m.created_at<=$2`
 	}
 	if c.Trigger.Kind == "continuous" || c.Trigger.Kind == "active" || c.Trigger.Kind == "paidActive" {
 		if c.Trigger.Kind == "paidActive" {

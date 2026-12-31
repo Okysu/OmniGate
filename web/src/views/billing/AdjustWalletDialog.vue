@@ -197,7 +197,7 @@ async function submit() {
         <p v-if="preview !== null && wallet" class="text-muted-foreground text-xs">
           调整后余额：<span class="tabular-nums" :class="amountSign(preview) < 0 ? 'text-destructive' : 'text-foreground'">{{ money(preview) }}</span>
         </p>
-        <label v-if="Number(amount) > 0" class="flex items-center gap-2 text-sm"><Checkbox v-model="growth" />真实充值，计入成长和保级（赠送、迁移和补偿请勿勾选）</label>
+        <label v-if="Number(amount) > 0" class="flex items-center gap-2 text-sm"><Checkbox v-model="growth" />真实充值，计入充值活动、成长和保级（赠送、迁移和补偿请勿勾选）</label>
         <FormField label="备注" for="adj-note" required :error="errors.note" hint="用户可在流水中看到此备注。">
           <Input id="adj-note" v-model="note" maxlength="200" placeholder="例如：故障补偿" />
         </FormField>

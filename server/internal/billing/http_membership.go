@@ -182,9 +182,12 @@ func (h *Handler) adminMembers(w http.ResponseWriter, r *http.Request) {
 	members, err := listMembers(ctx, s.pool, c, s.now())
 	memberReply(w, r, map[string]any{"config": c, "sources": sources, "members": members}, err)
 }
-func addManual(ctx context.Context, q db.Querier, id uuid.UUID) error {
-	tag, e := q.Exec(ctx, `INSERT INTO membership_entries(id,user_id,source,amount_nano,created_at)
- SELECT l.id,w.user_id,'人工充值',l.amount_nano,l.created_at FROM ledger_entries l JOIN wallets w ON w.id=l.wallet_id WHERE l.id=$1 AND l.ref_type='admin' AND l.kind='adjust' AND l.amount_nano>0 ON CONFLICT DO NOTHING`, id)
+
+// settled marks a recharge recorded after the fact: it counts towards activity
+// progress, but does not send out rewards for tiers it already reached.
+func addManual(ctx context.Context, q db.Querier, id uuid.UUID, settled *time.Time) error {
+	tag, e := q.Exec(ctx, `INSERT INTO membership_entries(id,user_id,source,amount_nano,created_at,settled_at)
+ SELECT l.id,w.user_id,'人工充值',l.amount_nano,l.created_at,$2::timestamptz FROM ledger_entries l JOIN wallets w ON w.id=l.wallet_id WHERE l.id=$1 AND l.ref_type='admin' AND l.kind='adjust' AND l.amount_nano>0 ON CONFLICT DO NOTHING`, id, settled)
 	if e != nil {
 		return e
 	}
@@ -271,7 +274,7 @@ func (h *Handler) saveMembers(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, id := range in.Manual {
-			if e = addManual(ctx, tx, id); e != nil {
+			if e = addManual(ctx, tx, id, &now); e != nil {
 				return e
 			}
 		}

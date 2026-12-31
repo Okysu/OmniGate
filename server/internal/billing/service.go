@@ -812,7 +812,7 @@ func (s *Service) AdjustWallet(ctx context.Context, actor Actor, userID uuid.UUI
 			return err
 		}
 		if in.Growth {
-			if e := addManual(ctx, tx, entry.ID); e != nil {
+			if e := addManual(ctx, tx, entry.ID, nil); e != nil {
 				return e
 			}
 		}

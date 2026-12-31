@@ -61,7 +61,7 @@ function change(value: unknown) {
         <Label for="recharge">充值门槛</Label>
         <Input id="recharge" v-model="trigger.amount" required inputmode="decimal" />
         <p class="text-muted-foreground text-xs">
-          仅计入余额兑换码的实际到账金额。累计充值每满一档可领一次，单笔充值每笔最多计一次。
+          计入余额兑换码到账，以及调整余额时勾选「真实充值」的加款。累计充值每满一档可领一次，单笔充值每笔最多计一次。
         </p>
       </div>
       <template v-else>
