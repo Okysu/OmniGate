@@ -544,6 +544,16 @@ func TestRequestLogRetention(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM request_logs`).Scan(&n); err != nil || n != 3 {
 		t.Fatalf("remaining = %d %v", n, err)
 	}
+	// The usage of removed logs is kept, and only once.
+	for range 2 {
+		var kept int64
+		if err := pool.QueryRow(ctx, `SELECT CAST(COALESCE(sum(requests), 0) AS bigint) FROM usage_daily`).Scan(&kept); err != nil || kept != 4 {
+			t.Fatalf("archived requests = %d %v", kept, err)
+		}
+		if _, err := requestlog.Prune(ctx, pool, now, 90); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if pool.Dialect() == db.SQLite { // one table: every old row is deleted
 		if len(res.DroppedPartitions) != 0 || res.DeletedRows != 4 {
 			t.Fatalf("sqlite prune = %+v", res)

@@ -107,6 +107,7 @@ import type {
   SessionsResponse,
   KeyUsage,
   KeyUsageRange,
+  UsageHistory,
   StatsSummary,
   Subscription,
   SubscriptionStatus,
@@ -332,6 +333,8 @@ export interface LogsFilter {
 }
 
 export const logsApi = {
+  /** Accumulated usage over any period of UTC days, including days without logs. */
+  usage: (query: { from?: string, to?: string, userId?: string, keyId?: string }, signal?: AbortSignal) => api.get<UsageHistory>('/api/stats/usage', { query, signal }),
   channels: (query: { from: string, to: string }, signal?: AbortSignal) => api.get<{ items: { value: string, label: string }[] }>('/api/logs/channels', { query, signal }),
   list: (params: LogsFilter & { page: number, pageSize: number }, signal?: AbortSignal) =>
     api.get<Paginated<RequestLog> & { ttftP95Ms?: number | null, tpsP95?: number | null }>('/api/logs', { query: { ...params }, signal }),

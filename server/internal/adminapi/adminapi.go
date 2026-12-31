@@ -584,6 +584,17 @@ func (h *Handler) detail(ctx context.Context, id uuid.UUID) (*Detail, error) {
 		Scan(&d.Usage30d.Requests, &charge, &d.Usage30d.Tokens); err != nil {
 		return nil, err
 	}
+	// Days whose logs are already gone when logs are kept for less than 30 days.
+	var requests, tokens, archived int64
+	if err := h.Pool.QueryRow(ctx, `SELECT CAST(COALESCE(sum(requests), 0) AS bigint), CAST(COALESCE(sum(charge_nano), 0) AS bigint),
+			CAST(COALESCE(sum(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), 0) AS bigint)
+		FROM usage_daily WHERE user_id = $1 AND day > $2`, id, now.UTC().AddDate(0, 0, -30).Format(time.DateOnly)).
+		Scan(&requests, &archived, &tokens); err != nil {
+		return nil, err
+	}
+	d.Usage30d.Requests += requests
+	d.Usage30d.Tokens += tokens
+	charge += archived
 	d.Usage30d.Charge = money.Amount(charge).String()
 	if err := h.Pool.QueryRow(ctx, `SELECT count(*) FROM channels WHERE owner_id = $1`, id).Scan(&d.Channels.Own); err != nil {
 		return nil, err

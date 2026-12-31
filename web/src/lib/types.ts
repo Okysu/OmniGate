@@ -2630,6 +2630,27 @@ export interface KeyUsageTokens {
   charge: string
 }
 
+/** Accumulated usage (GET /api/stats/usage), kept after the logs are cleaned up. */
+export interface UsageRow extends KeyUsageTokens {
+  errors: number
+  rejected: number
+  images: number
+  cacheHitRate: number | null
+  /** Usage covered by plans. */
+  quotaCharge: string
+  /** Only with stats.all. */
+  cost: string | null
+}
+export interface UsageDay { date: string }
+export interface UsageHistory {
+  from: string
+  to: string
+  totals: UsageRow
+  daily: (UsageRow & UsageDay)[]
+  byModel: (UsageRow & { model: string })[]
+  byKey: (UsageRow & { keyId: string | null, keyName: string | null })[]
+}
+
 export interface KeyUsage {
   keyId: string
   range: KeyUsageRange

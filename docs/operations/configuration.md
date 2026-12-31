@@ -114,7 +114,7 @@ OmniGate 支持两种数据库（[ADR-0009](../adr/0009-sqlite-lightweight-mode.
   驱动为纯 Go 的 `modernc.org/sqlite`（无需 cgo）。运行参数固定为：WAL 日志、`busy_timeout=5000`、`foreign_keys=ON`、
   `synchronous=NORMAL`、所有事务 `BEGIN IMMEDIATE`；写操作在进程内排队（同一时刻只有一个写事务），读操作并发。
   时间以 UTC 文本（RFC 3339，固定 9 位小数）保存，JSON 以文本保存并做 `json_valid` 校验，配额用量以十进制文本保存、在写事务内精确相加；
-  请求日志是一张表（无分区），保留期由定期 `DELETE` 实现。
+  请求日志是一张表（无分区），保留期由定期 `DELETE` 实现；清理前会先把用量汇总进 `usage_daily` 与 `usage_hours`（两种数据库相同）。
 - **PostgreSQL**（其余连接串）：支持多实例、并发写入，请求日志按月分区。
 
 迁移文件分别在 `server/migrations/postgres/` 与 `server/migrations/sqlite/`，版本号一一对应（`omnigate migrate status` 输出中的

@@ -103,7 +103,7 @@ function openLogs(model?: string) {
       <DialogHeader>
         <DialogTitle>用量统计 · {{ gatewayKey?.name }}</DialogTitle>
         <DialogDescription>
-          该 Key 的模型请求 Token 用量。「全部」覆盖保留期内的所有日志。
+          该 Key 的模型请求 Token 用量。「全部」包含日志清理后保留的累计用量。
         </DialogDescription>
       </DialogHeader>
 

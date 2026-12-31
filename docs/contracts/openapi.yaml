@@ -2620,6 +2620,28 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/stats/usage:
+    get:
+      tags: [logs]
+      operationId: getUsageHistory
+      summary: 累计用量
+      description: |
+        模型请求的累计用量，时间范围不限。请求日志按 `gateway.logRetentionDays` 清理时，被删除的部分会在同一事务中按天汇总保存（迁移 00054），
+        因此结果不受日志清理影响。升级前已经清理的日志无法找回。
+        日期为 UTC。`inputTokens` 不含缓存 token，`totalTokens` = 输入 + 缓存读取 + 缓存写入 + 输出。
+        没有 `stats.all` 时只返回自己的用量，忽略 `userId`，`cost` 为 null。`byModel`、`byKey` 各按合计 Token 倒序最多 100 项。
+      x-required-permission: stats.own
+      parameters:
+        - { name: from, in: query, description: 开始日期（含），缺省为最早, schema: { type: string, format: date } }
+        - { name: to, in: query, description: 结束日期（含），缺省为最新, schema: { type: string, format: date } }
+        - { name: userId, in: query, schema: { type: string, format: uuid } }
+        - { name: keyId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: totals、daily（date）、byModel（model）、byKey（keyId、keyName）
+          content:
+            application/json:
+              schema: { type: object }
   /api/stats/keys/{id}/usage:
     get:
       tags: [logs]
@@ -2628,7 +2650,7 @@ paths:
       description: |
         统计该 Key 的模型请求（同 `kind=model`）在时间窗口内的 Token 用量：总量与按请求模型的明细（按合计 Token 倒序）。
         `inputTokens` 不含缓存 token；`totalTokens` = 输入 + 缓存读取 + 缓存写入 + 输出；`reasoningTokens` 已包含在输出中。
-        仅 Key 的所有者或持有 `stats.all` 的用户可查，其他情况 → 404。`range=all` 时 `from` 为 null，覆盖保留期内的全部日志。
+        仅 Key 的所有者或持有 `stats.all` 的用户可查，其他情况 → 404。`range=all` 时 `from` 为 null，包含日志清理后保留的累计用量。
       x-required-permission: stats.own
       parameters:
         - name: id

@@ -16,7 +16,7 @@ import (
 )
 
 // keyUsageRanges are the windows of GET /api/stats/keys/{id}/usage; "all"
-// covers every retained log.
+// covers the whole history, including days whose logs are gone.
 var keyUsageRanges = map[string]time.Duration{"24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour, "all": 0}
 
 type keyTokens struct {
@@ -76,6 +76,10 @@ func (h *Handler) keyUsage(w http.ResponseWriter, r *http.Request) {
 		where += ` AND l.started_at >= $3`
 		args = append(args, t)
 	}
+	if window == 0 {
+		h.keyUsageAll(w, r, id, owner, to)
+		return
+	}
 	items, err := h.keyModelTokens(ctx, where, args)
 	if err != nil {
 		httpx.WriteError(w, r, err)
@@ -100,6 +104,29 @@ func (h *Handler) keyUsage(w http.ResponseWriter, r *http.Request) {
 		totals.Charge = numericString(sum)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"keyId": id, "range": rng, "from": from, "to": to, "totals": totals, "byModel": items})
+}
+
+func (h *Handler) keyUsageAll(w http.ResponseWriter, r *http.Request, id, owner uuid.UUID, to time.Time) {
+	scope := usageScope{user: &owner, key: &id}
+	tokens := func(u usageRow) keyTokens {
+		return keyTokens{Requests: u.Requests, InputTokens: u.InputTokens, CacheReadTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens,
+			OutputTokens: u.OutputTokens, ReasoningTokens: u.ReasoningTokens, TotalTokens: u.TotalTokens, Charge: u.Charge}
+	}
+	total, err := h.usageBy(r.Context(), scope, "", "", false)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	models, err := h.usageBy(r.Context(), scope, "model", " ORDER BY total DESC, requests DESC, k", false)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	items := []keyModelTokens{}
+	for _, m := range models {
+		items = append(items, keyModelTokens{Model: m.key, keyTokens: tokens(m.usageRow)})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"keyId": id, "range": "all", "from": nil, "to": to, "totals": tokens(total[0].usageRow), "byModel": items})
 }
 
 func (h *Handler) keyModelTokens(ctx context.Context, where string, args []any) ([]keyModelTokens, error) {

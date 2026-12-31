@@ -473,7 +473,7 @@ const registrationOptions = REGISTRATION_MODES.map(m => ({ value: m, title: REGI
           <SettingField v-bind="field('gateway.maxAttempts')" label="默认最多尝试次数" for="set-gw-attempts" hint="一次请求最多尝试的渠道数，含首次，1–5。">
             <UnitInput id="set-gw-attempts" v-model="form.gateway.maxAttempts" type="number" min="1" max="5" step="1" suffix="次" :aria-invalid="!!errors['gateway.maxAttempts']" />
           </SettingField>
-          <SettingField v-bind="field('gateway.logRetentionDays')" label="请求日志保留" for="set-gw-retention" hint="超过保留期的日志会定期清理，0 表示永久保留。">
+          <SettingField v-bind="field('gateway.logRetentionDays')" label="请求日志保留" for="set-gw-retention" hint="超过保留期的日志会定期清理，清理时按天汇总用量，累计统计和年度报告不受影响。0 表示永久保留。">
             <UnitInput id="set-gw-retention" v-model="form.gateway.logRetentionDays" type="number" min="0" :max="LIMITS.logRetentionDays[1]" step="1" suffix="天" :aria-invalid="!!errors['gateway.logRetentionDays']" />
           </SettingField>
           <SettingField v-bind="field('gateway.retryOn')" layout="stacked" label="默认重试条件" hint="勾选的失败类型会换下一个渠道重试，未勾选的直接返回给客户端。命中路由规则的请求使用规则自己的重试条件。">

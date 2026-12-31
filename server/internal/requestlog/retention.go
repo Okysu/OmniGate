@@ -16,7 +16,8 @@ type PruneResult struct {
 	DeletedRows       int64
 }
 
-// Prune enforces a retention of days (0 = keep everything). On PostgreSQL
+// Prune enforces a retention of days (0 = keep everything). The usage of
+// removed logs is kept in usage_daily, in the same transaction. On PostgreSQL
 // monthly partitions lying entirely before the cutoff are dropped, and older
 // rows in the boundary partition (and the default partition) are deleted; on
 // SQLite (one table) old rows are deleted. The cutoff is computed in Go so no
@@ -31,12 +32,7 @@ func Prune(ctx context.Context, pool *db.DB, now time.Time, days int) (PruneResu
 			return res, err
 		}
 	}
-	tag, err := pool.Exec(ctx, `DELETE FROM request_logs WHERE started_at < $1`, res.Cutoff)
-	if err != nil {
-		return res, err
-	}
-	res.DeletedRows = tag.RowsAffected()
-	return res, nil
+	return res, archiveRows(ctx, pool, &res)
 }
 
 // dropPartitions drops the monthly partitions that end before the cutoff.
@@ -60,13 +56,38 @@ func dropPartitions(ctx context.Context, pool *db.DB, res *PruneResult) error {
 		if end.After(res.Cutoff) {
 			continue
 		}
-		// name matched the strict pattern above, so it is a safe identifier.
-		if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS "`+name+`"`); err != nil {
+		if err := dropPartition(ctx, pool, name, res); err != nil {
 			return fmt.Errorf("drop partition %s: %w", name, err)
 		}
-		res.DroppedPartitions = append(res.DroppedPartitions, name)
 	}
 	return nil
+}
+
+// dropPartition archives and drops one partition. name must be a safe identifier.
+func dropPartition(ctx context.Context, pool *db.DB, name string, res *PruneResult) error {
+	dropped := false
+	err := db.InTx(ctx, pool, func(tx db.Tx) error {
+		// Hold back writers, so that no late log is dropped without being counted.
+		if _, err := tx.Exec(ctx, `LOCK TABLE request_logs IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&exists); err != nil || !exists {
+			return err // another instance was faster
+		}
+		for _, archive := range []func(db.Dialect, string, string) string{archiveSQL, archiveHoursSQL} {
+			if _, err := tx.Exec(ctx, archive(db.Postgres, `"`+name+`"`, "")); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `DROP TABLE "`+name+`"`)
+		dropped = err == nil
+		return err
+	})
+	if err == nil && dropped {
+		res.DroppedPartitions = append(res.DroppedPartitions, name)
+	}
+	return err
 }
 
 // RunRetention applies the retention setting once at start and then daily.

@@ -58,6 +58,14 @@ func (d Dialect) DateUTC(expr string) string {
 	return "to_char(date_trunc('day', " + expr + " AT TIME ZONE 'UTC'), 'YYYY-MM-DD')"
 }
 
+// HourUTC returns the UTC hour (0-23, integer) of a timestamp expression.
+func (d Dialect) HourUTC(expr string) string {
+	if d == SQLite {
+		return "CAST(strftime('%H', " + expr + ") AS INTEGER)"
+	}
+	return "CAST(EXTRACT(HOUR FROM " + expr + " AT TIME ZONE 'UTC') AS bigint)"
+}
+
 // JSONArrayElements returns a FROM item expanding the JSON array expr into
 // rows named alias whose element is alias.value (usable with ->, ->>).
 func (d Dialect) JSONArrayElements(expr, alias string) string {
