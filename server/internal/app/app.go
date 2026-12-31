@@ -38,6 +38,7 @@ import (
 	"omnigate/internal/notify"
 	"omnigate/internal/platform/db"
 	"omnigate/internal/platform/httpx"
+	"omnigate/internal/platform/netguard"
 	"omnigate/internal/platform/secretbox"
 	"omnigate/internal/plaza"
 	"omnigate/internal/plugin"
@@ -265,7 +266,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 		pricingH: pricing.NewHandler(prices, reg),
 		logsH:    requestlog.NewHandler(pool),
 		billing:  bill,
-		billingH: billingHandler(bill, cfg.PublicURL.String()),
+		billingH: billingHandler(bill, cfg, pool, gw),
 		logs:     logs,
 		gw:       gw,
 		tasks:    tasks,
@@ -624,8 +625,10 @@ func ensureCurrency(ctx context.Context, pool *db.DB, code string, log *slog.Log
 }
 
 // billingHandler serves /api/billing/*; publicURL builds invite links.
-func billingHandler(bill *billing.Service, publicURL string) *billing.Handler {
+func billingHandler(bill *billing.Service, cfg *config.Config, pool *db.DB, gw *gateway.Gateway) *billing.Handler {
 	h := billing.NewHandler(bill)
-	h.PublicURL = publicURL
+	h.PublicURL = cfg.PublicURL.String()
+	h.Models = &billing.PageModels{Text: gw.ControlReviewModels, Image: gw.PlatformImageModels, Complete: gw.ControlComplete, Draw: gw.PlatformImage,
+		Fetch: &http.Client{Transport: netguard.NewTransport(netguard.Options{}), Timeout: time.Minute}, Facts: requestlog.NewHandler(pool).ReportFacts}
 	return h
 }

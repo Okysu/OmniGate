@@ -2642,6 +2642,24 @@ paths:
           content:
             application/json:
               schema: { type: object }
+  /api/stats/report:
+    get:
+      tags: [logs]
+      operationId: getAnnualReport
+      summary: 我的年度报告数据
+      description: |
+        当前用户一年的汇总，按 UTC+8 划分日期。请求数只计成功的模型请求，消费含套餐用量。
+        `beats` 是消费低于自己的付费用户占比，不足 10 人时为 null。
+        `detailSince` 不为 null 时，此前的详细日志在升级前已清理，只有使用天数和消费。
+      x-required-permission: stats.own
+      parameters:
+        - { name: year, in: query, description: 缺省为今年, schema: { type: integer, minimum: 2020 } }
+      responses:
+        "200":
+          description: 年度汇总
+          content:
+            application/json:
+              schema: { type: object }
   /api/stats/keys/{id}/usage:
     get:
       tags: [logs]

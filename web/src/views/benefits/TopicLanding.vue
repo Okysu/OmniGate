@@ -14,6 +14,8 @@ import { billingApi } from '@/lib/endpoints'
 import { errorMessage } from '@/lib/api'
 import type { PurchaseOptions, ReferralInfo, ReferralRebate } from '@/lib/types'
 import { useAuthStore } from '@/stores/auth'
+import type { AnnualReport, ReportLines } from '@/lib/annualReport'
+import ReportStory from './ReportStory.vue'
 import TopicCanvas from './TopicCanvas.vue'
 const route = useRoute(),
   auth = useAuthStore()
@@ -24,6 +26,8 @@ const options = ref<PurchaseOptions>(),
   referral = ref<ReferralInfo>(),
   progress = ref<Progress>(),
   rebates = ref<ReferralRebate[]>([])
+const report = ref<AnnualReport>(),
+  lines = ref<ReportLines>()
 const error = ref(''),
   warning = ref('')
 let expiry: ReturnType<typeof setTimeout> | undefined
@@ -88,6 +92,8 @@ watch(
     referral.value = undefined
     progress.value = undefined
     rebates.value = []
+    report.value = undefined
+    lines.value = undefined
     error.value = ''
     warning.value = ''
     try {
@@ -113,6 +119,15 @@ watch(
         check()
       }
       if (!auth.isAuthenticated) return
+      if (record.page.report) {
+        const { year, model } = record.page.report
+        pageApi.report(year).then(
+          (r) => { if (id === generation) report.value = r },
+          (e) => { if (id === generation) warning.value = errorMessage(e) },
+        )
+        // The built-in lines are on screen until (and unless) the model's arrive.
+        if (model) pageApi.words(record.slug).then((r) => { if (id === generation) lines.value = r.lines }, () => {})
+      }
       const [status, personal, store, invites, rows] = await Promise.allSettled([
         benefitsApi.claims(),
         pageApi.progress(record.slug),
@@ -146,31 +161,43 @@ async function share() {
 }
 </script>
 <template>
-  <main class="mx-auto max-w-[1144px] space-y-5 px-4 py-6 sm:px-8">
-    <nav class="flex items-center justify-between">
-      <RouterLink to="/" class="mr-2 min-w-0 truncate">
-        <AppLogo />
-      </RouterLink>
-      <Button as-child variant="ghost" size="sm" class="mr-auto">
-        <RouterLink to="/console/benefits">
-          活动中心
-        </RouterLink>
-      </Button>
-      <ThemeToggle />
-      <Button v-if="!auth.isAuthenticated" as-child>
-        <RouterLink :to="{ path: '/login', query: { redirect: route.fullPath } }">
-          登录后参与
-        </RouterLink>
-      </Button>
-      <Button v-else variant="outline" @click="share">
-        <Share2 />分享专题
-      </Button>
-    </nav>
-    <p v-if="warning" role="alert">
-      {{ warning }}
-    </p>
+  <main class="min-h-svh">
+    <ReportStory
+      v-if="topic?.page.report"
+      class="!h-svh"
+      :page="topic.page"
+      :campaigns="campaigns"
+      :member="auth.isAuthenticated"
+      :report="report"
+      :lines="lines"
+      :loading="!warning"
+      :name="auth.user?.displayName"
+      :progress="progress"
+      :invited="referral?.paidInvitees"
+      :counts="claims?.counts"
+      :available="claims?.available"
+    >
+      <template #nav>
+        <nav class="mx-auto flex w-full max-w-[1120px] items-center gap-1 px-4 pt-4 text-white sm:px-10">
+          <RouterLink to="/" class="mr-auto min-w-0 truncate">
+            <AppLogo />
+          </RouterLink>
+          <Button as-child variant="ghost" size="sm" class="hover:bg-white/15 hover:text-white">
+            <RouterLink to="/console/benefits">
+              活动中心
+            </RouterLink>
+          </Button>
+          <Button variant="ghost" size="sm" class="hover:bg-white/15 hover:text-white" @click="share">
+            <Share2 />分享
+          </Button>
+        </nav>
+        <p v-if="warning" role="alert" class="mx-auto mt-3 w-full max-w-[1120px] px-4 text-sm sm:px-10">
+          {{ warning }}
+        </p>
+      </template>
+    </ReportStory>
     <TopicCanvas
-      v-if="topic"
+      v-else-if="topic"
       :page="topic.page"
       :campaigns="campaigns"
       :member="auth.isAuthenticated"
@@ -184,9 +211,42 @@ async function share() {
       :progress="progress"
       :referral="referral"
       :rebates="rebates"
-    />
-    <p v-else class="text-muted-foreground py-20 text-center">
-      {{ error || '加载专题中…' }}
-    </p>
+    >
+      <template #nav>
+        <nav class="text-foreground relative mx-auto flex w-full max-w-[1120px] items-center gap-1 px-4 pt-4 sm:px-10">
+          <RouterLink to="/" class="mr-auto min-w-0 truncate">
+            <AppLogo />
+          </RouterLink>
+          <Button as-child variant="ghost" size="sm">
+            <RouterLink to="/console/benefits">
+              活动中心
+            </RouterLink>
+          </Button>
+          <Button variant="ghost" size="sm" @click="share">
+            <Share2 />分享
+          </Button>
+          <ThemeToggle />
+        </nav>
+        <p v-if="warning" role="alert" class="relative mx-auto mt-3 w-full max-w-[1120px] px-4 text-sm sm:px-10">
+          {{ warning }}
+        </p>
+      </template>
+    </TopicCanvas>
+    <template v-else>
+      <nav class="mx-auto flex max-w-[1120px] items-center px-4 pt-4 sm:px-10">
+        <RouterLink to="/" class="mr-auto min-w-0 truncate">
+          <AppLogo />
+        </RouterLink>
+        <Button as-child variant="ghost" size="sm">
+          <RouterLink to="/console/benefits">
+            活动中心
+          </RouterLink>
+        </Button>
+        <ThemeToggle />
+      </nav>
+      <p class="text-muted-foreground px-4 py-28 text-center" role="status">
+        {{ error || '加载专题中…' }}
+      </p>
+    </template>
   </main>
 </template>

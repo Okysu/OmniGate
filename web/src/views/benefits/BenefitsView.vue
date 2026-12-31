@@ -12,6 +12,7 @@ import CampaignManager from './CampaignManager.vue'
 import CampaignCard from './CampaignCard.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import LotteryCard from './LotteryCard.vue'
+import TopicArt from './TopicArt.vue'
 import { enrollmentApi } from '@/lib/groupEnrollment'
 const assignments = ref<{ id: string, name: string }[]>([])
 onMounted(async () => { try { assignments.value = await enrollmentApi.assignments() } catch (err) { error.value = errorMessage(err) } })
@@ -90,14 +91,13 @@ onMounted(loadCampaigns)
       </Button>
     </div>
     <div v-if="pages.length && filter === 'all'" class="grid gap-4 md:grid-cols-2">
-      <RouterLink v-for="r in pages" :key="r.slug" :to="'/events/'+r.slug" class="relative isolate overflow-hidden rounded-xl p-6 text-white" :style="{backgroundColor:r.page.color}">
-        <img v-if="r.page.cover" :src="r.page.cover" alt="" referrerpolicy="no-referrer" class="absolute inset-0 -z-20 size-full object-cover">
-        <div class="absolute inset-0 -z-10 bg-black/40" />
-        <div class="text-xs">
-          活动专题 ↗
-        </div><h2 class="mt-6 text-xl font-semibold">
+      <RouterLink v-for="r in pages" :key="r.slug" :to="'/events/'+r.slug" class="relative isolate flex min-h-52 flex-col justify-end overflow-hidden rounded-xl p-6 text-white">
+        <TopicArt :banner="r.page.banner" :cover="r.page.cover" :color="r.page.color" :focus="r.page.focus" class="-z-20" />
+        <div class="absolute inset-0 -z-10 bg-gradient-to-r from-black/70 via-black/35 to-transparent" />
+        <span v-if="r.page.badge" class="mb-auto text-sm">{{ r.page.badge }}</span>
+        <h2 class="max-w-[70%] text-2xl font-semibold tracking-tight">
           {{ r.page.title }}
-        </h2><p class="mt-2 text-sm">
+        </h2><p class="mt-1.5 max-w-[70%] text-sm leading-6">
           {{ r.page.summary }}
         </p>
       </RouterLink>

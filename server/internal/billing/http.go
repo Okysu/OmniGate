@@ -20,6 +20,8 @@ type Handler struct {
 	svc *Service
 	// PublicURL is the external base URL (invite links); set before use.
 	PublicURL string
+	// Models help with activity pages; nil = not available.
+	Models *PageModels
 }
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
@@ -29,6 +31,7 @@ func (h *Handler) Routes(r chi.Router) {
 	own := r.With(auth.Require(authz.BillingOwn))
 	own.Post("/benefits/campaigns/{id}/claim", h.claimCampaign)
 	own.Get("/benefits/pages/{slug}/progress", h.pageProgress)
+	own.Post("/benefits/pages/{slug}/words", h.reportWords)
 	own.Get("/benefits/claims", h.myCampaignClaims)
 	own.Get("/billing/wallet", h.wallet)
 	own.Get("/billing/ledger", h.ledger)
@@ -46,6 +49,9 @@ func (h *Handler) AdminRoutes(r chi.Router) {
 	m.Get("/benefits/pages", h.adminPages)
 	m.Get("/benefits/pages/{slug}", h.pageHistory)
 	m.Put("/benefits/pages/{slug}", h.savePage)
+	m.Get("/benefits/page-models", h.pageModels)
+	m.Get("/benefits/images", h.listPageImages)
+	m.Post("/benefits/images", h.drawPageImage)
 	m.Get("/benefits/campaigns", h.adminCampaigns)
 	m.Post("/benefits/campaigns", h.saveCampaign)
 	m.Put("/benefits/campaigns/{id}", h.saveCampaign)

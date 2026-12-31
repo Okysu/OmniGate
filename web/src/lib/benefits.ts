@@ -103,6 +103,24 @@ export function rewardTitle(r: CampaignRewardItem): string {
   if (r.type === 'lottery') return (r.quantity ?? 0) + ' 次抽奖'
   return (r.quantity ?? 0) + ' 张' + ({ weekly: '周重置卡', '5h': '5 小时重置卡', both: '双重置卡' })[r.kind as 'weekly' | '5h' | 'both']
 }
+/** A reward as one big figure and the words that explain it. */
+export function rewardParts(c: Parameters<typeof campaignRewards>[0]): { big: string, small: string } {
+  const [first, ...rest] = campaignRewards(c)
+  if (!first) return { big: '', small: '' }
+  const pack = quotaPack(first)
+  const main = pack
+    ? { big: '$' + pack.amount, small: pack.label + (pack.duration ? ' · ' + pack.duration + '有效' : '') }
+    : first.type === 'balance'
+      ? { big: '$' + first.amount, small: '钱包余额' }
+      : first.type === 'lottery'
+        ? { big: (first.quantity ?? 0) + ' 次', small: '抽奖机会' }
+        : first.type === 'discount'
+          ? { big: '95 折', small: '新购立减，每单最多减 4.95' }
+          : first.type === 'reset_card'
+            ? { big: (first.quantity ?? 0) + ' 张', small: rewardTitle(first).replace(/^\d+ 张/, '') }
+            : { big: rewardTitle(first), small: '' }
+  return { big: main.big, small: [main.small, ...rest.map(rewardTitle)].filter(Boolean).join(' + ') }
+}
 export function campaignRewardTitle(c: Parameters<typeof campaignRewards>[0]): string { return campaignRewards(c).map(rewardTitle).join(' + ') }
 export function campaignState(c: PublicCampaign, now = Date.now()): string {
   if (c.startsAt && now < Date.parse(c.startsAt)) return '未开始'

@@ -21,6 +21,7 @@ import (
 
 func (h *Handler) PublicCampaignRoutes(r chi.Router) {
 	r.Get("/public/benefit-pages", h.publicPages)
+	r.Get("/public/benefit-images/{id}", h.publicPageImage)
 	r.Get("/public/benefits", h.publicCampaigns)
 	r.Get("/public/benefits/{id}", h.publicCampaign)
 }

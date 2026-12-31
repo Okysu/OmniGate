@@ -8,7 +8,14 @@ import {
   interpolate,
   levels,
   linked,
+  countdownParts,
+  pageFacts,
+  presets,
+  sampleCampaigns,
+  scenes,
+  tierFills,
   template,
+  type Preset,
 } from './benefitPages'
 
 describe('专题页面', () => {
@@ -61,5 +68,38 @@ describe('专题页面', () => {
     page.blocks.push(...page.blocks)
     expect(linked(page)).toEqual(['go'])
     expect(linked(template('spark', [c]).page)).toEqual([])
+  })
+  it('每个模板都有画面、常用地址和可预览的示例奖励', () => {
+    for (const [id, preset] of Object.entries(presets)) {
+      const { page, slug } = template(id as Preset, [])
+      expect(page.blocks.length).toBeGreaterThan(0)
+      expect(page.color).toBe(scenes[preset.scene].color)
+      if (id === 'blank') continue
+      expect(slug).toMatch(/^[a-z0-9-]+$/)
+      expect(page.banner).toBe(preset.scene)
+      for (const b of page.blocks.filter(b => b.kind === 'campaigns')) {
+        const items = sampleCampaigns(b)
+        expect(items.length).toBeGreaterThan(0)
+        expect(campaignTiers(items, items[0]!.startsAt).length).toBe(b.display === 'tiers' ? items.length : 0)
+      }
+    }
+  })
+  it('模板按触发条件关联活动', () => {
+    const c = { ...emptyCampaign(), id: 'total', trigger: { kind: 'totalRecharge' as const, amount: '30', auto: true } }
+    const first = { ...c, id: 'first', trigger: { kind: 'firstPurchase' as const, count: 1, auto: true } }
+    expect(linked(template('recharge', [c, first]).page)).toEqual(['total'])
+    expect(linked(template('spring', [c, first]).page)).toEqual(['total', 'first'])
+    expect(linked(template('welcome', [c, { ...first, status: 'archived' }]).page)).toEqual([])
+  })
+  it('计算横幅数据、倒计时分段和各档进度', () => {
+    const c = { ...emptyCampaign(), requirements: [], stock: 3, rewards: [{ type: 'balance' as const, amount: '12' }] }
+    expect(pageFacts([c, { ...c, stock: 4 }]).map(f => f.value)).toEqual(['$12', '7', '2 项'])
+    expect(pageFacts([c, { ...c, stock: -1 }]).map(f => f.label)).toEqual(['单份最高', '可领奖励'])
+    expect(pageFacts([])).toEqual([])
+    expect(countdownParts('2027-01-04T00:00:00Z', Date.parse('2027-01-02T22:58:57Z')).map(p => p.value)).toEqual(['01', '01', '01', '03'])
+    expect(countdownParts(null, 0)).toEqual([])
+    expect(tierFills([30, 50, 100], 60)).toEqual([100, 100, 20])
+    expect(tierFills([30, 50], 15)).toEqual([50, 0])
+    expect(tierFills([30], NaN)).toEqual([0])
   })
 })

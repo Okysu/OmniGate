@@ -60,20 +60,86 @@ func (g *Gateway) ControlComplete(ctx context.Context, model, instruction, evide
 	if err != nil {
 		return "", err
 	}
-	info, err := protocol.ParseInfo(protocol.OpenAIChat, body)
+	out := ""
+	err = g.platformCall(ctx, protocol.OpenAIChat, "/v1/chat/completions", model, body, "未返回有效文本", func(raw []byte) bool {
+		var result struct {
+			Choices []struct {
+				Message struct{ Content string } `json:"message"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal(raw, &result) != nil || len(result.Choices) == 0 {
+			return false
+		}
+		out = strings.TrimSpace(result.Choices[0].Message.Content)
+		return out != "" && len(out) <= 16000
+	})
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return "", err
+	return out, nil
+}
+
+// PlatformImageModels lists models of enabled global channels that accept
+// image generation requests. Channels do not declare which of their models
+// draw, so this includes models that cannot.
+func (g *Gateway) PlatformImageModels() []string {
+	names := []string{}
+	for _, rt := range g.reg.Active() {
+		if rt.Scope == authz.ScopeGlobal && rt.Supports(protocol.OpenAIImagesGenerations) {
+			for _, mapping := range rt.Models {
+				names = append(names, mapping.Model)
+			}
+		}
 	}
-	candidates, _ := g.candidates(uuid.Nil, nil, model, protocol.OpenAIChat, nil)
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// PlatformImage draws one picture with a global platform model and returns it
+// as base64 or as a URL, whichever the upstream answered. Like ControlComplete
+// it is neither settled nor logged.
+func (g *Gateway) PlatformImage(ctx context.Context, model, prompt, size string) (b64, url string, err error) {
+	fields := map[string]any{"model": model, "prompt": prompt, "n": 1}
+	if size != "" {
+		fields["size"] = size
+	}
+	body, err := json.Marshal(fields)
+	if err != nil {
+		return "", "", err
+	}
+	err = g.platformCall(ctx, protocol.OpenAIImagesGenerations, "/v1/images/generations", model, body, "未返回图片", func(raw []byte) bool {
+		var result struct {
+			Data []struct {
+				B64 string `json:"b64_json"`
+				URL string `json:"url"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(raw, &result) != nil || len(result.Data) == 0 {
+			return false
+		}
+		b64, url = result.Data[0].B64, result.Data[0].URL
+		return b64 != "" || url != ""
+	})
+	return b64, url, err
+}
+
+// platformCall sends body to the global channels of model until accept takes
+// an answer.
+func (g *Gateway) platformCall(ctx context.Context, dialect, path, model string, body []byte, invalid string, accept func([]byte) bool) error {
+	info, err := protocol.ParseInfo(dialect, body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	candidates, _ := g.candidates(uuid.Nil, nil, model, dialect, nil)
 	// Hosted (shared) channels can serve the same model name to users, but
 	// review evidence only goes to global channels.
 	candidates = slices.DeleteFunc(candidates, func(c routeCand) bool { return c.rt.Scope != authz.ScopeGlobal })
 	if len(candidates) == 0 {
-		return "", apperr.NotFound("可用复核模型渠道")
+		return apperr.NotFound("可用复核模型渠道")
 	}
 	// Same order and failover as user traffic: one channel with a bad key must
 	// not fail the review while another can answer.
@@ -89,7 +155,7 @@ func (g *Gateway) ControlComplete(ctx context.Context, model, instruction, evide
 			continue
 		}
 		attempts++
-		st := &reqState{dialect: protocol.OpenAIChat, start: time.Now(), info: info, body: body,
+		st := &reqState{dialect: dialect, start: time.Now(), info: info, body: body,
 			compat: protocol.Lenient, entry: &requestlog.Entry{Model: model}}
 		response := httptest.NewRecorder()
 		if gerr, _ := g.attempt(response, req, st, rt, channel.TierPlatform); gerr != nil {
@@ -102,21 +168,13 @@ func (g *Gateway) ControlComplete(ctx context.Context, model, instruction, evide
 			failures = append(failures, rt.Name+"："+reason)
 			continue
 		}
-		var result struct {
-			Choices []struct {
-				Message struct{ Content string } `json:"message"`
-			} `json:"choices"`
+		if accept(response.Body.Bytes()) {
+			return nil
 		}
-		if err := json.Unmarshal(response.Body.Bytes(), &result); err == nil && len(result.Choices) > 0 {
-			content := strings.TrimSpace(result.Choices[0].Message.Content)
-			if content != "" && len(content) <= 16000 {
-				return content, nil
-			}
-		}
-		failures = append(failures, rt.Name+"：未返回有效文本")
+		failures = append(failures, rt.Name+"："+invalid)
 	}
 	if len(failures) == 0 {
 		failures = append(failures, "复核超时或已取消")
 	}
-	return "", apperr.New(apperr.KindConflict, "review_model_error", "复核模型调用失败（"+strings.Join(failures, "；")+"）")
+	return apperr.New(apperr.KindConflict, "review_model_error", "复核模型调用失败（"+strings.Join(failures, "；")+"）")
 }

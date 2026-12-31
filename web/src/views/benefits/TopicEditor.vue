@@ -12,6 +12,7 @@ import {
   Plus,
   ArrowLeft,
   ExternalLink,
+  Sparkles,
 } from '@lucide/vue'
 import Disclosure from '@/components/Disclosure.vue'
 import ColorPicker from '@/components/ColorPicker.vue'
@@ -34,15 +35,22 @@ import {
   block,
   kinds,
   pageApi,
+  presets,
+  scenes,
   targets,
   template,
   variables,
+  type Preset,
   type RecordPage,
   type Block,
 } from '@/lib/benefitPages'
 import { errorMessage } from '@/lib/api'
 import { billingApi, fetchAllPlans } from '@/lib/endpoints'
 import type { PurchaseOption } from '@/lib/types'
+import { sampleReport } from '@/lib/annualReport'
+import PageImageDialog from './PageImageDialog.vue'
+import ReportStory from './ReportStory.vue'
+import TopicArt from './TopicArt.vue'
 import TopicCanvas from './TopicCanvas.vue'
 import TopicSelect from './TopicSelect.vue'
 const records = ref<RecordPage[]>([]),
@@ -79,6 +87,14 @@ const choices = computed(() =>
     hint: c.status === 'draft' ? '草稿' : c.status === 'active' ? '已发布' : '已下线',
   })),
 )
+const models = ref<{ text: string[], image: string[] }>({ text: [], image: [] })
+onMounted(() => pageApi.models().then((m) => (models.value = m), () => {}))
+const drawing = ref(false)
+const writers = computed(() => ({
+  builtin: '内置文案',
+  ...Object.fromEntries([...new Set([...models.value.text, page.value.report?.model ?? ''])].filter(Boolean).map((m) => [m, m])),
+}))
+const sample = computed(() => sampleReport(page.value.report?.year || new Date().getFullYear()))
 const rewardPlans = ref<Awaited<ReturnType<typeof fetchAllPlans>>>([])
 const previewCampaigns = computed(() =>
   campaigns.value.map((c) => ({
@@ -103,6 +119,12 @@ function blockNavigation(e: MouseEvent) {
 function setDefault(on: boolean) {
   if (!page.value || !current.value) return
   for (const b of page.value.blocks) if (b.kind === 'campaigns') b.defaultTab = on && b === current.value
+}
+function setScene(id: string) {
+  const suggested = Object.values(scenes).some((s) => s.color === page.value.color)
+  page.value.banner = id
+  // A colour picked by hand stays.
+  if (suggested) page.value.color = scenes[id as keyof typeof scenes].color
 }
 function copy<T>(x: T): T {
   return JSON.parse(JSON.stringify(x))
@@ -138,6 +160,9 @@ async function open(r: RecordPage, duplicate = false) {
     edit.value.version = 0
     edit.value.live = 0
     edit.value.page.title += ' · 副本'
+  } else if (!r.version && records.value.some((v) => v.slug === r.slug)) {
+    // The preset's usual address is taken by an earlier page.
+    edit.value.slug = ''
   } else if (r.version) {
     try {
       const list = await pageApi.history(r.slug)
@@ -150,7 +175,7 @@ async function open(r: RecordPage, duplicate = false) {
 async function save(action: 'save' | 'publish' | 'offline') {
   if (!edit.value || busy.value) return
   const r = edit.value
-  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(r.slug) || !r.page.title.trim() || !r.page.blocks.length) {
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(r.slug) || !r.page.title.trim() || (!r.page.blocks.length && !r.page.report)) {
     toast.error('请填写标题、有效地址，至少保留一个区块')
     return
   }
@@ -228,19 +253,36 @@ function badge(r: RecordPage) {
         重试
       </Button>
     </p>
-    <div class="flex flex-wrap gap-2">
-      <Button :disabled="busy" @click="open(template('blank', campaigns))">
-        <Plus />空白专题
-      </Button>
-      <Button variant="outline" :disabled="busy" @click="open(template('year', campaigns))">
-        向新而行 · 2027
-      </Button>
-      <Button variant="outline" :disabled="busy" @click="open(template('spark', campaigns))">
-        星火计划
-      </Button>
-    </div>
+    <section class="space-y-3">
+      <h2 class="text-base font-semibold">
+        选一个模板
+      </h2>
+      <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <button
+          v-for="(preset, id) in presets"
+          :key="id"
+          type="button"
+          class="group text-left disabled:opacity-60"
+          :disabled="busy"
+          @click="open(template(id as Preset, campaigns))"
+        >
+          <span class="relative block aspect-[16/9] overflow-hidden rounded-xl">
+            <TopicArt :banner="preset.scene" :color="scenes[preset.scene].color" />
+            <span class="absolute inset-0 bg-gradient-to-t from-black/65 to-transparent to-65% transition-opacity group-hover:opacity-75" />
+            <span class="absolute inset-x-4 bottom-3 text-lg font-semibold text-white">{{ preset.name }}</span>
+          </span>
+          <span class="text-muted-foreground mt-2 block text-sm">{{ preset.hint }}</span>
+        </button>
+      </div>
+    </section>
+    <h2 v-if="records.length" class="pt-2 text-base font-semibold">
+      已有专题
+    </h2>
     <div class="grid gap-4 lg:grid-cols-2">
-      <div v-for="r in records" :key="r.slug" class="space-y-4 rounded-xl border p-5">
+      <div v-for="r in records" :key="r.slug" class="space-y-4 overflow-hidden rounded-xl border p-5">
+        <div class="relative -mx-5 -mt-5 h-28">
+          <TopicArt :banner="r.page.banner" :cover="r.page.cover" :color="r.page.color" :focus="r.page.focus" />
+        </div>
         <div class="flex items-center justify-between gap-3">
           <b>{{ r.page.title }}</b><span class="text-muted-foreground text-xs">{{ badge(r) }}</span>
         </div>
@@ -289,7 +331,38 @@ function badge(r: RecordPage) {
                 :disabled="!!edit.version"
               /></label>
             <label>简介<Textarea v-model="page.summary" /></label>
-            <label>专题布局<TopicSelect
+            <div role="radiogroup" aria-label="头图画面">
+              头图画面
+              <div class="mt-1 grid grid-cols-4 gap-2">
+                <button
+                  v-for="(scene, id) in scenes"
+                  :key="id"
+                  type="button"
+                  role="radio"
+                  :aria-checked="(page.banner || 'plain') === id"
+                  :aria-label="scene.name"
+                  :title="scene.name"
+                  class="ring-offset-background relative aspect-[4/3] overflow-hidden rounded-md"
+                  :class="(page.banner || 'plain') === id ? 'ring-primary ring-2 ring-offset-2' : ''"
+                  @click="setScene(id)"
+                >
+                  <TopicArt :banner="id" :color="id === 'plain' ? page.color : scene.color" />
+                </button>
+              </div>
+            </div>
+            <template v-if="page.report">
+              <label>统计年份<Input v-model.number="page.report.year" type="number" min="2020" max="2100" /></label>
+              <label>俏皮话<TopicSelect
+                :model-value="page.report.model || 'builtin'"
+                label="文案来源"
+                :options="writers"
+                @update:model-value="page.report.model = $event === 'builtin' ? undefined : $event"
+              /></label>
+              <p class="text-muted-foreground text-xs">
+                内置文案按每个人的数据挑选。选择模型后，每人首次打开时由平台渠道撰写一次并保存，只发送年度汇总数字和模型、客户端名称，费用由平台承担。写错数字的句子会换回内置文案。
+              </p>
+            </template>
+            <label v-else>专题布局<TopicSelect
               :model-value="page.layout || 'classic'"
               label="专题布局"
               :options="{ classic: '经典 · 逐块排列', featured: '专题 · 分组标签' }"
@@ -297,24 +370,21 @@ function badge(r: RecordPage) {
             /></label>
             <template v-if="page.layout === 'featured'">
               <label>横幅角标<Input v-model="page.badge" maxlength="36" placeholder="活动专题" /></label>
-              <label>默认背景<TopicSelect
-                :model-value="page.banner || 'plain'"
-                label="默认背景"
-                :options="{ plain: '主题色', winter: '冬夜极光' }"
-                @update:model-value="page.banner = $event"
-              /></label>
               <label class="flex justify-between">横幅倒计时<Switch v-model="page.countdown" /></label>
               <p class="text-muted-foreground text-xs">
                 关联活动按区块顺序合并到第一个可见活动的位置，每组一个标签。启用横幅倒计时后，可移除重复的倒计时区块。
               </p>
             </template>
-            <label>图片对齐<TopicSelect
+            <label v-if="page.cover || page.banner === 'winter'">图片对齐<TopicSelect
               :model-value="page.focus || 'center'"
               label="图片对齐"
               :options="{ left: '靠左', center: '居中', right: '靠右' }"
               @update:model-value="page.focus = $event"
             /></label>
-            <label>封面地址（优先使用）<Input v-model="page.cover" placeholder="https://…" /></label>
+            <label>自定义封面地址（填写后替换头图画面）<Input v-model="page.cover" placeholder="https://…" /></label>
+            <Button variant="outline" class="w-fit" @click="drawing = true">
+              <Sparkles />用生图模型画封面
+            </Button>
             <div class="grid grid-cols-3 gap-2">
               <div>主题色<ColorPicker v-model="page.color" label="主题色" /></div><label>圆角<Input v-model.number="page.radius" type="number" min="0" max="48" /></label><label>间距<Input v-model.number="page.gap" type="number" min="0" max="64" /></label>
             </div>
@@ -339,7 +409,7 @@ function badge(r: RecordPage) {
         </Disclosure>
         <div class="space-y-2 rounded-xl border p-4">
           <h2 class="font-semibold">
-            布局 · {{ page.blocks.length }} 个区块
+            {{ page.report ? '报告末尾的礼物 · 可不设置' : '布局 · ' + page.blocks.length + ' 个区块' }}
           </h2>
           <div
             v-for="(b, i) in page.blocks"
@@ -378,10 +448,10 @@ function badge(r: RecordPage) {
             </Button>
           </div>
           <div class="flex gap-2">
-            <TopicSelect v-model="kind" label="区块类型" :options="kinds" /><Button
-              @click="insert(block(kind as Block['kind']))"
+            <TopicSelect v-if="!page.report" v-model="kind" label="区块类型" :options="kinds" /><Button
+              @click="insert(page.report ? { ...block('campaigns', '年度礼物'), icon: 'gift', display: 'choices', show: 'member' } : block(kind as Block['kind']))"
             >
-              <Plus />添加
+              <Plus />{{ page.report ? '添加礼物活动' : '添加' }}
             </Button>
           </div>
         </div>
@@ -442,7 +512,7 @@ function badge(r: RecordPage) {
             v-if="current.kind === 'progress'"
             :model-value="current.target === 'invite' ? 'invite' : 'recharge'"
             label="进度来源"
-            :options="{ invite: '有效邀请', recharge: '专题期累计兑换' }"
+            :options="{ invite: '有效邀请', recharge: '专题期累计充值' }"
             @update:model-value="current.target = $event"
           />
           <label v-if="fields">{{ fields }}<Textarea v-model="current.text" class="min-h-28" /></label>
@@ -489,8 +559,21 @@ function badge(r: RecordPage) {
             <Smartphone />
           </Button>
         </div>
-        <div class="mx-auto" :class="mobile ? 'max-w-[390px]' : ''" @click.capture="blockNavigation">
+        <div class="bg-background mx-auto overflow-hidden rounded-lg border" :class="mobile ? 'max-w-[390px]' : ''" @click.capture="blockNavigation">
+          <ReportStory
+            v-if="page.report"
+            class="!h-[720px]"
+            :page="page"
+            preview
+            :campaigns="previewCampaigns"
+            :member="role !== 'guest'"
+            :report="sample"
+            name="示例用户"
+            :counts="{}"
+            :progress="{ paid: role === 'paid', recharge: '50', quota: {} }"
+          />
           <TopicCanvas
+            v-else
             :page="page"
             preview
             :campaigns="previewCampaigns"
@@ -504,5 +587,6 @@ function badge(r: RecordPage) {
         </div>
       </div>
     </div>
+    <PageImageDialog v-model:open="drawing" :models="models.image" :title="page.title" @pick="page.cover = $event" />
   </main>
 </template>

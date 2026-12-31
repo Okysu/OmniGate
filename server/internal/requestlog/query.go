@@ -31,6 +31,7 @@ func (h *Handler) Routes(r chi.Router) {
 	r.With(auth.Require(authz.StatsOwn)).Get("/logs/channels", h.logChannels)
 	r.With(auth.Require(authz.StatsOwn)).Get("/stats/summary", h.summary)
 	r.With(auth.Require(authz.StatsOwn)).Get("/stats/usage", h.usage)
+	r.With(auth.Require(authz.StatsOwn)).Get("/stats/report", h.annualReport)
 	r.With(auth.Require(authz.StatsOwn)).Get("/clients", h.clients)
 	r.With(auth.Require(authz.StatsOwn)).Get("/stats/keys/{id}/usage", h.keyUsage)
 }

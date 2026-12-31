@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ type pageBlock struct {
 	Tabs       bool     `json:"tabs"`
 }
 type benefitPage struct {
+	Report    *pageReport `json:"report,omitempty"`
 	Layout    string      `json:"layout,omitempty"`
 	Badge     string      `json:"badge,omitempty"`
 	Banner    string      `json:"banner,omitempty"`
@@ -56,21 +58,25 @@ type pageRecord struct {
 }
 
 var pageSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+var pageBanners = []string{"", "plain", "winter", "dawn", "spring", "steps", "stars", "gift"}
 var pageColor = regexp.MustCompile(`^#[a-fA-F0-9]{6}$`)
 
 func (p benefitPage) visible(now time.Time) bool {
 	return (p.Starts == nil || !now.Before(*p.Starts)) && (p.Ends == nil || now.Before(*p.Ends))
 }
 func (p benefitPage) valid() bool {
-	if strings.TrimSpace(p.Title) == "" || len(p.Title) > 240 || !pageColor.MatchString(p.Color) || p.Gap < 0 || p.Gap > 64 || p.Radius < 0 || p.Radius > 48 || len(p.Blocks) == 0 || len(p.Blocks) > 60 || p.Starts != nil && p.Ends != nil && !p.Ends.After(*p.Starts) {
+	if strings.TrimSpace(p.Title) == "" || len(p.Title) > 240 || !pageColor.MatchString(p.Color) || p.Gap < 0 || p.Gap > 64 || p.Radius < 0 || p.Radius > 48 || len(p.Blocks) == 0 && p.Report == nil || len(p.Blocks) > 60 || p.Starts != nil && p.Ends != nil && !p.Ends.After(*p.Starts) {
 		return false
 	}
-	if (p.Layout != "" && p.Layout != "classic" && p.Layout != "featured") || len(p.Badge) > 120 ||
-		(p.Banner != "" && p.Banner != "winter" && p.Banner != "plain") ||
+	if (p.Layout != "" && p.Layout != "classic" && p.Layout != "featured" && p.Layout != "report") || (p.Layout == "report") != (p.Report != nil) || len(p.Badge) > 120 ||
+		!slices.Contains(pageBanners, p.Banner) ||
 		(p.Focus != "" && p.Focus != "center" && p.Focus != "left" && p.Focus != "right") {
 		return false
 	}
-	if p.Cover != "" {
+	if p.Report != nil && (p.Report.Year < 2020 || p.Report.Year > 2100 || len(p.Report.Model) > 200) {
+		return false
+	}
+	if p.Cover != "" && !pageImage.MatchString(p.Cover) {
 		u, e := url.Parse(p.Cover)
 		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 			return false

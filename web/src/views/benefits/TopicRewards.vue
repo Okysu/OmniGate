@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import TopicClaim from './TopicClaim.vue'
 import { computed, ref } from 'vue'
-import { ArrowRight, Check, LockKeyhole, Ticket, Gift, Layers, Gem, Info, ChevronRight } from '@lucide/vue'
+import { ArrowRight, Check, ChevronRight } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
-import { campaignTiers, tierProgress } from '@/lib/benefitPages'
-import { quotaPack, campaignRewards, campaignRewardTitle, campaignState, type PublicCampaign } from '@/lib/benefits'
+import { campaignTiers, tierFills, tierProgress } from '@/lib/benefitPages'
+import { rewardParts as parts, campaignRewards, campaignRewardTitle, campaignState, type PublicCampaign } from '@/lib/benefits'
 const props = defineProps<{
   title: string
   items: PublicCampaign[]
@@ -29,7 +29,7 @@ const progress = computed(() =>
   ),
 )
 const next = computed(() => tiers.value[progress.value.next])
-const icons = [Ticket, Gift, Layers, Gem]
+const fills = computed(() => tierFills(tiers.value.map((t) => t.threshold), amount.value))
 // Keep the selected content mounted throughout the dialog exit transition.
 const dialogOpen = ref(false)
 const selected = ref<string>()
@@ -45,10 +45,6 @@ function state(c: PublicCampaign) {
   if (status !== '进行中') return status
   return props.available?.[c.id] ? '已达标' : status
 }
-function pack(c: PublicCampaign) {
-  const rewards = campaignRewards(c)
-  return rewards.length === 1 && rewards[0] ? quotaPack(rewards[0]) : undefined
-}
 const history = computed(() => !!props.items[0]?.includeHistory)
 function unit(n: number) {
   return invite.value ? n + ' 人' : '¥' + Number(n.toFixed(6))
@@ -61,87 +57,79 @@ const ready = computed(() =>
 const route = computed(() => !props.member ? '/login' : invite.value ? '/console/referral' : '/console/billing')
 </script>
 <template>
-  <div class="reward-panel">
-    <div class="intro">
-      <h3 class="text-xl font-semibold">
-        {{ title }}
-        <span class="bg-muted ml-1 inline-block rounded-md px-2 py-1 align-middle text-xs font-normal">{{ items.length }} 档奖励</span>
-      </h3>
-      <p v-if="tiers.length" class="mt-2 text-sm">
-        <template v-if="Number.isFinite(amount)">
-          {{ invite ? '有效直邀' : history ? '开站以来累计充值' : '活动期累计充值' }} <b>{{ unit(amount) }}</b><template v-if="next">
-            ，还差 <b>{{ unit(next.threshold - amount) }}</b> 达到下一档
-          </template><template v-else>
-            ，已达到最高档
+  <div class="rewards">
+    <div class="flex flex-wrap items-end justify-between gap-4">
+      <div class="min-w-0">
+        <h2 class="text-2xl font-semibold tracking-tight">
+          {{ title }}
+        </h2>
+        <p v-if="tiers.length" class="text-muted-foreground mt-2 text-[15px]">
+          <template v-if="Number.isFinite(amount)">
+            {{ invite ? '有效直邀' : history ? '开站以来累计充值' : '活动期累计充值' }} <b class="text-foreground">{{ unit(amount) }}</b><template v-if="next">
+              ，再{{ invite ? '邀' : '充' }} <b class="tone">{{ unit(next.threshold - amount) }}</b> 可得 <b class="text-foreground">{{ parts(next.c).big }}</b>
+            </template><template v-else>
+              ，已达到最高档
+            </template>
           </template>
-        </template>
-        <template v-else>
-          {{ member ? '个人进度暂不可用' : '登录后查看个人进度' }}
-        </template>
-      </p>
+          <template v-else>
+            {{ member ? '个人进度暂不可用' : '登录后查看个人进度' }}
+          </template>
+        </p>
+      </div>
+      <Button v-if="ready && member && !preview" size="lg" class="fill" @click="show(ready)">
+        查看并领取<ArrowRight />
+      </Button>
+      <Button v-else-if="tiers.length" as-child size="lg" class="fill">
+        <RouterLink :to="route">
+          {{ !member ? '登录参与' : invite ? '邀请好友' : '去充值' }}<ArrowRight />
+        </RouterLink>
+      </Button>
     </div>
-    <Button v-if="ready && member && !preview" class="cta" @click="show(ready)">
-      查看并领取<ArrowRight />
-    </Button>
-    <Button v-else-if="tiers.length" as-child class="cta">
-      <RouterLink :to="route">
-        {{ !member ? '登录参与' : invite ? '邀请好友' : '去兑换' }}<ArrowRight />
-      </RouterLink>
-    </Button>
-    <div v-if="tiers.length" class="track">
-      <div class="steps" :style="{ '--count': tiers.length }">
-        <div v-if="tiers.length > 1" class="rail">
-          <div :style="{ width: progress.percent + '%' }" />
-        </div>
-        <button
-          v-for="({ c, threshold }, i) in tiers"
-          :key="c.id"
-          class="step"
-          :class="{ done: claimed(c), active: !claimed(c) && (i === progress.next || amount >= threshold) }"
-          @click="show(c)"
-        >
-          <span class="glyph"><component :is="icons[i % icons.length]" class="size-5" /></span>
-          <strong v-if="pack(c)" class="pack">
-            <span>{{ pack(c)?.label }}</span>
-            <b>${{ pack(c)?.amount }}</b>
-            <span>{{ pack(c)?.duration }}有效</span>
-          </strong>
-          <strong v-else class="text-sm" :title="campaignRewardTitle(c)">{{ campaignRewardTitle(c) }}</strong>
-          <span class="point"><Check v-if="claimed(c)" class="size-4" :stroke-width="3" /><span
-            v-else-if="i === progress.next || amount >= threshold"
-            class="size-2 rounded-full bg-current"
-          /><LockKeyhole v-else class="size-3" /></span>
-          <b>{{ invite ? '邀' : '满' }} {{ unit(threshold) }}</b>
-          <small>{{
+    <ol v-if="tiers.length" class="ladder" :class="{ steps: tiers.length < 7 }" :style="{ '--count': tiers.length }">
+      <li
+        v-for="({ c, threshold }, i) in tiers"
+        :key="c.id"
+        :class="{ done: claimed(c), reached: amount >= threshold, next: !claimed(c) && (i === progress.next || amount >= threshold) }"
+        :style="{ '--i': i, '--fill': fills[i] + '%' }"
+      >
+        <button type="button" class="tier" @click="show(c)">
+          <span class="need">{{ invite ? '邀请' : '满' }} {{ unit(threshold) }}</span>
+          <span class="gain" :title="campaignRewardTitle(c)">
+            <b :class="{ long: parts(c).big.length > 7 }">{{ parts(c).big }}</b>
+            <small>{{ parts(c).small }}</small>
+          </span>
+          <span class="state">{{
             state(c) !== '进行中'
               ? state(c)
               : amount >= threshold
                 ? '已达门槛'
                 : i === progress.next
                   ? '还差 ' + unit(threshold - amount)
-                  : Number.isFinite(amount)
-                    ? '待解锁'
-                    : '查看详情'
-          }}</small>
+                  : c.stock < 0 ? '不限量' : '剩 ' + c.stock + ' 份'
+          }}</span>
         </button>
-      </div>
+        <span class="rail" aria-hidden="true"><i /></span>
+        <span class="point" aria-hidden="true"><Check v-if="claimed(c)" class="size-3.5" :stroke-width="3" /></span>
+      </li>
+    </ol>
+    <div v-else class="tickets">
+      <article v-for="c in items" :key="c.id" class="ticket" :class="{ off: state(c) === '已领完' || state(c) === '已结束' }">
+        <div class="face">
+          <span class="flex items-start justify-between gap-3 text-sm"><span class="font-medium">{{ c.title }}</span><span class="tag">{{ state(c) }}</span></span>
+          <b :class="{ long: parts(c).big.length > 7 }">{{ parts(c).big }}</b>
+          <small>{{ parts(c).small }}</small>
+        </div>
+        <div class="stub">
+          <button type="button" class="text-muted-foreground hover:text-foreground flex min-h-9 items-center text-sm" @click="show(c)">
+            {{ c.stock < 0 ? '不限量' : '剩 ' + c.stock + ' 份' }}<ChevronRight class="size-4" /><span class="sr-only">查看{{ c.title }}详情</span>
+          </button>
+          <TopicClaim :campaign="c" :now="now" />
+        </div>
+      </article>
     </div>
-    <div v-else class="options">
-      <button
-        v-for="c in items"
-        :key="c.id"
-        class="hover:bg-muted grid min-w-0 gap-2 rounded-xl border p-4 text-left"
-        @click="show(c)"
-      >
-        <span class="text-sm">{{ c.title }}</span><b class="text-lg">{{ campaignRewardTitle(c) }}</b>
-        <span class="text-muted-foreground text-xs">{{ state(c) }} · {{ c.stock < 0 ? '不限量' : '剩余 ' + c.stock + ' 份' }}</span>
-      </button>
-    </div>
-    <div class="bottom">
-      <span class="flex items-center gap-1"><Info class="size-4 shrink-0" />点击档位查看奖励及剩余份数</span><button class="flex shrink-0 items-center" @click="show()">
-        查看规则<ChevronRight class="size-4" />
-      </button>
-    </div>
+    <button type="button" class="text-muted-foreground hover:text-foreground flex items-center justify-self-start text-sm" @click="show()">
+      查看完整规则<ChevronRight class="size-4" />
+    </button>
   </div>
   <Dialog v-model:open="dialogOpen">
     <DialogContent class="max-h-[85dvh] overflow-y-auto">
@@ -164,145 +152,238 @@ const route = computed(() => !props.member ? '/login' : invite.value ? '/console
   </Dialog>
 </template>
 <style scoped>
-.reward-panel {
+.rewards {
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 22px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--round-page);
-  padding: 32px 32px 18px;
+  gap: 26px;
 }
-.track,
-.options,
-.bottom {
-  grid-column: 1/-1;
+.tone {
+  color: var(--tone);
 }
-.track {
-  overflow-x: auto;
-  padding: 6px 0;
+.fill {
+  background: var(--tone-fill);
+  color: #fff;
 }
-.steps {
+b.long {
+  font-size: 18px;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+small {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* A list with the way marked on the left; from tablet width a rising staircase. */
+.ladder {
+  display: grid;
+}
+.ladder li {
   position: relative;
+  padding: 0 0 12px 34px;
+}
+.tier {
   display: grid;
-  grid-template-columns: repeat(var(--count), 1fr);
-  min-width: calc(var(--count) * 76px);
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  border-radius: 14px;
+  background: var(--muted);
+  padding: 14px 16px;
+  text-align: left;
+  transition: background-color 0.15s;
+}
+.tier:hover {
+  background: color-mix(in oklab, var(--tone) 12%, var(--card));
+}
+.need {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.gain {
+  display: grid;
+  grid-row: 2;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gain b {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.gain small,
+.state {
+  color: var(--muted-foreground);
+}
+.state {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.next .tier {
+  background: color-mix(in oklab, var(--tone) 9%, var(--card));
+  box-shadow: inset 0 0 0 2px var(--tone);
+}
+.next .state {
+  color: var(--tone);
+  font-weight: 600;
+}
+.done .tier {
+  background: var(--tone-fill);
+  color: #fff;
+}
+.done .tier small,
+.done .state {
+  color: rgb(255 255 255 / 85%);
+}
+.point {
+  position: absolute;
+  top: calc(50% - 16px);
+  left: 0;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  z-index: 1;
+  place-items: center;
+  border: 2px solid var(--track);
+  border-radius: 50%;
+  background: var(--card);
+}
+.next .point {
+  border-color: var(--tone);
+}
+.reached .point,
+.done .point {
+  border-color: var(--tone-fill);
+  background: var(--tone-fill);
+  color: #fff;
 }
 .rail {
   position: absolute;
-  inset-inline: calc(50% / var(--count));
-  top: 127px;
-  height: 2px;
-  background: var(--border);
-}
-.rail div {
+  top: calc(-50% - 10px);
+  left: 8px;
+  width: 4px;
   height: 100%;
-  background: var(--action);
+  background: var(--track);
 }
-.step {
-  position: relative;
+li:first-child .rail {
+  top: 0;
+  height: 50%;
+  border-radius: 4px 4px 0 0;
+}
+.rail i {
+  display: block;
+  width: 100%;
+  height: var(--fill);
+  background: var(--tone);
+}
+@container (min-width: 720px) {
+  .steps {
+    margin-inline: -6px;
+    grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+    align-items: end;
+  }
+  .steps li {
+    padding: 0 6px 38px;
+  }
+  .steps .tier {
+    min-height: calc(172px + var(--i) * 22px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    padding: 18px;
+  }
+  .steps .gain {
+    align-content: center;
+  }
+  .steps .gain b:not(.long) {
+    font-size: 38px;
+  }
+  .steps .point {
+    top: auto;
+    bottom: 0;
+    left: calc(50% - 10px);
+  }
+  .steps .rail,
+  .steps li:first-child .rail {
+    top: auto;
+    bottom: 8px;
+    left: -50%;
+    width: 100%;
+    height: 4px;
+  }
+  .steps li:first-child .rail {
+    left: 6px;
+    width: calc(50% - 6px);
+    border-radius: 4px 0 0 4px;
+  }
+  .steps .rail i {
+    width: var(--fill);
+    height: 100%;
+  }
+}
+
+.tickets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(212px, 100%), 1fr));
+  gap: 16px;
+}
+.ticket {
+  --notch: 9px;
   display: flex;
   min-width: 0;
   flex-direction: column;
-  align-items: center;
-  cursor: pointer;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--tone) 9%, var(--card));
+  mask:
+    radial-gradient(circle var(--notch) at 0 calc(100% - 64px), transparent 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% calc(100% - 64px), transparent 97%, #000) right / 51% 100% no-repeat;
 }
-.step:focus-visible {
-  outline-offset: -2px;
-}
-.glyph,
-.point {
+.face {
   display: grid;
-  place-items: center;
-  background: var(--muted);
-  color: var(--muted-foreground);
-}
-.glyph {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-}
-.step strong {
-  height: 76px;
-  display: grid;
-  align-content: center;
-  line-height: 18px;
-  max-width: 95%;
+  flex: 1;
+  align-content: start;
+  gap: 4px;
+  padding: 20px 22px 18px;
   overflow-wrap: anywhere;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
-.pack span {font-size: 12px;font-weight:400}
-.pack b {font-size:20px;line-height:26px}
-.point {
-  border-radius: 50%;
-  width: 24px;
-  height: 24px;
-  box-shadow: 0 0 0 5px var(--card);
-  margin-bottom: 12px;
+.face > b {
+  margin-top: 14px;
+  color: var(--tone);
+  font-size: 42px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
 }
-.done .point {
-  background: var(--action);
-  color: var(--card);
+.face > b.long {
+  font-size: 20px;
+  line-height: 1.4;
+  letter-spacing: 0;
 }
-.active .point {
-  border: 2px solid var(--action);
-  background: var(--card);
-}
-.active .point,
-.active strong,
-.active small,
-.step:hover strong {
-  color: var(--action);
-}
-.active .glyph,
-.done .glyph {
-  color: var(--action);
-  background: color-mix(in srgb, var(--action) 9%, var(--card));
-}
-small,
-.bottom {
+.face small {
   color: var(--muted-foreground);
-  font-size: 12px;
 }
-.done small {
-  color: var(--action);
+.tag {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: 13px;
 }
-.bottom {
+.stub {
   display: flex;
+  height: 64px;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  border-top: 1px solid var(--border);
-  padding-top: 16px;
+  gap: 10px;
+  margin-inline: 16px;
+  border-top: 2px dashed color-mix(in oklab, var(--tone) 30%, transparent);
+  padding-inline: 6px;
 }
-.options {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr));
-  gap: 12px;
+.stub :deep([data-slot='button']:not(:disabled)) {
+  background: var(--tone-fill);
+  color: #fff;
 }
-@container (max-width:640px) {
-  .reward-panel {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 18px 14px;
-    gap: 16px;
-  }
-  .cta {
-    grid-row: 3;
-  }
-  .options {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .step {
-    font-size: 12px;
-  }
-  .step strong {
-    font-size: 12px;
-  }
-  .steps {
-    min-width: calc(var(--count) * 82px);
-  }
+.off .face {
+  opacity: 0.6;
 }
 </style>

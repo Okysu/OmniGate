@@ -79,13 +79,14 @@ func TestUsageSurvivesRetention(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
-	read := func() [5]string {
-		return [5]string{
+	read := func() [6]string {
+		return [6]string{
 			get(alice, identity.RoleUser, "/stats/usage"),
 			get(alice, identity.RoleUser, "/stats/usage?from=2026-03-02&to=2026-03-02"),
 			get(bob, identity.RoleUser, "/stats/usage?userId="+alice.String()), // not honoured
 			get(bob, identity.RoleSystemAdmin, "/stats/usage"),
 			get(bob, identity.RoleSystemAdmin, "/stats/usage?userId="+alice.String()+"&keyId="+key.String()),
+			get(alice, identity.RoleUser, "/stats/report?year=2026"),
 		}
 	}
 	before := read()
@@ -110,7 +111,23 @@ func TestUsageSurvivesRetention(t *testing.T) {
 		t.Fatalf("own usage: %s", before[0])
 	}
 	if got[1].Totals.Requests != 2 || got[2].Totals.Requests != 1 || got[3].Totals.Requests != 6 || got[3].Totals.Cost == nil || got[4].Totals.Requests != 4 {
-		t.Fatalf("scopes: %v", before[1:])
+		t.Fatalf("scopes: %v", before[1:5])
+	}
+	var rep requestlog.Report
+	if err := json.Unmarshal([]byte(before[5]), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Requests != 3 || rep.Tokens != 3*421 || rep.ActiveDays != 3 || rep.Streak != 2 || rep.NightDays != 1 || rep.LatestNight == nil || rep.LatestNight.Hour() != 3 ||
+		rep.Hours[3] != 1 || rep.Hours[10] != 1 || rep.Hours[14] != 1 || rep.Spent != "3" || rep.ModelCount != 2 || rep.Models[0].Name != "m1" || rep.Models[0].Requests != 2 ||
+		len(rep.Clients) != 1 || rep.Clients[0].Requests != 2 || rep.DetailSince == nil || *rep.DetailSince != "2026-03-02" || rep.Beats != nil {
+		t.Fatalf("report: %s", before[5])
+	}
+	facts, err := h.ReportFacts(ctx, alice, 2026)
+	if err != nil || !strings.Contains(facts, "3月2日凌晨 3 点") || strings.Contains(facts, alice.String()) {
+		t.Fatalf("facts = %s %v", facts, err)
+	}
+	if facts, err = h.ReportFacts(ctx, bob, 2025); err != nil || facts != "" {
+		t.Fatalf("facts without usage = %q %v", facts, err)
 	}
 
 	// The cutoffs fall inside a day, and the last one is after all logs.
