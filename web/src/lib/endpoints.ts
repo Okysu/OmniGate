@@ -70,6 +70,7 @@ import type {
   Paginated,
   Plan,
   PlanInput,
+  PlazaHealth,
   PlazaModel,
   PlazaResponse,
   PlanPatch,
@@ -550,6 +551,11 @@ export const plazaApi = {
   models: async (opts: { signal?: AbortSignal, publicPage?: boolean } = {}): Promise<PlazaResponse> => {
     const res = await api.get<PlazaResponse | null>('/api/plaza/models', { signal: opts.signal, skipAuthRedirect: opts.publicPage })
     return { items: (res?.items ?? []).map(normalizePlazaModel) as PlazaModel[], currency: res?.currency ?? null }
+  },
+  /** Recent health of the plaza's models; same access as `models`. Optional decoration, so a 401 never redirects. */
+  health: async (signal?: AbortSignal): Promise<PlazaHealth> => {
+    const res = await api.get<PlazaHealth>('/api/plaza/health', { signal, skipAuthRedirect: true })
+    return { ...res, items: res.items ?? [] }
   },
   /** Every model the signed-in user can call (platform + own + shared, hidden ones included). */
   mine: async (signal?: AbortSignal): Promise<PlazaResponse<MyPlazaModel>> => {

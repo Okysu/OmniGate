@@ -5361,6 +5361,36 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/plaza/health:
+    get:
+      tags: [plaza]
+      operationId: getPlazaHealth
+      summary: 模型近 2 小时的健康状况
+      description: |
+        `GET /api/plaza/models` 所列模型在**平台渠道**上近 2 小时的可用率、平均首字延迟与输出速度，每 5 分钟一格；访问条件与该接口相同。
+        只统计由 platform 档渠道处理的模型请求（own / shared 渠道的请求不计入），以及因全部渠道熔断而直接返回 503 的请求，归到实际提供服务的模型。
+        可用率 = 成功 ÷（成功 + 平台侧失败）；请求参数错误、额度或限流、客户端主动断开等不计入。
+        首字与速度只取成功的流式请求，速度 = 输出 tokens ÷ 首字之后的生成时间。不返回请求数量。
+        结果在内存中缓存 1 分钟，刷新时只重新读取仍可能变化的时间格；统计暂不可用时 `items` 为空、`from` 与 `updatedAt` 为 null。
+      security:
+        - {}
+        - sessionCookie: []
+      x-required-permission: null
+      responses:
+        "200":
+          description: 模型健康状况
+          headers:
+            X-OmniGate-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlazaHealth"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/plaza/mine:
     get:
       tags: [plaza]
@@ -13856,6 +13886,56 @@ components:
               properties:
                 id: { type: string, format: uuid }
                 planName: { type: string }
+
+    PlazaHealthStats:
+      type: object
+      required: [availability, ttftMs, tokensPerSecond]
+      properties:
+        availability:
+          type: [number, "null"]
+          description: 0–1；没有可统计的请求时为 null
+        ttftMs:
+          type: [number, "null"]
+          description: 平均首字延迟（毫秒）；没有成功的流式请求时为 null
+        tokensPerSecond:
+          type: [number, "null"]
+          description: 首字之后的输出速度；没有可用测量时为 null
+
+    PlazaHealth:
+      type: object
+      required: [windowSeconds, bucketSeconds, from, updatedAt, items]
+      properties:
+        windowSeconds:
+          type: integer
+          description: 统计窗口（7200）
+        bucketSeconds:
+          type: integer
+          description: 每格时长（300）
+        from:
+          type: [string, "null"]
+          format: date-time
+          description: 第一格的开始时间
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+        items:
+          type: array
+          description: 按模型名排序
+          items:
+            allOf:
+              - $ref: "#/components/schemas/PlazaHealthStats"
+              - type: object
+                required: [model, buckets]
+                properties:
+                  model:
+                    type: string
+                  buckets:
+                    type: array
+                    description: 24 格，从旧到新，最后一格是当前时段；没有请求的格为 null
+                    items:
+                      oneOf:
+                        - $ref: "#/components/schemas/PlazaHealthStats"
+                        - type: "null"
 
     PlazaModelList:
       type: object

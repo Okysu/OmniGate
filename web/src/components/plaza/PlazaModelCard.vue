@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { CurrencyInfo } from '@/lib/money'
-import type { PlazaModel } from '@/lib/types'
+import type { PlazaHealth, PlazaModel, PlazaModelHealth } from '@/lib/types'
 import { computed } from 'vue'
 import CopyButton from '@/components/CopyButton.vue'
 import { Badge } from '@/components/ui/badge'
@@ -10,6 +10,7 @@ import { isNonUnitMultiplier } from '@/lib/groups'
 import { formatMoney } from '@/lib/money'
 import { displayNameOf, formatTokenCount, isMyPlazaModel, PROTOCOL_DESCRIPTIONS, PROTOCOL_LABELS, sortProtocols } from '@/lib/plaza'
 import CapabilityIcons from './CapabilityIcons.vue'
+import ModelHealthStrip from './ModelHealthStrip.vue'
 import MyModelBadges from './MyModelBadges.vue'
 import PlazaPrice from './PlazaPrice.vue'
 import ScheduleNote from './ScheduleNote.vue'
@@ -27,7 +28,10 @@ const props = withDefaults(defineProps<{
   layout?: 'card' | 'row'
   /** Render without the click target (admin preview). */
   static?: boolean
-}>(), { layout: 'card', static: false })
+  /** Recent health on platform channels, with the response it belongs to. */
+  modelHealth?: PlazaModelHealth
+  health?: PlazaHealth | null
+}>(), { layout: 'card', static: false, modelHealth: undefined, health: null })
 defineEmits<{ open: [] }>()
 
 const name = computed(() => displayNameOf(props.model))
@@ -95,12 +99,12 @@ const basePrice = computed(() => (mine.value && isNonUnitMultiplier(mine.value.p
       <span v-if="!model.vendor && !specs.length && !showModel">暂无资料</span>
     </p>
 
-    <div v-if="model.tags.length" class="flex flex-wrap items-center gap-1">
+    <ModelHealthStrip v-if="modelHealth && health" :model="modelHealth" :health="health" @click="$emit('open')" />
+
+    <div v-if="model.tags.length || protocols.length" class="flex flex-wrap items-center gap-1">
       <Badge v-for="t in model.tags" :key="`t-${t}`" variant="secondary" class="font-normal">
         {{ t }}
       </Badge>
-    </div>
-    <div v-if="protocols.length" class="flex flex-wrap items-center gap-1" aria-label="可用协议">
       <Tooltip v-for="p in protocols" :key="`p-${p}`">
         <TooltipTrigger as-child>
           <Badge variant="outline" class="text-muted-foreground relative z-10 font-mono text-[10px] font-normal" tabindex="0" :data-protocol="p">
@@ -164,6 +168,7 @@ const basePrice = computed(() => (mine.value && isNonUnitMultiplier(mine.value.p
         <span v-for="s in specs" :key="s" class="tabular-nums">{{ s }}</span>
         <CapabilityIcons :capabilities="model.capabilities" class="ml-auto" />
       </div>
+      <ModelHealthStrip v-if="modelHealth && health" :model="modelHealth" :health="health" compact class="pt-1" @click="$emit('open')" />
       <MyModelBadges v-if="mine" :model="mine" class="pt-0.5" />
       <div v-else-if="model.plans.length" class="flex flex-wrap gap-1 pt-0.5">
         <Badge v-for="p in model.plans" :key="p.id" variant="outline" class="border-action/35 bg-action/6 text-action font-normal">

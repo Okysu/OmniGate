@@ -19,6 +19,7 @@ import (
 	"omnigate/internal/platform/httpx"
 	"omnigate/internal/pricing"
 	"omnigate/internal/protocol"
+	"omnigate/internal/requestlog"
 	"omnigate/internal/subscription"
 	"omnigate/internal/usergroup"
 )
@@ -49,10 +50,17 @@ type Groups interface {
 	ForUser(ctx context.Context, userID uuid.UUID) (*usergroup.Group, error)
 }
 
+// Health supplies recent model health (requestlog.Health).
+type Health interface {
+	Snapshot(ctx context.Context) *requestlog.HealthSnapshot
+}
+
 // Handler serves /api/plaza/* and /api/admin/model-info.
 type Handler struct {
 	// Groups applies the user's price multiplier to /plaza/mine (nil = ×1).
 	Groups Groups
+	// Health serves /plaza/health (nil = unavailable).
+	Health Health
 
 	info     *InfoService
 	channels Channels
@@ -67,9 +75,12 @@ func NewHandler(info *InfoService, channels Channels, prices Prices, plans Plans
 	return &Handler{info: info, channels: channels, prices: prices, plans: plans, settings: settings, currency: currency}
 }
 
-// PublicRoutes mounts GET /plaza/models; the router must run
-// auth.Handler.OptionalSession (the endpoint may be anonymous).
-func (h *Handler) PublicRoutes(r chi.Router) { r.Get("/plaza/models", h.platformModels) }
+// PublicRoutes mounts GET /plaza/models and /plaza/health; the router must run
+// auth.Handler.OptionalSession (the endpoints may be anonymous).
+func (h *Handler) PublicRoutes(r chi.Router) {
+	r.Get("/plaza/models", h.platformModels)
+	r.Get("/plaza/health", h.health)
+}
 
 // Routes mounts GET /plaza/mine (signed-in users).
 func (h *Handler) Routes(r chi.Router) { r.Get("/plaza/mine", h.myModels) }
@@ -384,15 +395,19 @@ func sortModels[T any](items []T, key func(T) *Model) {
 	})
 }
 
-// platformModels serves GET /api/plaza/models: models served by global
-// platform channels, without hidden ones. Channel names, counts and cost
-// prices are never exposed.
-func (h *Handler) platformModels(w http.ResponseWriter, r *http.Request) {
+// mayView reports whether the caller may open the plaza; it writes a 401 when
+// an anonymous visitor may not.
+func (h *Handler) mayView(w http.ResponseWriter, r *http.Request) bool {
 	ctx := r.Context()
 	if auth.PrincipalFrom(ctx) == nil && !h.settings.PublicModelPlaza(ctx) {
 		httpx.WriteError(w, r, apperr.Unauthenticated())
-		return
+		return false
 	}
+	return true
+}
+
+// platformServed collects the models served by global platform channels.
+func (h *Handler) platformServed() map[string]*served {
 	byModel := map[string]*served{}
 	for _, rt := range h.channels.Active() {
 		if !rt.PlatformOwned() {
@@ -411,6 +426,60 @@ func (h *Handler) platformModels(w http.ResponseWriter, r *http.Request) {
 			s.completions = s.completions || rt.Supports(protocol.OpenAICompletions)
 		}
 	}
+	return byModel
+}
+
+// modelHealth is one model of GET /api/plaza/health.
+type modelHealth struct {
+	Model string `json:"model"`
+	*requestlog.ModelHealth
+}
+
+// health serves GET /api/plaza/health: availability, time to first token and
+// speed of the plaza's models on platform channels over the last two hours.
+func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
+	if !h.mayView(w, r) {
+		return
+	}
+	info, err := h.info.All(r.Context())
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	out := map[string]any{"windowSeconds": int(requestlog.HealthWindow.Seconds()), "bucketSeconds": int(requestlog.HealthBucket.Seconds()),
+		"from": nil, "updatedAt": nil}
+	items := []modelHealth{}
+	var snap *requestlog.HealthSnapshot
+	if h.Health != nil {
+		snap = h.Health.Snapshot(r.Context())
+	}
+	if snap != nil {
+		out["from"], out["updatedAt"] = snap.From, snap.UpdatedAt
+		for model := range h.platformServed() {
+			if i := info[model]; i != nil && i.Hidden {
+				continue
+			}
+			m := snap.Models[model]
+			if m == nil {
+				m = snap.Empty()
+			}
+			items = append(items, modelHealth{Model: model, ModelHealth: m})
+		}
+		slices.SortFunc(items, func(a, b modelHealth) int { return strings.Compare(a.Model, b.Model) })
+	}
+	out["items"] = items
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+// platformModels serves GET /api/plaza/models: models served by global
+// platform channels, without hidden ones. Channel names, counts and cost
+// prices are never exposed.
+func (h *Handler) platformModels(w http.ResponseWriter, r *http.Request) {
+	if !h.mayView(w, r) {
+		return
+	}
+	ctx := r.Context()
+	byModel := h.platformServed()
 	c, err := h.loadCatalog(ctx)
 	if err != nil {
 		httpx.WriteError(w, r, err)

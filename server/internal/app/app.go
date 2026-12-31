@@ -241,6 +241,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *db.DB,
 	authH.MeGroup = r7.meGroup
 	plazaH := plaza.NewHandler(plaza.NewInfoService(pool, rec), reg, prices, subs, r5.settings, cur)
 	plazaH.Groups = r7.groups
+	plazaH.Health = requestlog.NewHealth(pool, log)
 	nodeBox, err := secretbox.New("edge-nodes", keys)
 	if err != nil {
 		return nil, err

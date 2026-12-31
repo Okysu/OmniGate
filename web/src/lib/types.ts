@@ -2461,6 +2461,30 @@ export interface PlazaModel {
   plans: { id: string, name: string }[]
 }
 
+/** Measurements of a model on platform channels; null = nothing measured. */
+export interface PlazaHealthStats {
+  /** Successes ÷ (successes + platform-side failures), 0–1. */
+  availability: number | null
+  /** Mean time to first token of successful streams. */
+  ttftMs: number | null
+  tokensPerSecond: number | null
+}
+
+export interface PlazaModelHealth extends PlazaHealthStats {
+  model: string
+  /** Oldest first; null = no requests. */
+  buckets: (PlazaHealthStats | null)[]
+}
+
+/** `GET /api/plaza/health`: the last two hours. `from` is null while unavailable. */
+export interface PlazaHealth {
+  windowSeconds: number
+  bucketSeconds: number
+  from: string | null
+  updatedAt: string | null
+  items: PlazaModelHealth[]
+}
+
 /** `GET /api/plaza/mine` item: every model the user can call, with channel tiers. */
 export interface MyPlazaModel extends PlazaModel {
   /** Usable channels per tier. */

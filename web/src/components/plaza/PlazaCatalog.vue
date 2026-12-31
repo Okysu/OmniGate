@@ -26,6 +26,8 @@ import {
   sortPlaza,
   vendorsOf,
 } from '@/lib/plaza'
+import { usePlazaHealth } from '@/composables/usePlazaHealth'
+import HealthLegend from './HealthLegend.vue'
 import PlazaModelCard from './PlazaModelCard.vue'
 import PlazaModelSheet from './PlazaModelSheet.vue'
 
@@ -83,6 +85,16 @@ function onSort(v: unknown) {
   if (v === 'default' || v === 'price' || v === 'context')
     sort.value = v
 }
+
+// Health is about platform channels: models without one have none to show.
+const { health, byModel: healthByModel, load: loadHealth } = usePlazaHealth()
+const healthOf = (m: PlazaModel) => (health.value?.from && !(isMyPlazaModel(m) && m.sources.platform === 0) ? healthByModel.value.get(m.model) : undefined)
+const showLegend = computed(() => visible.value.some(healthOf))
+// "刷新" reloads the catalog; the health follows.
+watch(() => props.loading, (now) => {
+  if (now && props.items.length)
+    void loadHealth()
+})
 
 const wide = useMediaQuery('(min-width: 640px)')
 
@@ -167,17 +179,20 @@ function openModel(m: PlazaModel) {
     </EmptyState>
 
     <!-- Grid (wide) / list (phones) -->
-    <ul v-else-if="wide" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" :class="loading ? 'opacity-60 transition-opacity' : ''" data-testid="plaza-grid">
-      <li v-for="m in visible" :key="m.model" class="flex min-w-0">
-        <PlazaModelCard :model="m" :currency="currency" class="flex-1" @open="openModel(m)" />
-      </li>
-    </ul>
-    <ul v-else class="divide-y border-y" :class="loading ? 'opacity-60 transition-opacity' : ''" data-testid="plaza-list">
-      <li v-for="m in visible" :key="m.model">
-        <PlazaModelCard :model="m" :currency="currency" layout="row" @open="openModel(m)" />
-      </li>
-    </ul>
+    <template v-else>
+      <HealthLegend v-if="showLegend" />
+      <ul v-if="wide" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" :class="loading ? 'opacity-60 transition-opacity' : ''" data-testid="plaza-grid">
+        <li v-for="m in visible" :key="m.model" class="flex min-w-0">
+          <PlazaModelCard :model="m" :currency="currency" :model-health="healthOf(m)" :health="health" class="flex-1" @open="openModel(m)" />
+        </li>
+      </ul>
+      <ul v-else class="divide-y border-y" :class="loading ? 'opacity-60 transition-opacity' : ''" data-testid="plaza-list">
+        <li v-for="m in visible" :key="m.model">
+          <PlazaModelCard :model="m" :currency="currency" :model-health="healthOf(m)" :health="health" layout="row" @open="openModel(m)" />
+        </li>
+      </ul>
+    </template>
 
-    <PlazaModelSheet v-model:open="sheetOpen" :model="selected" :currency="currency" />
+    <PlazaModelSheet v-model:open="sheetOpen" :model="selected" :currency="currency" :model-health="selected ? healthOf(selected) : undefined" :health="health" />
   </div>
 </template>

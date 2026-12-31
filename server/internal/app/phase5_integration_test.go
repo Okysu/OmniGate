@@ -431,12 +431,25 @@ func TestModelPlaza(t *testing.T) {
 		t.Fatalf("pub-claude = %v", claude)
 	}
 
+	// Health lists the same models and never mentions channels or volumes.
+	code, out, raw = get(anon, "/api/plaza/health")
+	if code != 200 || strings.Contains(raw, "SECRET") || strings.Contains(raw, "hannel") || strings.Contains(raw, "equests") {
+		t.Fatalf("anonymous health = %d %s", code, raw)
+	}
+	if hs := byModel(out); hs["_order"]["v"] != "pub-chat,pub-claude" || len(hs["pub-chat"]["buckets"].([]any)) != 24 ||
+		hs["pub-chat"]["availability"] != nil || out["bucketSeconds"] != float64(300) || out["from"] == nil {
+		t.Fatalf("health = %v", out)
+	}
+
 	// Private plaza: anonymous 401, signed-in users still see it.
 	st := e.mustDo(e.admin, http.MethodGet, "/api/admin/settings", nil, 200)
 	e.mustDo(e.admin, http.MethodPatch, "/api/admin/settings", map[string]any{"version": st["version"], "settings": map[string]any{
 		"site": map[string]any{"publicModelPlaza": false}}}, 200)
 	if code, out, _ := get(anon, "/api/plaza/models"); code != 401 || errCode(out) != "unauthenticated" {
 		t.Fatalf("private plaza, anonymous = %d %v", code, out)
+	}
+	if code, _, _ := get(anon, "/api/plaza/health"); code != 401 {
+		t.Fatalf("private plaza health, anonymous = %d", code)
 	}
 	if _, info := anon.do(http.MethodGet, "/api/system/info", nil); info["publicModelPlaza"] != false {
 		t.Fatalf("system info = %v", info)

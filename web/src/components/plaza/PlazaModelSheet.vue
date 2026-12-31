@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { CurrencyInfo } from '@/lib/money'
-import type { PlazaModel } from '@/lib/types'
+import type { PlazaHealth, PlazaModel, PlazaModelHealth } from '@/lib/types'
 import { computed, ref, watch } from 'vue'
 import { Calculator, Check, Minus } from '@lucide/vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -37,12 +37,13 @@ import { formatTokenThreshold, priceForPrompt } from '@/lib/priceTiers'
 import TierNote from './TierNote.vue'
 import { isNonUnitMultiplier, multiplierLabel } from '@/lib/groups'
 import { useAuthStore } from '@/stores/auth'
+import ModelHealthStrip from './ModelHealthStrip.vue'
 import MyModelBadges from './MyModelBadges.vue'
 import ScheduleNote from './ScheduleNote.vue'
 import VendorMark from './VendorMark.vue'
 
 /** Model detail: description, specs, full pricing, a cost calculator and call samples. */
-const props = defineProps<{ model: PlazaModel | null, currency: CurrencyInfo | null }>()
+const props = defineProps<{ model: PlazaModel | null, currency: CurrencyInfo | null, modelHealth?: PlazaModelHealth, health?: PlazaHealth | null }>()
 const open = defineModel<boolean>('open', { required: true })
 
 function money(v: string | null | undefined) {
@@ -319,6 +320,17 @@ const sampleCode = computed(() => (snippets.value ? snippets.value[sample.value]
                   {{ t }}
                 </Badge>
               </div>
+            </section>
+
+            <!-- 近 2 小时表现 -->
+            <section v-if="modelHealth && health" class="space-y-2" aria-labelledby="pm-health">
+              <h3 id="pm-health" class="text-sm font-semibold">
+                近 2 小时表现
+              </h3>
+              <ModelHealthStrip :model="modelHealth" :health="health" />
+              <p class="text-muted-foreground text-xs">
+                只统计平台渠道。请求参数错误、额度不足和主动断开不影响可用率；首字与速度取自成功的流式请求。
+              </p>
             </section>
 
             <!-- 我的模型：来源与计费 -->
